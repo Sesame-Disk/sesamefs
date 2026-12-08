@@ -85,8 +85,9 @@ commit's `SERIAL` read, the per-library finalize lease on web uploads, and the H
 All but the lease are pinned to global `SERIAL`, and the lease inherits it from the shipped
 config, so on three DCs every round waits on another DC. Those counts are for an uncontended
 upload: a finalization waiting on another process's lease retries its acquire LWT every 25 ms,
-and the holder renews every 10 s (from the code, not measured). The identity claims feed a
-certifier with no production caller. Characterization, what each round protects and the
+and the holder renews every 10 s (from the code, not measured). The identity claims are the
+writers' runtime write-once protection and the input of a certifier with no production
+caller. Characterization, what each round protects and the
 options: [hot-path Paxos record](./HOTPATH-PAXOS-CHARACTERIZATION.md). The fix changes code
 X1 evidence depends on and needs a maintainer decision. The
 [option evaluation](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08)

@@ -46,7 +46,9 @@ GREEN after). Closes `ISSUE-SWARM-CASSANDRA-ENV-FILE-01` on merge. PRE-GC/A1 OPE
 A real-Cassandra integration test pins the Paxos rounds of the upload routes: a web upload of
 a new file runs N + d + 7 (N new blocks, d directory levels), a desktop push of M one-block
 files 2M + 4. It also shows that HEAD publications in two libraries of one organization share
-one `system.paxos` row. Registers `ISSUE-HOTPATH-GLOBAL-PAXOS-01`;
+one `system.paxos` row. Under `SESAMEFS_REQUIRE_HOTPATH_PAXOS_CHARACTERIZATION=1` an unreachable
+Cassandra or object store fails the test, and `TestMain` fails the run unless both tests
+complete. Registers `ISSUE-HOTPATH-GLOBAL-PAXOS-01`;
 [the record](./HOTPATH-PAXOS-CHARACTERIZATION.md) lists the options. Its
 [option evaluation](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08)
 (2026-12-08, static audit) recommends keeping the commit, file and directory claims. C is

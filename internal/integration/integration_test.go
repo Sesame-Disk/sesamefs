@@ -238,6 +238,12 @@ func TestMain(m *testing.M) {
 		fmt.Println("required G5 Cassandra/MinIO old-life, bounded seek and fresh zero-epoch grace evidence was not observed")
 		code = 1
 	}
+	if os.Getenv(hotPathPaxosEvidenceEnv) == "1" {
+		if missing := hotPathPaxosMissing(); len(missing) > 0 {
+			fmt.Printf("%s=1 requires both hot-path Paxos characterizations to complete; missing=%s\n", hotPathPaxosEvidenceEnv, strings.Join(missing, ","))
+			code = 1
+		}
+	}
 	if os.Getenv("SESAMEFS_REQUIRE_G4_EVIDENCE") == "1" && !g4CoexistenceObserved {
 		fmt.Println("required G4 Cassandra/MinIO coexistence evidence was not observed")
 		code = 1

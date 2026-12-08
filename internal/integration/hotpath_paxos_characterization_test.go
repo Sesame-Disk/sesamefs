@@ -46,15 +46,50 @@ import (
 
 const hotPathPaxosEvidenceEnv = "SESAMEFS_REQUIRE_HOTPATH_PAXOS_CHARACTERIZATION"
 
-func requireHotPathPaxosCassandra(t *testing.T) {
+// Both characterization tests set their flag only after every check passed.
+// With the gate set, TestMain fails the run when either is missing, so a skip
+// or an early return cannot leave the evidence green.
+var (
+	hotPathUploadCharacterizationObserved bool
+	hotPathHeadPartitionObserved          bool
+)
+
+func hotPathPaxosMissing() []string {
+	var missing []string
+	if !hotPathUploadCharacterizationObserved {
+		missing = append(missing, "TestHotPathPaxosUploadCharacterization")
+	}
+	if !hotPathHeadPartitionObserved {
+		missing = append(missing, "TestHotPathPaxosLibraryHeadSharesOrgPartition")
+	}
+	return missing
+}
+
+// requireHotPathPaxosStack checks Cassandra and the object store the upload
+// handlers write to. With the gate set, an unreachable dependency fails the
+// test; the shared S3 helper would otherwise skip it.
+func requireHotPathPaxosStack(t *testing.T) {
 	t.Helper()
+	unavailable := func(format string, args ...interface{}) {
+		t.Helper()
+		if os.Getenv(hotPathPaxosEvidenceEnv) == "1" {
+			t.Fatalf("%s=1 but "+format, append([]interface{}{hotPathPaxosEvidenceEnv}, args...)...)
+		}
+		t.Skipf(format, args...)
+	}
 	session := shareProjectionDBForTest(t).Session()
 	var version string
 	if err := session.Query(`SELECT release_version FROM system.local`).Scan(&version); err != nil {
-		if os.Getenv(hotPathPaxosEvidenceEnv) == "1" {
-			t.Fatalf("%s=1 but Cassandra is not reachable: %v", hotPathPaxosEvidenceEnv, err)
-		}
-		t.Skipf("Cassandra not reachable: %v", err)
+		unavailable("Cassandra is not reachable: %v", err)
+	}
+	ctx := context.Background()
+	s3cfg := defaultClassS3Config()
+	s3Store, err := storage.NewS3Store(ctx, s3cfg)
+	if err != nil {
+		unavailable("the object store is not available: %v", err)
+	}
+	if err := s3Store.HeadBucket(ctx); err != nil {
+		unavailable("bucket %q is not reachable: %v", s3cfg.Bucket, err)
 	}
 }
 
@@ -232,19 +267,24 @@ func hotPathRandomBytes(t *testing.T, n int) []byte {
 	return b
 }
 
-// cleanupHotPathBlocks removes what an upload of content left for each of its
-// 8 MiB blocks: every block reference, the mapping, the canonical row and the
-// stored object. It runs before the library cleanup registered earlier.
+// cleanupHotPathBlocks registers the removal of what an upload of content
+// leaves for each of its 8 MiB blocks: every block reference, the mapping, the
+// canonical row and the stored object. Call it before the upload writes
+// anything, so a step that fails after a block was stored still cleans it up.
+// The referrers are listed when the cleanup runs, which is before the library
+// cleanup registered earlier.
 func cleanupHotPathBlocks(t *testing.T, database *dbpkg.DB, orgID, repoID string, blocks ...[]byte) {
 	t.Helper()
-	for _, block := range blocks {
-		blockID, sha1ID := sha256hex(block), sha1hex(block)
-		refs, err := database.ListBlockReferrers(orgID, blockID)
-		if err != nil {
-			t.Errorf("list referrers of %s: %v", blockID, err)
+	t.Cleanup(func() {
+		for _, block := range blocks {
+			blockID, sha1ID := sha256hex(block), sha1hex(block)
+			refs, err := database.ListBlockReferrers(orgID, blockID)
+			if err != nil {
+				t.Errorf("list referrers of %s: %v", blockID, err)
+			}
+			cleanupUploadedBlockArtifactsForTest(t, orgID, repoID, blockID, sha1ID, refs...)
 		}
-		cleanupUploadedBlockArtifactsForTest(t, orgID, repoID, blockID, sha1ID, refs...)
-	}
+	})
 }
 
 func splitHotPathBlocks(content []byte, size int) [][]byte {
@@ -332,6 +372,7 @@ func hotPathSeafHTTPUpload(t *testing.T, database *dbpkg.DB, lib hotPathLibrary,
 		blocks = splitHotPathBlocks(content, seafHTTPChunkedBlockSize)
 	}
 	rec := httptest.NewRecorder()
+	cleanupHotPathBlocks(t, database, lib.orgID, lib.repoID, blocks...)
 
 	observer.take() // exclude the fixture's own queries
 	router.ServeHTTP(rec, req)
@@ -339,7 +380,6 @@ func hotPathSeafHTTPUpload(t *testing.T, database *dbpkg.DB, lib hotPathLibrary,
 	if rec.Code != http.StatusOK {
 		t.Fatalf("upload: %d %s", rec.Code, rec.Body.String())
 	}
-	cleanupHotPathBlocks(t, database, lib.orgID, lib.repoID, blocks...)
 	return counts, retries, errs
 }
 
@@ -403,6 +443,14 @@ func hotPathSyncPush(t *testing.T, database *dbpkg.DB, lib hotPathLibrary, files
 	commit := syncSHA1HexForTest([]byte("paxos-" + uuid.NewString()))
 	payload := mustMarshalSyncObjectForTest(t, map[string]interface{}{"commit_id": commit, "repo_id": lib.repoID, "root_id": root, "parent_id": head, "description": "hot-path Paxos characterization", "ctime": time.Now().Unix(), "version": 1})
 
+	cleanupHotPathBlocks(t, database, lib.orgID, lib.repoID, contents...)
+	// The Sync path stores a published-block repair per push; settle any left.
+	t.Cleanup(func() {
+		for bucket := 0; bucket < dbpkg.PublishedBlockReferenceRepairBuckets; bucket++ {
+			_ = database.Session().Query(`DELETE FROM published_block_reference_repairs WHERE bucket = ? AND org_id = ? AND repo_id = ?`, bucket, lib.orgID, lib.repoID).Exec()
+		}
+	})
+
 	var phases []hotPathSyncPhase
 	record := func(name string) {
 		counts, retries, errs := observer.take()
@@ -423,13 +471,6 @@ func hotPathSyncPush(t *testing.T, database *dbpkg.DB, lib hotPathLibrary, files
 	if got := borrowedFSReadHead(t, database, lib.orgID, lib.repoID); got != commit {
 		t.Fatalf("HEAD=%s, want %s", got, commit)
 	}
-	cleanupHotPathBlocks(t, database, lib.orgID, lib.repoID, contents...)
-	// The Sync path stores a published-block repair per push; settle any left.
-	t.Cleanup(func() {
-		for bucket := 0; bucket < dbpkg.PublishedBlockReferenceRepairBuckets; bucket++ {
-			_ = database.Session().Query(`DELETE FROM published_block_reference_repairs WHERE bucket = ? AND org_id = ? AND repo_id = ?`, bucket, lib.orgID, lib.repoID).Exec()
-		}
-	})
 	return phases
 }
 
@@ -483,7 +524,7 @@ func hotPathSyncPushShape(files int) map[string]paxosCounts {
 // changes these shapes on purpose: update them together with
 // docs/HOTPATH-PAXOS-CHARACTERIZATION.md.
 func TestHotPathPaxosUploadCharacterization(t *testing.T) {
-	requireHotPathPaxosCassandra(t)
+	requireHotPathPaxosStack(t)
 	database := shareProjectionDBForTest(t)
 	lib := newHotPathLibrary(t, database)
 	const blockSize = seafHTTPChunkedBlockSize
@@ -520,6 +561,7 @@ func TestHotPathPaxosUploadCharacterization(t *testing.T) {
 			check(fmt.Sprintf("sync push %d files: %s", files, phase.name), phase.counts, phase.retries, phase.errs, want[phase.name])
 		}
 	}
+	hotPathUploadCharacterizationObserved = !t.Failed()
 }
 
 // hotPathPaxosStateSession opens a session that may read system.paxos. The
@@ -570,7 +612,7 @@ func hotPathPaxosStateSession(t *testing.T) *gocql.Session {
 // organization: concurrent publications in different libraries contend. Each
 // step goes through the production upload route.
 func TestHotPathPaxosLibraryHeadSharesOrgPartition(t *testing.T) {
-	requireHotPathPaxosCassandra(t)
+	requireHotPathPaxosStack(t)
 	database := shareProjectionDBForTest(t)
 	paxos := hotPathPaxosStateSession(t)
 	keyspace := envOrDefault("CASSANDRA_KEYSPACE", "sesamefs")
@@ -629,4 +671,5 @@ func TestHotPathPaxosLibraryHeadSharesOrgPartition(t *testing.T) {
 		}
 	}
 	t.Logf("PAXOS libraries: HEAD publications in libraries %s and %s advanced one Paxos state, partition org_id=%s (%v -> %v)", first.repoID, second.repoID, first.orgID, afterFirst, afterSecond)
+	hotPathHeadPartitionObserved = !t.Failed()
 }

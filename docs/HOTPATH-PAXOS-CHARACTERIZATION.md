@@ -66,7 +66,7 @@ pinned shape, so a slow run does not change it.
 |---|---|---|
 | Block install | First-writer arbitration: concurrent materializations of one new block settle on one canonical placement while deduplication stays organization-wide; X1 builds on it. The X1/X4 record finds that removing it needs an equivalent global arbitration, and that keeping it is a valid outcome | Runtime placement; GC, which is off |
 | Finalize lease | Serializes upload finalizations in one library across processes | Runtime |
-| Identity claims | Durable identity provenance for commits and fs objects ([PC-D1B](./PC-D1B-METADATA-IDENTITY-AUTHORITY.md)) | The continuity certifier, which has no production caller; frozen since the [X1 reset](./X1-CRITICAL-PATH.md) and not an X1 prerequisite |
+| Identity claims | Durable identity provenance for commits and fs objects ([PC-D1B](./PC-D1B-METADATA-IDENTITY-AUTHORITY.md)) | Runtime writers: a commit or fs object cannot be replaced by a different projection (`PutCommit` answers 409, `recv-fs` a conflict), an exact retry reuses the stored `created_at`, and a delete that misses the row locally needs the claim to issue its `EACH_QUORUM` tombstone ([X1 §5](./X1-CRITICAL-PATH.md#5-publicationcoordinator-and-the-pc-d1-line)). Also the continuity certifier, which has no production caller; frozen since the [X1 reset](./X1-CRITICAL-PATH.md) and not an X1 prerequisite |
 | HEAD CAS | A HEAD that never forks or goes back | Runtime; the Seafile desktop protocol needs the answer in the request |
 
 ## Ordering, from the code
@@ -113,11 +113,14 @@ request, TLS and the client's own network; nothing was measured server-side.
 Inter-DC round trip by `ping` between hosts: Asia–North America about 230 ms, Asia–Europe
 about 150 ms; North America–Europe not measured.
 
-A 1 KiB upload costs about 2.6 s more than downloading it, and the cost barely grows with
-size up to 24 MiB, so most of it is fixed per upload. That is consistent with 8 global rounds
-of four phases each waiting on the nearest other DC (8 × 4 × 80–90 ms ≈ 2.6–2.9 s for the
-North American node), but it is an inference: the North America–Europe round trip, the Paxos
-variant in use and the per-round latency were not measured. Confirming it needs a
+These are end-to-end times. In North America an upload took 3.3 s at 1 KiB, 8.4 s at 3 MiB
+and 9.1 s at 24 MiB, so the time grows with size, mostly between 1 KiB and 3 MiB. The 1 KiB
+upload took about 2.6 s more than its download. Eight global rounds of four phases, each
+waiting on the nearest other DC, would take about 2.6–2.9 s (8 × 4 × 80–90 ms) for the North
+American node, but that is an inference: how much of the time is Paxos was not measured, nor
+were the North America–Europe round trip, the Paxos variant in use or the per-round latency.
+The counts above come from a client-side query observer: they are CQL statements the
+application issued, with driver retries recorded apart, not Paxos phases seen by the server. Confirming it needs a
 server-side measurement from inside a region, such as the backend's request latency for the
 upload and a `TRACING ON` `SERIAL` write from a node's `cqlsh`.
 
@@ -132,7 +135,7 @@ identity goes through the same DC, which is what has to be designed and proved.
 
 | Option | What changes | Rounds after it | Cost and risk | Schema |
 |---|---|---|---|---|
-| **A. Identity claims off the hot path** | Writers stop claiming. If the certifier is ever activated, it uses the fenced cutover PC-D1B already allows for unproven identities | Web N + 3 (blocks, lease, HEAD); push M + 1 (blocks, HEAD) | Reverses part of PC-D1B and PR #231 for a consumer that does not run. The certifier stays frozen until that cutover exists | None |
+| **A. Identity claims off the hot path** | Writers stop claiming. If the certifier is ever activated, it uses the fenced cutover PC-D1B already allows for unproven identities. The writers' own protection goes too; see [Option evaluation](#option-evaluation-2026-12-08) | Web N + 3 (blocks, lease, HEAD); push M + 1 (blocks, HEAD) | Reverses part of PC-D1B and PR #231. Removes the runtime write-once protection the writers rely on today, not only the certifier's input. The certifier stays frozen until that cutover exists | None |
 | **B. `libraries` keyed `((org_id, library_id))`** | One Paxos state per library; point reads and LWTs keep their `WHERE` clause | Same count, no contention between libraries | At least 12 whole-organization reads (`WHERE org_id = ?`) need an organization index table, and some of them need it complete, not a projection. Touches the HEAD path, so X1 evidence must be re-run | Primary key: only cheap while `001` is editable |
 | **C. A home DC per library** | HEAD and the lease run with `LOCAL_SERIAL` in the library's home DC; other regions forward the publication | Same count, but those rounds stay in one DC; a remote upload pays one forward round trip | A library cannot be written while its home DC is down, until a fenced handover. Contradicts the current decision that HEAD writers use global `SERIAL`. Blocks are per organization, not per library: extending this to the block install is X4's placement-domain question. X1 evidence must be re-run | One added column, possible after `001` freezes |
 
@@ -171,9 +174,10 @@ stopped by that read.
 - **File layouts.** A file has two layouts. The SHA-1-only `INSERT` omits
   `seafile_block_ids_sha1`; the paired one writes it (`internal/db/identity_gateway.go:768`
   and `:770`–`:774`). A concurrent paired write (web upload) and SHA-1-only write (Sync) of
-  the same `fs_id` in one library can leave `block_ids` from the first and
-  `seafile_block_ids_sha1` from the second. Readers then take that row as paired with SHA-1
-  IDs as canonical. Writing the same columns from every writer and avoiding timestamp ties
+  the same `fs_id` in one library, with the Sync write landing last, leaves the SHA-1
+  `block_ids` from the Sync writer and `seafile_block_ids_sha1` from the web writer, because
+  the Sync `INSERT` does not touch that column. Readers then take that row as paired with
+  SHA-1 IDs as canonical. Writing the same columns from every writer and avoiding timestamp ties
   could prevent that mix. The SHA-256 list that the file digest fixes today
   (`FileIdentityDigest`, `internal/db/identity_authority.go:257`) would still not be
   preserved.
