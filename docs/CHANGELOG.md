@@ -47,8 +47,11 @@ A real-Cassandra integration test pins the Paxos rounds of the upload routes: a 
 a new file runs N + d + 7 (N new blocks, d directory levels), a desktop push of M one-block
 files 2M + 4. It also shows that HEAD publications in two libraries of one organization share
 one `system.paxos` row. Registers `ISSUE-HOTPATH-GLOBAL-PAXOS-01`;
-[the record](./HOTPATH-PAXOS-CHARACTERIZATION.md) lists the options for a maintainer decision.
-No runtime change. PRE-GC/A1 OPEN, GC OFF.
+[the record](./HOTPATH-PAXOS-CHARACTERIZATION.md) lists the options. Its
+[option evaluation](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08)
+(2026-12-08, static audit) recommends keeping the commit, file and directory claims. C is
+excluded, the direct commit LWT is a separate candidate and B stays open. No runtime change.
+PRE-GC/A1 OPEN, GC OFF.
 
 ## 2026-11-09 — Production on Docker Swarm
 

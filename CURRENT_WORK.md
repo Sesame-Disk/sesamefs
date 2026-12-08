@@ -1,6 +1,6 @@
 # Current Work
 
-## Active slice: hot-path Paxos characterization (2026-11-09)
+## Active slice: hot-path Paxos characterization and option evaluation (2026-11-09, 2026-12-08)
 
 Characterization only, no runtime change. A real-Cassandra test counts the Paxos rounds of
 each upload route: a web upload runs N + d + 7 (N new blocks, d directory levels), a desktop
@@ -8,8 +8,11 @@ push of M one-block files 2M + 4, almost all on global `SERIAL`. A second test s
 publications in two libraries of one organization share one `system.paxos` row. New:
 `ISSUE-HOTPATH-GLOBAL-PAXOS-01`. [The record](docs/HOTPATH-PAXOS-CHARACTERIZATION.md)
 lists what each round protects and three options (identity claims off the hot path,
-per-library `libraries` key before `001` freezes, a home DC per library); none is decided.
-No gate closes; PRE-GC/A1 OPEN, GC OFF.
+per-library `libraries` key before `001` freezes, a home DC per library). The
+[option evaluation](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08), a
+static audit, recommends keeping the commit, file and directory claims. C is excluded, the
+direct commit LWT is a separate candidate and B stays open. No gate closes; PRE-GC/A1 OPEN,
+GC OFF.
 
 ## Previous merged slice: Swarm preflight data directory and firewall notes (2026-11-10, PR #334)
 

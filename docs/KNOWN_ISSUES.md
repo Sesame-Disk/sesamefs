@@ -88,7 +88,10 @@ upload: a finalization waiting on another process's lease retries its acquire LW
 and the holder renews every 10 s (from the code, not measured). The identity claims feed a
 certifier with no production caller. Characterization, what each round protects and the
 options: [hot-path Paxos record](./HOTPATH-PAXOS-CHARACTERIZATION.md). The fix changes code
-X1 evidence depends on and needs a maintainer decision.
+X1 evidence depends on and needs a maintainer decision. The
+[option evaluation](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08)
+(2026-12-08, static audit) recommends keeping the commit, file and directory claims;
+option C is excluded, the direct commit LWT is a separate candidate and B stays open.
 
 ### ISSUE-HEALTH-PING-FALSE-OK-01: `/ping` answers 200 through nginx with the backend down
 
