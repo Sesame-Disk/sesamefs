@@ -16,7 +16,9 @@ direct commit LWT is a separate candidate. The
 per-library `libraries` key before `001` freezes. The HEAD statements keep their text.
 Five organization reads move to point reads. Seven need a canonical organization read.
 SAI on `org_id` remains a candidate pending a maintainer decision and distributed evidence
-for the purge guard. The schema change requires recreating the keyspaces.
+for the purge guard. The schema change requires recreating the keyspaces. Two pre-existing
+P3 follow-ups found in review: `ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01` and
+`ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01`.
 No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
 ## Previous merged slice: Swarm preflight data directory and firewall notes (2026-11-10, PR #334)

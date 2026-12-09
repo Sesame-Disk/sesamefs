@@ -103,6 +103,37 @@ X1 evidence depends on and needs a maintainer decision. The
 (2026-12-08, static audit) recommends keeping the commit, file and directory claims;
 option C is excluded, the direct commit LWT is a separate candidate and B stays open.
 
+### ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01: A late library update recreates a partial row after hard delete
+
+**Status:** OPEN (2026-12-09), code-verified; the CQL sequence was reproduced on Cassandra
+5.0.9, the HTTP race was not. **Severity:** P3 / correctness; pre-existing; found in review
+of the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#the-organization-hard-delete-guard-needs-an-authoritative-read).
+**Affected:** `RenameLibrary`, `UpdateLibrary` and `ChangeStorageClass` in
+`internal/api/v2/libraries.go`.
+
+Each reads the live library state, then writes `UPDATE libraries ... WHERE org_id = ? AND
+library_id = ?` without a condition. If the library is moved to trash and permanently deleted
+between the two (the API permanent delete or the GC library cascade), the late `UPDATE`
+recreates a canonical row with no HEAD and no owner. The organization hard-delete guard
+(`ensureOrgHasNoLiveChildren`) sees that row and refuses the purge. The window needs the
+request to stall across two other operations. Other visible effects of the resurrected row
+and its read-model rows were not checked. Fix with a real-Cassandra RED/GREEN, for example a
+conditional update on the live state.
+
+### ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01: Six organization library reads answer success after a failed read
+
+**Status:** OPEN (2026-12-09), code-verified. **Severity:** P3 / correctness; pre-existing;
+found in review of the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#what-changes-and-what-does-not).
+**Affected:** the library counts (`internal/api/v2/org_admin.go`, `admin_extra.go`), user
+trash (`deleted_libraries.go`), superadmin trash clean-up (`admin_libraries.go`) and search
+(`search.go`).
+
+The first four ignore the error from `iter.Close()` on `SELECT ... FROM libraries WHERE
+org_id = ?`. Search returns it, but the handler drops it. A read error, such as a timeout,
+therefore answers `200` with zero, an empty list or `success: true` with nothing cleaned.
+Under option B the same reads would fail with `InvalidRequest` if a migration missed them.
+Fix with a RED/GREEN per endpoint.
+
 ### ISSUE-HEALTH-PING-FALSE-OK-01: `/ping` answers 200 through nginx with the backend down
 
 **Status:** OPEN (2026-11-06), reproduced. **Severity:** P2 / operations; pre-existing.

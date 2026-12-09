@@ -273,10 +273,19 @@ membership-table design for the organization hard-delete guard; the design below
 - **Full-table scans are unaffected:** `cmd/sesamefs/main.go:271`,
   `internal/api/v2/admin_extra_system.go:35`, `internal/gc/store_cassandra.go:4823`.
 - **The 12 whole-organization reads (`WHERE org_id = ?`) need a path.** Without one,
-  Cassandra rejects them with `InvalidRequest`. That is not always visible to a client: the two
-  library counts (`internal/api/v2/org_admin.go:304`, `internal/api/v2/admin_extra.go:786`)
-  and the user trash (`internal/api/v2/deleted_libraries.go:90`) ignore the error from
-  `iter.Close()`, so a missed read there answers `200` with zero or an empty list.
+  Cassandra rejects them with `InvalidRequest`. That is not always visible to a client. Six
+  of the 12 can answer success after a failed read:
+  - The two library counts (`internal/api/v2/org_admin.go:304`,
+    `internal/api/v2/admin_extra.go:788`) and the user trash
+    (`internal/api/v2/deleted_libraries.go:90`) ignore the error from `iter.Close()`.
+  - The superadmin trash clean-up (`internal/api/v2/admin_libraries.go:1269`) ignores it too
+    and answers `success: true` with nothing cleaned.
+  - The two search reads (`internal/api/v2/search.go:132`, `:180`) return the error, but the
+    handler (`:106`, `:114`) drops it and answers `200`.
+
+  A missed read there answers `200` with zero, an empty list or no clean-up. The same happens
+  today on any read error, such as a timeout
+  ([`ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01`](./KNOWN_ISSUES.md#issue-library-org-read-errors-as-empty-01-six-organization-library-reads-answer-success-after-a-failed-read)).
 
 ### The organization hard-delete guard needs an authoritative read
 
@@ -284,7 +293,10 @@ membership-table design for the organization hard-delete guard; the design below
 partition. It also sees partial rows. `RenameLibrary` (`internal/api/v2/libraries.go:1197`)
 reads the live state, then runs an unconditional `UPDATE libraries SET name = ?, updated_at = ?`.
 If the request stalls between the two while the library is hard-deleted, the late `UPDATE`
-recreates a row without HEAD. The review reproduced that CQL sequence on Cassandra 5.0.9.
+recreates a row without HEAD. `UpdateLibrary` and `ChangeStorageClass` follow the same
+pattern. The review reproduced that CQL sequence on Cassandra 5.0.9; the defect itself is
+pre-existing and tracked as
+[`ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01`](./KNOWN_ISSUES.md#issue-library-late-update-partial-row-01-a-late-library-update-recreates-a-partial-row-after-hard-delete).
 Today's guard query returned the row; a membership table, `libraries_by_org`, written in the
 creation and deletion batches, returned nothing. A logged batch also lets a reader see the
 canonical row before an index row in another partition. A membership table is therefore not
@@ -342,9 +354,9 @@ soft-deleted owned entries before returning.
   accessible set, local DC, no Paxos. That is more requests per list but fewer rows read when
   the user sees a fraction of the organization. Not measured; the desktop client polls the
   list.
-- **Admin and GC reads.** One indexed range read. The number of replicas contacted depends
-  on token coverage, query limit and consistency. Measure the cost of proving an organization
-  empty and of counting all its rows.
+- **Admin and GC reads.** With SAI, one indexed range read; without it, a full-table scan.
+  The number of replicas contacted depends on token coverage, query limit and consistency.
+  Measure the cost of proving an organization empty and of counting all its rows.
 - **Storage.** One small partition per library instead of one wide partition per
   organization, spread over the ring, plus the index.
 
@@ -390,7 +402,9 @@ implementation must preserve the HTTP and Seafile sync contracts.
    Measure range-read cost with multiple nodes per DC.
 5. Verify each converted endpoint preserves its response contract. Include soft-deleted
    entries in user trash, confirm the two counts against canonical rows, and assert that
-   a failed read cannot yield an empty `200` response. Check index queryability on the
+   a failed read cannot yield an empty `200` response, a zero count or a successful
+   clean-up. This covers the six reads listed above, including search and the superadmin
+   trash clean-up. Check index queryability on the
    serving replicas before enabling SAI-dependent reads.
 6. Rerun the X1 three-DC HEAD suites on the rekeyed table in an isolated test stack.
 7. Measure list latency in a large organization and sequential single-upload latency before
