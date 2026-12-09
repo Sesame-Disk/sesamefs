@@ -1309,16 +1309,23 @@ Older builds bootstrapped the `sesamefs` keyspace as
 `SimpleStrategy{replication_factor: 1}` and required a manual
 `ALTER KEYSPACE` to switch to NetworkTopologyStrategy. The current bootstrap
 applies the declared replication policy to both `sesamefs` and `system_auth`
-on every `docker compose up`, so the first deploy of this build will
-`ALTER KEYSPACE` the existing cluster.
+when the `cassandra-bootstrap` service runs. That service is in the `bootstrap`
+profile, so an ordinary `docker compose up` does not run it. The first bootstrap
+of this build will `ALTER KEYSPACE` the existing cluster.
 
 Before pulling, on each existing node:
 
 1. Confirm the cluster's actual DC name (`docker compose -f docker-compose.prod.yml exec cassandra nodetool status`) and make sure `CASSANDRA_DC` in `.env` matches it. The bootstrap will refuse to apply a policy that does not include the local DC.
 2. Set `CASSANDRA_REPLICATION_CLASS=NetworkTopologyStrategy` and `CASSANDRA_REPLICATION_DCS` to the full topology you want (single-region: `dc-name:1`; multi-region: `dc-na:1,dc-eu:1,...`).
 3. Keep `CASSANDRA_CONSISTENCY=LOCAL_QUORUM` and `CASSANDRA_SERIAL_CONSISTENCY=SERIAL` unless you are deliberately changing the Cassandra consistency contract. In multi-region, `SERIAL` is the safe default for LWT/CAS on shared rows such as library HEAD and block refcounts.
-4. Pull and `docker compose up -d` as usual. The bootstrap container reapplies the policy idempotently.
-5. A single-DC switch from `SimpleStrategy{rf=1}` to `NetworkTopologyStrategy{dc:1}` preserves replica placement. When increasing RF or adding a DC with existing data, follow [Step M4.7](#step-m4--deploy-order) after the ALTER to redistribute data in both keyspaces, and keep SesameFS stopped from the ALTER until those repairs complete.
+4. Stop SesameFS on every node in every DC (`docker compose -f docker-compose.prod.yml stop sesamefs`) and keep Cassandra running. Pull the new build.
+5. Apply the policy as in [Step M4](#step-m4--deploy-order):
+   - run the bootstrap once from the designated admin node only (M4.5);
+   - verify both keyspaces (M4.6);
+   - if the change increases RF or adds a DC with existing data, complete the full repair on every node in every DC (M4.7).
+
+   A single-DC switch from `SimpleStrategy{rf=1}` to `NetworkTopologyStrategy{dc:1}` preserves replica placement and needs no repair.
+6. Start SesameFS only after step 5 has succeeded, the first node alone, as in M4.8.
 
 ### Restart a service
 
