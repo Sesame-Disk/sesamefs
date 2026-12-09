@@ -1893,6 +1893,7 @@ If every line is `[OK]`, proceed to Step M4.
 ### Step M4 — Deploy order
 
 1. **Declare Cassandra replication in `.env` before first boot** on every node:
+   For choosing the RF per DC, see [Cassandra topology options](./CASSANDRA-TOPOLOGY-OPTIONS.md).
 
   ```bash
   # The project default is NetworkTopologyStrategy.
