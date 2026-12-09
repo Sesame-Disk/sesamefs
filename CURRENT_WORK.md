@@ -12,11 +12,11 @@ per-library `libraries` key before `001` freezes, a home DC per library). The
 [option evaluation](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08), a
 static audit, recommends keeping the commit, file and directory claims. C is excluded, the
 direct commit LWT is a separate candidate. The
-[option B study](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08) recommends a
-per-library `libraries` key before `001` freezes. The HEAD statements keep their text, 12
-organization reads change (SAI index on `org_id` recommended for the authoritative ones, a
-reversal of the no-secondary-index decision), and every keyspace is recreated. It awaits a
-maintainer decision.
+[option B study](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08) evaluates a
+per-library `libraries` key before `001` freezes. The HEAD statements keep their text.
+Five organization reads move to point reads. Seven need a canonical organization read.
+SAI on `org_id` remains a candidate pending a maintainer decision and distributed evidence
+for the purge guard. The schema change requires recreating the keyspaces.
 No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
 ## Previous merged slice: Swarm preflight data directory and firewall notes (2026-11-10, PR #334)

@@ -136,13 +136,12 @@ identity goes through the same DC, which is what has to be designed and proved.
 | Option | What changes | Rounds after it | Cost and risk | Schema |
 |---|---|---|---|---|
 | **A. Identity claims off the hot path** | Writers stop claiming. If the certifier is ever activated, it uses the fenced cutover PC-D1B already allows for unproven identities. The writers' own protection goes too; see [Option evaluation](#option-evaluation-2026-12-08) | Web N + 3 (blocks, lease, HEAD); push M + 1 (blocks, HEAD) | Reverses part of PC-D1B and PR #231. Removes the runtime write-once protection the writers rely on today, not only the certifier's input. The certifier stays frozen until that cutover exists | None |
-| **B. `libraries` keyed `((org_id, library_id))`** | One Paxos state per library; point reads and LWTs keep their `WHERE` clause | Same count, no contention between libraries | 12 whole-organization reads (`WHERE org_id = ?`) move to point reads or an authoritative organization read (a SAI index on `org_id`, which reverses the no-secondary-index decision, or a full-table scan); the HEAD statements keep their text ([study](#option-b-study-2026-12-08)). X1 evidence must be re-run on the new key | Primary key: only cheap while `001` is editable |
+| **B. `libraries` keyed `((org_id, library_id))`** | One Paxos state per library; point reads and LWTs keep their `WHERE` clause | Same count, separate HEAD Paxos state per library | Five of the 12 organization reads move to point reads. Seven need a canonical organization read. SAI on `org_id` is a candidate that requires evidence before it can back the purge guard. A full-table scan is the comparison baseline. The HEAD statements keep their text ([study](#option-b-study-2026-12-08)). X1 evidence must be re-run on the new key | Primary key: only cheap while `001` is editable |
 | **C. A home DC per library** | HEAD and the lease run with `LOCAL_SERIAL` in the library's home DC; other regions forward the publication | Same count, but those rounds stay in one DC; a remote upload pays one forward round trip | A library cannot be written while its home DC is down, until a fenced handover. Contradicts the current decision that HEAD writers use global `SERIAL`. Blocks are per organization, not per library: extending this to the block install is X4's placement-domain question. X1 evidence must be re-run | One added column, possible after `001` freezes |
 
-A and B together leave, per web upload, N block installs (X4), the lease and one HEAD CAS
-without contention between libraries. Concurrent uploads to one library still contend on the
-lease, and on its HEAD row. C is a separate design. Only B depends on when `001`
-freezes.
+B splits HEAD contention by library. The block installs, finalize lease, identity claims and
+HEAD CAS still run. Concurrent uploads to one library still contend on its HEAD and lease.
+The edit to `001` is only available before the baseline freezes.
 
 ## Option evaluation (2026-12-08)
 
@@ -234,11 +233,12 @@ and the cost of creation and of a retry, measured separately. It extends
 `TestIdentityAuthorityGatewayCommitWinnerGlobalSerial3DC` and
 `TestIdentityAuthorityGatewayClaimCostCharacterization3DC`.
 
-### B: studied, recommended before `001` freezes
+### B: candidate before `001` freezes
 
-See [Option B study](#option-b-study-2026-12-08). It removes the contention between libraries
-that `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01` measured. It does not reduce rounds, so the
-latency of a single upload stays the same.
+See the [Option B study](#option-b-study-2026-12-08). A per-library key separates the HEAD
+Paxos state shared by the libraries in `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`. The
+CQL operation count stays the same. The effect on single-upload latency and cross-region
+failures remains unmeasured.
 
 ### Next steps
 
@@ -292,49 +292,59 @@ an authoritative list. Counting it would also include a library between the roll
 canonical delete and its later cleanup (`internal/api/v2/library_rollback.go:25`), which the
 current count excludes. That design is withdrawn.
 
-Two reads remain authoritative under the new key:
+Two candidates for reading the canonical table under the new key:
 
-- **A SAI index on `org_id`.** Probed on Cassandra 5.0.9: `CREATE INDEX ... ON libraries (org_id)
-  USING 'sai'` accepts a component of the composite partition key. The current
-  `WHERE org_id = ?` text runs unchanged, `LIMIT 1` and `count(*)` included. The HEAD CAS
-  applies. After a delete, the late unconditional `UPDATE` recreates a row that the indexed
-  query returns, as today's guard does, and the count is exact. On one node the index is
-  written with the row, so there is no window between them. Indexed reads at `LOCAL_QUORUM`
-  across replicas were not probed. The cost is that the read fans out to every node of the
-  DC. The pilot runs one node per DC; the cost grows with nodes per DC. It also reverses a
-  decision: the baseline schema has no secondary index
-  ([schema audit J](./SCHEMA-BOTTLENECK-AUDIT.md#j-starred_files-secondary-index--reverse-lookup-projection)),
-  and `internal/db/migrator_test.go` asserts it.
-- **A full-table scan filtered by organization**, like the three existing scans. It stays
-  authoritative without an index, but reads the whole table, every organization, on each call.
-  It fits the hard-delete guard, which runs rarely and only with GC on, and none of the other
-  reads.
+- **A SAI index on `org_id`.** A one-node Cassandra 5.0.9 probe accepted `CREATE INDEX ...
+  ON libraries (org_id) USING 'sai'` on the composite key. The current `WHERE org_id = ?`
+  query ran with `LIMIT 1` and `count(*)`, the HEAD CAS applied, and the indexed query and
+  count included the partial row recreated by the late update. SAI reads token ranges and
+  excludes replicas whose indexes are unavailable. The one-node probe cannot establish
+  equivalence with a canonical read across replicas or measure the fan-out cost.
+  [Apache Cassandra SAI read path](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-read-write-paths.html)
+- **A full-table scan filtered by organization.** This reads canonical rows and provides the
+  comparison for SAI at the configured consistency. It can inspect rows from every
+  organization. For an existence check, stop at the first match after filtering by
+  `org_id`. An empty result requires exhausting the scan without error. The guard runs
+  rarely, which makes this path a candidate if its cost is acceptable.
+
+The purge guard can use SAI as its sole read only after the distributed checks below
+establish equivalence for the tested failure schedules. A read error, including when too
+few replicas have a queryable index to satisfy the read consistency, must block purge
+unless a canonical scan can establish safe absence. The guard still needs a maintainer
+decision before using SAI. The current baseline has no secondary indexes and the migration
+test asserts that decision.
+[Schema audit J](./SCHEMA-BOTTLENECK-AUDIT.md#j-starred_files-secondary-index--reverse-lookup-projection)
+[SAI index readiness](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/operations/monitoring.html)
 
 ### The 12 organization reads
 
-| Reads | Where | With SAI (recommended) | Without an index |
+| Reads | Where | With SAI (candidate) | Without an index |
 |---|---|---|---|
 | Library lists, two | `internal/api/v2/libraries.go:292`, `:1416` | Point reads, `IN` in chunks, over the accessible set the handler already builds with `GetUserLibraries` (owned libraries from `libraries_by_owner` plus shares). Today they read the whole organization and discard what the user cannot access. Keeps the fan-out off a list the desktop client polls | Same |
 | Search, two | `internal/api/v2/search.go:132`, `:180` | The same, over the accessible map they already filter by | Same |
-| User trash | `internal/api/v2/deleted_libraries.go:90` | The user's owned libraries, then point reads | Same |
-| Library counts, two | `internal/api/v2/admin_extra.go:788`, `internal/api/v2/org_admin.go:304` | Unchanged text, through the index | Full-table scan, or a count that is no longer exact |
+| User trash | `internal/api/v2/deleted_libraries.go:90` | Enumerate owned libraries including soft-deleted entries, then point reads that check the canonical owner and deletion state | Same |
+| Library counts, two | `internal/api/v2/admin_extra.go:788`, `internal/api/v2/org_admin.go:304` | Unchanged text, through the index | Count rows from a canonical scan filtered by organization |
 | Trash clean-up, two | `internal/api/v2/admin_libraries.go:1269`, `internal/api/v2/org_admin_repos.go:400` | Unchanged text, through the index | Full-table scan |
 | GC, three | `ListLibrariesByOwner` (`internal/gc/store_cassandra.go:5813`), `ListLibrariesForOrg` (`:6344`), `ensureOrgHasNoLiveChildren` (`:6526`) | Unchanged text, through the index. Callers: the user cascade (`internal/gc/worker.go:3098`), the organization cascade (`:3402`) and the organization hard-delete guard | Full-table scan |
 
-Without an index, five admin and GC reads scan the whole table. With SAI, five reads keep their
-text and none of them is polled. Either way the admin read models (`libraries_by_org_updated`,
-`libraries_by_owner`) do not replace them: they carry no completeness contract.
+Five reads move to point reads. The other seven keep their CQL text with SAI or scan
+the canonical table without it. The admin read models (`libraries_by_org_updated` and
+`libraries_by_owner`) carry no completeness contract for those seven. User trash also
+needs an enumeration that includes soft-deleted libraries. `GetUserLibraries` filters
+soft-deleted owned entries before returning.
 
 ### Cost
 
-- **Upload path.** No added statement; the same rounds, now one Paxos state per library. The
-  SAI index adds index work to every write of `libraries`, the HEAD CAS included. Not measured.
+- **Upload path.** The CQL operation count stays the same, with one HEAD Paxos state per
+  library. SAI adds index maintenance on `libraries`. Its cost for HEAD CAS remains
+  unmeasured.
 - **Lists and search.** One organization partition read becomes point reads over the user's
   accessible set, local DC, no Paxos. That is more requests per list but fewer rows read when
   the user sees a fraction of the organization. Not measured; the desktop client polls the
   list.
-- **Admin and GC reads.** One indexed read that fans out to the DC's nodes. Not on the hot
-  path.
+- **Admin and GC reads.** One indexed range read. The number of replicas contacted depends
+  on token coverage, query limit and consistency. Measure the cost of proving an organization
+  empty and of counting all its rows.
 - **Storage.** One small partition per library instead of one wide partition per
   organization, spread over the ring, plus the index.
 
@@ -344,13 +354,17 @@ Cassandra cannot change a primary key. The change belongs in `001` while it is e
 recreates every keyspace: development, CI and the three pilot regions. The pilot's data is
 disposable by the maintainer's decision of 2026-11-06. After `001` freezes, B needs a
 differently named table, every statement rewritten to use it and a copy of the data: much more
-work than now. An older binary cannot run against the new schema: its list, search and trash
-reads are rejected. Rolling back means recreating the keyspace again. The HTTP API and the
-Seafile sync protocol are unchanged.
+work than now. Startup checks the applied migration checksum before serving requests. A
+binary with the old embedded `001` stops on the checksum mismatch after the new schema is
+applied. With a queryable SAI index, Cassandra still accepts the old organization-only CQL.
+The rollout and rollback each need a matching binary and recreated keyspace. The
+implementation must preserve the HTTP and Seafile sync contracts.
+[Migrator checksum validation](../internal/db/migrator.go) and [Server startup](../cmd/sesamefs/main.go)
 
 ### What B leaves open
 
-- The latency of a single upload: the same rounds (`ISSUE-HOTPATH-GLOBAL-PAXOS-01`).
+- Single-upload latency, including SAI write cost, remains unmeasured
+  (`ISSUE-HOTPATH-GLOBAL-PAXOS-01`).
 - Contention within one library: the finalize lease and the HEAD row
   (`ISSUE-SEAFHTTP-UPLOAD-FINALIZE-LEASE-ERROR-500-01`).
 - The block install (X4).
@@ -362,17 +376,22 @@ Seafile sync protocol are unchanged.
    on the current schema, GREEN after the change.
 2. The cross-region rehearsal shape behind `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`
    rerun: three regions, three libraries of one organization, 72 uploads, about 80 ms RTT,
-   shipped and 5 s timeouts. It is the number B exists to change; the result decides whether
-   the issue closes.
-3. The hard-delete guard on real Cassandra: a live library, and the late-rename partial row
-   (stall `RenameLibrary` after its state read, hard-delete, release) must block the purge.
-   The organization and user cascades must list the same rows the guard sees.
-4. With SAI, the indexed reads at `LOCAL_QUORUM` on three DCs, with a replica that missed a
-   write, and their cost with more than one node per DC.
-5. A test per converted endpoint, with the read failing: no `200` with an empty result. The
-   counts and the user trash stop ignoring `iter.Close()`. A schema guard checks the index
-   against the effective schema, not the file.
-6. The X1 three-DC HEAD suites rerun on the new schema, because they write through the
-   rekeyed table. The integration suite runs in a private compose project.
-7. List latency for an organization with many libraries, before and after, and the write
-   cost of the index on the HEAD CAS.
+   using the historical 1 s CAS contention and 2 s write timeouts, then 5 s for each.
+   Compare the failure rate before and after rekeying.
+3. On real Cassandra, a live library or a partial row left by a late rename must block
+   organization purge. Compare each cascade with its current contract. The organization
+   enumerates its libraries, and a user cascade enumerates rows whose canonical
+   `owner_id` equals that user. The late-rename row has no owner and must still block the
+   organization guard.
+4. Compare indexed and canonical reads at the same consistency. Cover the three-DC pilot
+   layout (RF 1 per DC) and disagreement inside one DC (RF 3, `LOCAL_QUORUM`), with a
+   replica missing an insert or delete. Cover an empty organization, an unavailable or
+   building index, and a read error. Check that a failed read cannot be treated as absence.
+   Measure range-read cost with multiple nodes per DC.
+5. Verify each converted endpoint preserves its response contract. Include soft-deleted
+   entries in user trash, confirm the two counts against canonical rows, and assert that
+   a failed read cannot yield an empty `200` response. Check index queryability on the
+   serving replicas before enabling SAI-dependent reads.
+6. Rerun the X1 three-DC HEAD suites on the rekeyed table in an isolated test stack.
+7. Measure list latency in a large organization and sequential single-upload latency before
+   and after the change. Measure HEAD CAS with and without SAI to isolate the index write cost.

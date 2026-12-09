@@ -72,12 +72,12 @@ including a per-library partition key before `001` freezes, are in the
 
 **Update (2026-12-08):** [option B studied](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08):
 the HEAD statements keep their text under `((org_id, library_id))`. Of the 12 organization
-reads, five move to point reads. The other seven need an authoritative organization read, such
-as a SAI index on `org_id`, which reverses the baseline's no-secondary-index decision. A
-membership table was refuted on review: it can miss a partial row that blocks the organization
-purge today. It is recommended while `001` is editable,
-which means recreating every keyspace. Its effect on the cross-region failure rate is not
-measured. It needs a maintainer decision. Still OPEN.
+reads, five move to point reads and seven need a canonical organization read. A standalone
+membership table can miss a partial row that blocks purge today. SAI on `org_id` remains
+a candidate pending distributed evidence that it preserves the purge guard under replica
+disagreement and index unavailability. Rekeying before `001` freezes requires recreating
+the keyspaces. The effect on cross-region failures remains unmeasured. A maintainer decision
+is pending. Still OPEN.
 
 ### ISSUE-HOTPATH-GLOBAL-PAXOS-01: Every upload runs global Paxos rounds per new fs object, besides the per-block install
 
