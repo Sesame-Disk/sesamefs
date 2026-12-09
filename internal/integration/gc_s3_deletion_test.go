@@ -375,7 +375,10 @@ func discoverStorageClass(t *testing.T) string {
 	repoID := createTestLibrary(t, adminClient, fmt.Sprintf("inttest-gc-s3disc-%d", time.Now().UnixNano()))
 	orgID := resolveOrgID(t, repoID)
 	bs := newVerificationBlockStore(t, orgID)
-	_, realBlockID := uploadUniqueFile(t, adminClient, repoID, "discover.txt", "/")
+	content, realBlockID := uploadUniqueFile(t, adminClient, repoID, "discover.txt", "/")
+	// The discovery upload is fixture data: remove its block, mapping,
+	// references and stored object when the calling test ends.
+	cleanupUploadedContentBlocksForTest(t, shareProjectionDBForTest(t), orgID, repoID, []byte(content))
 
 	var storageClass, storageKey string
 	session := shareProjectionDBForTest(t).Session()

@@ -267,13 +267,13 @@ func hotPathRandomBytes(t *testing.T, n int) []byte {
 	return b
 }
 
-// cleanupHotPathBlocks registers the removal of what an upload of content
+// cleanupUploadedContentBlocksForTest registers the removal of what an upload of content
 // leaves for each of its 8 MiB blocks: every block reference, the mapping, the
 // canonical row and the stored object. Call it before the upload writes
 // anything, so a step that fails after a block was stored still cleans it up.
 // The referrers are listed when the cleanup runs, which is before the library
 // cleanup registered earlier.
-func cleanupHotPathBlocks(t *testing.T, database *dbpkg.DB, orgID, repoID string, blocks ...[]byte) {
+func cleanupUploadedContentBlocksForTest(t *testing.T, database *dbpkg.DB, orgID, repoID string, blocks ...[]byte) {
 	t.Helper()
 	t.Cleanup(func() {
 		for _, block := range blocks {
@@ -372,7 +372,7 @@ func hotPathSeafHTTPUpload(t *testing.T, database *dbpkg.DB, lib hotPathLibrary,
 		blocks = splitHotPathBlocks(content, seafHTTPChunkedBlockSize)
 	}
 	rec := httptest.NewRecorder()
-	cleanupHotPathBlocks(t, database, lib.orgID, lib.repoID, blocks...)
+	cleanupUploadedContentBlocksForTest(t, database, lib.orgID, lib.repoID, blocks...)
 
 	observer.take() // exclude the fixture's own queries
 	router.ServeHTTP(rec, req)
@@ -443,7 +443,7 @@ func hotPathSyncPush(t *testing.T, database *dbpkg.DB, lib hotPathLibrary, files
 	commit := syncSHA1HexForTest([]byte("paxos-" + uuid.NewString()))
 	payload := mustMarshalSyncObjectForTest(t, map[string]interface{}{"commit_id": commit, "repo_id": lib.repoID, "root_id": root, "parent_id": head, "description": "hot-path Paxos characterization", "ctime": time.Now().Unix(), "version": 1})
 
-	cleanupHotPathBlocks(t, database, lib.orgID, lib.repoID, contents...)
+	cleanupUploadedContentBlocksForTest(t, database, lib.orgID, lib.repoID, contents...)
 	// The Sync path stores a published-block repair per push; settle any left.
 	t.Cleanup(func() {
 		for bucket := 0; bucket < dbpkg.PublishedBlockReferenceRepairBuckets; bucket++ {
