@@ -106,8 +106,9 @@ option C is excluded, the direct commit LWT is a separate candidate and B stays 
 ### ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01: A late library update recreates a partial row after hard delete
 
 **Status:** OPEN (2026-12-09), code-verified; the CQL sequence was reproduced on Cassandra
-5.0.9, the HTTP race was not. **Severity:** P3 / correctness; pre-existing; found in review
-of the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#the-organization-hard-delete-guard-needs-an-authoritative-read).
+5.0.9, the HTTP race was not. **Severity:** P3 / correctness; pre-existing. The API writers
+are current runtime. The GC worker writers are PRE-GC and unreachable while
+`GC_ENABLED=false`. Found in review of the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#the-organization-hard-delete-guard-needs-an-authoritative-read).
 **Affected:** every unconditional `UPDATE libraries ... WHERE org_id = ? AND library_id = ?`
 outside the HEAD LWTs. In `internal/api/v2`: `RenameLibrary`, `UpdateLibrary` and
 `ChangeStorageClass` (`libraries.go`); owner transfer through `updateLibraryOwner`
@@ -144,7 +145,10 @@ The organization cascade holds the library lease when it calls the same writer, 
 path where it found no trash marker. If it pauses after the store's final canonical read,
 the API can trash the library, then permanently delete it after taking over the stale
 lease. The original soft-delete batch carries no lease generation and can apply on
-resumption. These are worker paths under the planned GC activation.
+resumption. That is the stale-holder mechanism of
+[`ISSUE-GC-HARD-DELETE-LEASE-NONFENCING-01`](#issue-gc-hard-delete-lease-nonfencing-01-a-stale-lease-owner-can-resume-its-final-lifecycle-batch),
+reached through the organization cascade's soft delete, which that issue does not list. A
+fix for lease fencing should cover this writer too. Both cascades are PRE-GC paths.
 [User cascade](../internal/gc/worker.go#L3097) ·
 [Organization cascade](../internal/gc/worker.go#L3409) ·
 [Worker soft-delete batch](../internal/gc/store_cassandra.go#L5872) ·

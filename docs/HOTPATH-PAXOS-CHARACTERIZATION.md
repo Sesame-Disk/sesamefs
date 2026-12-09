@@ -299,8 +299,8 @@ If the library is hard-deleted after that last successful read and before `batch
 the unconditional update recreates a row without HEAD or owner. The review reproduced the
 CQL sequence on Cassandra 5.0.9. The HTTP interleaving remains untested. A late owner
 transfer can also recreate the new owner's listing projection. The follow-up records the
-pre-existing writer races and the lease held by each GC cascade.
-[`ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01`](./KNOWN_ISSUES.md#issue-library-late-update-partial-row-01-a-late-library-update-recreates-a-partial-row-after-hard-delete)
+pre-existing writer races and the lease held by each GC cascade:
+[`ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01`](./KNOWN_ISSUES.md#issue-library-late-update-partial-row-01-a-late-library-update-recreates-a-partial-row-after-hard-delete).
 Today's guard query returned the row; a membership table, `libraries_by_org`, written in the
 creation and deletion batches, returned nothing. A logged batch also lets a reader see the
 canonical row before an index row in another partition. A membership table is therefore not
