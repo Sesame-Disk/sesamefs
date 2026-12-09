@@ -22,7 +22,7 @@ Cassandra uses the serial consistency for Paxos and the regular consistency for 
 acknowledgments. HEAD writers pin global `SERIAL` and inherit the regular consistency
 from the session, normally `LOCAL_QUORUM`. Other LWTs may use a different regular
 consistency. Apply both requirements to the particular query. See the
-[Cassandra 5.0.9 CAS implementation](https://github.com/apache/cassandra/blob/cassandra-5.0.9/src/java/org/apache/cassandra/service/paxos/Paxos.java#L581-L597)
+[Cassandra 5.0.9 CAS implementation](https://github.com/apache/cassandra/blob/cassandra-5.0.9/src/java/org/apache/cassandra/service/paxos/Paxos.java#L621-L636)
 and the [HEAD decision](./DECISIONS.md#pc-d1-inherited-dependency-continuity-owner).
 
 Uploads run several global Paxos rounds besides the HEAD CAS. See the
