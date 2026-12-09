@@ -1318,7 +1318,7 @@ Before pulling, on each existing node:
 2. Set `CASSANDRA_REPLICATION_CLASS=NetworkTopologyStrategy` and `CASSANDRA_REPLICATION_DCS` to the full topology you want (single-region: `dc-name:1`; multi-region: `dc-na:1,dc-eu:1,...`).
 3. Keep `CASSANDRA_CONSISTENCY=LOCAL_QUORUM` and `CASSANDRA_SERIAL_CONSISTENCY=SERIAL` unless you are deliberately changing the Cassandra consistency contract. In multi-region, `SERIAL` is the safe default for LWT/CAS on shared rows such as library HEAD and block refcounts.
 4. Pull and `docker compose up -d` as usual. The bootstrap container reapplies the policy idempotently.
-5. Single-region single-DC `SimpleStrategy{rf=1} → NetworkTopologyStrategy{dc:1}` places replicas identically; repair is a no-op but harmless. Multi-DC migrations or RF changes still require `nodetool repair sesamefs` and `nodetool repair system_auth` after the ALTER.
+5. A single-DC switch from `SimpleStrategy{rf=1}` to `NetworkTopologyStrategy{dc:1}` preserves replica placement. When increasing RF or adding a DC with existing data, follow [Step M4.7](#step-m4--deploy-order) after the ALTER to redistribute data in both keyspaces.
 
 ### Restart a service
 
@@ -1978,17 +1978,20 @@ If every line is `[OK]`, proceed to Step M4.
   docker compose -f docker-compose.prod.yml exec cassandra sh -lc 'cqlsh -u cassandra -p "$CASSANDRA_SUPERUSER_PASSWORD" -e "DESCRIBE KEYSPACE system_auth"'
   ```
 
-7. **Run repair to sync existing data when expanding an existing cluster** (on each new node):
+7. **Run full repair after increasing RF or adding a DC to a cluster with existing data**.
+   Once the new replication policy is in effect and all Cassandra nodes are up, run
+   both commands on every Cassandra node in every DC. `-pr` selects the node's primary
+   token ranges. Running on all nodes covers the cluster.
 
-  ```bash
-  docker compose -f docker-compose.prod.yml exec cassandra nodetool repair sesamefs
-  docker compose -f docker-compose.prod.yml exec cassandra nodetool repair system_auth
-  ```
+   ```bash
+   docker compose -f docker-compose.prod.yml exec cassandra nodetool repair --full -pr sesamefs
+   docker compose -f docker-compose.prod.yml exec cassandra nodetool repair --full -pr system_auth
+   ```
 
-  > This is required when you add a new DC after data already exists, including
-  > existing auth metadata in `system_auth`. For a fresh empty cluster where
-  > all DCs are bootstrapped before SesameFS starts serving traffic, this step
-  > can be skipped.
+   > Wait for both repairs to complete across all nodes before relying on the new
+   > replicas. Full repair includes data already marked repaired, including auth
+   > metadata in `system_auth`. A fresh empty cluster can skip this step.
+   > See the [Cassandra 5.0 repair procedure](https://cassandra.apache.org/doc/5.0/cassandra/managing/operating/repair.html#full-repair-example).
 
 8. **Start SesameFS + frontend**, the first node alone, then all others once its
    migration has logged `Migrations completed successfully`:
