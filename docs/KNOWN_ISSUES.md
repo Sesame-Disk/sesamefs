@@ -73,8 +73,8 @@ including a per-library partition key before `001` freezes, are in the
 **Update (2026-12-08):** [option B studied](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08):
 the HEAD statements keep their text under `((org_id, library_id))`. Of the 12 organization
 reads, four move to point reads and eight need a canonical organization read, including
-user trash. A standalone membership table can miss a partial row that blocks purge today. SAI on `org_id` remains
-a candidate pending distributed evidence that it preserves the purge guard under replica
+user trash. A standalone membership table can miss a partial row that blocks purge today.
+SAI on `org_id` remains a candidate pending distributed evidence that it preserves the purge guard under replica
 disagreement and index unavailability. Rekeying before `001` freezes requires recreating
 the keyspaces. The effect on cross-region failures remains unmeasured. A maintainer decision
 is pending. Still OPEN.
@@ -108,14 +108,23 @@ option C is excluded, the direct commit LWT is a separate candidate and B stays 
 **Status:** OPEN (2026-12-09), code-verified; the CQL sequence was reproduced on Cassandra
 5.0.9, the HTTP race was not. **Severity:** P3 / correctness; pre-existing; found in review
 of the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#the-organization-hard-delete-guard-needs-an-authoritative-read).
-**Affected:** `RenameLibrary`, `UpdateLibrary` and `ChangeStorageClass` in
-`internal/api/v2/libraries.go`.
+**Affected:** every unconditional `UPDATE libraries ... WHERE org_id = ? AND library_id = ?`
+outside the HEAD LWTs. In `internal/api/v2`: `RenameLibrary`, `UpdateLibrary` and
+`ChangeStorageClass` (`libraries.go`); owner transfer through `updateLibraryOwner`
+(`write_helpers.go`, called from `admin_libraries.go`, `org_admin_repos.go` and
+`library_settings.go`); history settings (`admin_libraries.go`, `library_settings.go`);
+auto-delete (`library_settings.go`); encrypted-library password change (`encryption.go`);
+API soft delete (`softDeleteLibrary`, `write_helpers.go`). In `internal/gc`:
+`CassandraStore.SoftDeleteLibrary`. Restore is tracked separately under
+[`ISSUE-GC-HARD-DELETE-LEASE-NONFENCING-01`](#issue-gc-hard-delete-lease-nonfencing-01-a-stale-lease-owner-can-resume-its-final-lifecycle-batch).
 
-Each handler reads the live library state and then reads the canonical row again to build
-the admin projections. If the library is moved to trash and permanently deleted after the
-second successful read and before `batch.Exec()`, the unconditional `UPDATE libraries`
-recreates a canonical row with no HEAD or owner. The organization hard-delete guard
-(`ensureOrgHasNoLiveChildren`) sees that row and refuses the purge. The effects of the
+An unconditional `UPDATE` creates the row if it does not exist. If one of these writes lands
+after the library was moved to trash and permanently deleted, it recreates a canonical row
+with no HEAD. Rename, update, storage-class change and owner transfer read the canonical row
+again just before their batch, so their window runs from that read to `batch.Exec()`; the
+other writers' windows were not traced. The recreated row has no owner, except after an owner
+transfer, which writes `owner_id` and the new owner's projection. The organization hard-delete
+guard (`ensureOrgHasNoLiveChildren`) sees the row and refuses the purge. The effects of the
 late projection writes remain unverified. A real-Cassandra RED/GREEN should cover this
 interleaving and both canonical and derived writes.
 
