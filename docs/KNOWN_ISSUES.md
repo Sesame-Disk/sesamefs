@@ -118,15 +118,43 @@ API soft delete (`softDeleteLibrary`, `write_helpers.go`). In `internal/gc`:
 `CassandraStore.SoftDeleteLibrary`. Restore is tracked separately under
 [`ISSUE-GC-HARD-DELETE-LEASE-NONFENCING-01`](#issue-gc-hard-delete-lease-nonfencing-01-a-stale-lease-owner-can-resume-its-final-lifecycle-batch).
 
-An unconditional `UPDATE` creates the row if it does not exist. If one of these writes lands
-after the library was moved to trash and permanently deleted, it recreates a canonical row
-with no HEAD. Rename, update, storage-class change and owner transfer read the canonical row
-again just before their batch, so their window runs from that read to `batch.Exec()`; the
-other writers' windows were not traced. The recreated row has no owner, except after an owner
-transfer, which writes `owner_id` and the new owner's projection. The organization hard-delete
-guard (`ensureOrgHasNoLiveChildren`) sees the row and refuses the purge. The effects of the
-late projection writes remain unverified. A real-Cassandra RED/GREEN should cover this
-interleaving and both canonical and derived writes.
+An unconditional `UPDATE` recreates a partial canonical row if its write lands after
+permanent deletion. In the API, rename, update, storage-class change, owner transfer,
+password change and soft delete can stall after the projection source read. The two history
+settings and auto-delete also read HEAD, so their window starts after that last successful
+read. In each case it ends when the write applies. The final organization hard-delete guard
+(`ensureOrgHasNoLiveChildren`) rejects deletion if the partial row is visible to its read.
+
+**Owner transfer.** Pause `updateLibraryOwner` after it reads an active library. Move the
+library to trash, permanently delete it, then let the transfer batch apply. It recreates a
+canonical row with the new owner and no HEAD, name or deletion timestamp. The same batch
+recreates the new owner's active `libraries_by_owner` entry from the earlier snapshot.
+`GetUserLibraries` supplies the ID to both library listing handlers, which accept the
+partial canonical row as active. The desktop listing can return it with an empty
+`head_commit_id`.
+[Transfer batch](../internal/api/v2/write_helpers.go#L195) ·
+[Owner discovery](../internal/middleware/permissions.go#L926) ·
+[Desktop listing](../internal/api/v2/libraries.go#L312) ·
+[Web listing](../internal/api/v2/libraries.go#L1427)
+
+**GC soft delete.** The user cascade holds the user lease and calls `SoftDeleteLibrary`
+without acquiring the library lease. It can read an already trashed library, pause after
+its final canonical read, and resume its unconditional batch after API permanent deletion.
+The organization cascade holds the library lease when it calls the same writer, on the
+path where it found no trash marker. If it pauses after the store's final canonical read,
+the API can trash the library, then permanently delete it after taking over the stale
+lease. The original soft-delete batch carries no lease generation and can apply on
+resumption. These are worker paths under the planned GC activation.
+[User cascade](../internal/gc/worker.go#L3097) ·
+[Organization cascade](../internal/gc/worker.go#L3409) ·
+[Worker soft-delete batch](../internal/gc/store_cassandra.go#L5872) ·
+[API hard-delete lease](../internal/api/v2/library_delete_helpers.go#L171)
+
+A real-Cassandra RED/GREEN should cover the canonical and derived writes and assert that
+neither listing returns the deleted library after a delayed owner transfer. Exercise the
+user-cascade overlap and the organization-cascade lease takeover separately. The CQL
+probe establishes the upsert behavior. The HTTP and worker schedules are source-reviewed
+and have yet to be reproduced.
 
 ### ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01: Six organization library reads answer success after a failed read
 
