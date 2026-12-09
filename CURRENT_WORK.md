@@ -11,8 +11,11 @@ lists what each round protects and three options (identity claims off the hot pa
 per-library `libraries` key before `001` freezes, a home DC per library). The
 [option evaluation](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08), a
 static audit, recommends keeping the commit, file and directory claims. C is excluded, the
-direct commit LWT is a separate candidate and B stays open. No gate closes; PRE-GC/A1 OPEN,
-GC OFF.
+direct commit LWT is a separate candidate. The
+[option B study](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08) recommends a
+per-library `libraries` key before `001` freezes. The HEAD statements keep their text, 12
+organization reads change, and every keyspace is recreated. It awaits a maintainer decision.
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
 ## Previous merged slice: Swarm preflight data directory and firewall notes (2026-11-10, PR #334)
 

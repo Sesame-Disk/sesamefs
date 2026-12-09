@@ -70,6 +70,12 @@ of one organization advance the same `system.paxos` row, keyed by `org_id`. The 
 including a per-library partition key before `001` freezes, are in the
 [hot-path Paxos record](./HOTPATH-PAXOS-CHARACTERIZATION.md#options). Still OPEN.
 
+**Update (2026-12-08):** [option B studied](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08):
+the HEAD statements keep their text under `((org_id, library_id))`, and 12 organization reads
+move to point reads or a complete membership index. It is recommended while `001` is editable,
+which means recreating every keyspace. Its effect on the cross-region failure rate is not
+measured. It needs a maintainer decision. Still OPEN.
+
 ### ISSUE-HOTPATH-GLOBAL-PAXOS-01: Every upload runs global Paxos rounds per new fs object, besides the per-block install
 
 **Status:** OPEN (2026-11-09), counted on real Cassandra; latency on the real three DCs not
