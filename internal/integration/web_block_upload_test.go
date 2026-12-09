@@ -101,53 +101,59 @@ func cleanupUploadedBlockArtifactsWithPolicyForTest(t *testing.T, orgID, repoID,
 			t.Errorf("cleanup blocks row %s/%s: read storage key: %v", orgID, blockID, err)
 		}
 
-		for _, referrer := range referrers {
-			if err := database.Session().Query(
-				`DELETE FROM block_references WHERE org_id = ? AND block_id = ? AND referrer = ?`,
-				orgID, blockID, referrer).Exec(); err != nil {
-				t.Errorf("cleanup block reference %s/%s/%s: %v", orgID, blockID, referrer, err)
-			}
-			// The upload's expiry projection is NOT removed by deleting the ref row:
-			// gc_provisional_block_refs and its by-day discovery row are written
-			// separately by the upload path. Use the production helper so this cannot
-			// drift from the write side. Harmless for referrers that never had one.
-			if err := database.DeleteProvisionalBlockReferenceExpiry(orgID, blockID, referrer, time.Time{}); err != nil {
-				t.Errorf("cleanup provisional expiry %s/%s/%s: %v", orgID, blockID, referrer, err)
-			}
-		}
-
-		if err := database.Session().Query(
-			`DELETE FROM block_id_mappings WHERE org_id = ? AND representation_id = ? AND external_id = ?`,
-			orgID, dbpkg.PlainBlockRepresentationID, externalSHA1).Exec(); err != nil {
-			t.Errorf("cleanup block mapping %s/%s: %v", orgID, externalSHA1, err)
-		}
-
-		if err := database.Session().Query(
-			`DELETE FROM blocks WHERE org_id = ? AND block_id = ?`, orgID, blockID).Exec(); err != nil {
-			t.Errorf("cleanup blocks row %s/%s: %v", orgID, blockID, err)
-		}
+		cleanupUploadedBlockMetadataForTest(t, database, orgID, blockID, externalSHA1, referrers)
 
 		if blockStore != nil && storageKey != "" {
 			if err := blockStore.DeleteBlockByStorageKey(context.Background(), storageKey); err != nil {
 				t.Errorf("cleanup S3 object for block %s: %v", blockID, err)
 			}
 		}
-
-		// Assert the teardown actually landed: a surviving referrer here is exactly the
-		// F1 leak this branch exists to close, and a silent cleanup failure would let it
-		// regress unnoticed.
-		for _, referrer := range referrers {
-			var found string
-			err := database.Session().Query(
-				`SELECT referrer FROM block_references WHERE org_id = ? AND block_id = ? AND referrer = ?`,
-				orgID, blockID, referrer).Scan(&found)
-			if err == nil {
-				t.Errorf("block reference %s/%s/%s survived teardown; it pins the block and its S3 object forever (ISSUE-GC-TEST-RESIDUE-01)", orgID, blockID, referrer)
-			} else if !errors.Is(err, gocql.ErrNotFound) {
-				t.Errorf("verify block reference %s/%s/%s removed: %v", orgID, blockID, referrer, err)
-			}
-		}
 	})
+}
+
+func cleanupUploadedBlockMetadataForTest(t *testing.T, database *dbpkg.DB, orgID, blockID, externalSHA1 string, referrers []string) {
+	t.Helper()
+
+	for _, referrer := range referrers {
+		if err := database.Session().Query(
+			`DELETE FROM block_references WHERE org_id = ? AND block_id = ? AND referrer = ?`,
+			orgID, blockID, referrer).Exec(); err != nil {
+			t.Errorf("cleanup block reference %s/%s/%s: %v", orgID, blockID, referrer, err)
+		}
+		// The upload's expiry projection is NOT removed by deleting the ref row:
+		// gc_provisional_block_refs and its by-day discovery row are written
+		// separately by the upload path. Use the production helper so this cannot
+		// drift from the write side. Harmless for referrers that never had one.
+		if err := database.DeleteProvisionalBlockReferenceExpiry(orgID, blockID, referrer, time.Time{}); err != nil {
+			t.Errorf("cleanup provisional expiry %s/%s/%s: %v", orgID, blockID, referrer, err)
+		}
+	}
+
+	if err := database.Session().Query(
+		`DELETE FROM block_id_mappings WHERE org_id = ? AND representation_id = ? AND external_id = ?`,
+		orgID, dbpkg.PlainBlockRepresentationID, externalSHA1).Exec(); err != nil {
+		t.Errorf("cleanup block mapping %s/%s: %v", orgID, externalSHA1, err)
+	}
+
+	if err := database.Session().Query(
+		`DELETE FROM blocks WHERE org_id = ? AND block_id = ?`, orgID, blockID).Exec(); err != nil {
+		t.Errorf("cleanup blocks row %s/%s: %v", orgID, blockID, err)
+	}
+
+	// Assert the teardown actually landed: a surviving referrer here is exactly the
+	// F1 leak this branch exists to close, and a silent cleanup failure would let it
+	// regress unnoticed.
+	for _, referrer := range referrers {
+		var found string
+		err := database.Session().Query(
+			`SELECT referrer FROM block_references WHERE org_id = ? AND block_id = ? AND referrer = ?`,
+			orgID, blockID, referrer).Scan(&found)
+		if err == nil {
+			t.Errorf("block reference %s/%s/%s survived teardown; it pins the block and its S3 object forever (ISSUE-GC-TEST-RESIDUE-01)", orgID, blockID, referrer)
+		} else if !errors.Is(err, gocql.ErrNotFound) {
+			t.Errorf("verify block reference %s/%s/%s removed: %v", orgID, blockID, referrer, err)
+		}
+	}
 }
 
 // blockStoreForCleanupOrNil returns a BlockStore for teardown, or nil (with a log) when

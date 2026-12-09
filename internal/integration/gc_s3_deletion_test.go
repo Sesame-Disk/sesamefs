@@ -365,9 +365,8 @@ func TestGC_CrossOrgIdenticalBlockDeleteIsolation(t *testing.T) {
 }
 
 // discoverStorageClass uploads a real file and reads back the storage_class the
-// server recorded for its block. Returns the class plus the real block id so the
-// caller can confirm the verification BlockStore points at the same bucket the
-// server writes to. Skips on bucket mismatch (e.g. non-docker env).
+// server recorded for its block. It verifies that the BlockStore sees the
+// exact stored object before registering cleanup. It skips on a bucket mismatch.
 func discoverStorageClass(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
@@ -375,11 +374,11 @@ func discoverStorageClass(t *testing.T) string {
 	repoID := createTestLibrary(t, adminClient, fmt.Sprintf("inttest-gc-s3disc-%d", time.Now().UnixNano()))
 	orgID := resolveOrgID(t, repoID)
 	bs := newVerificationBlockStore(t, orgID)
-	_, realBlockID := uploadUniqueFile(t, adminClient, repoID, "discover.txt", "/")
+	content, realBlockID := uploadUniqueFile(t, adminClient, repoID, "discover.txt", "/")
+	database := shareProjectionDBForTest(t)
 
 	var storageClass, storageKey string
-	session := shareProjectionDBForTest(t).Session()
-	if err := session.Query(
+	if err := database.Session().Query(
 		`SELECT storage_class, storage_key FROM blocks WHERE org_id = ? AND block_id = ?`,
 		orgID, realBlockID,
 	).Scan(&storageClass, &storageKey); err != nil {
@@ -399,6 +398,21 @@ func discoverStorageClass(t *testing.T) string {
 	if !exists {
 		t.Skipf("verification BlockStore cannot see server-written block %s; bucket mismatch, skipping", realBlockID[:16])
 	}
+
+	externalSHA1 := sha1hex([]byte(content))
+	t.Cleanup(func() {
+		referrers, err := database.ListBlockReferrers(orgID, realBlockID)
+		if err != nil {
+			t.Errorf("cleanup discovery block %s: list referrers: %v", realBlockID, err)
+			return
+		}
+		// Keep the locator and its metadata if deleting from the verified store fails.
+		if err := bs.DeleteBlockByStorageKey(ctx, storageKey); err != nil {
+			t.Errorf("cleanup discovery block %s: delete S3 object: %v", realBlockID, err)
+			return
+		}
+		cleanupUploadedBlockMetadataForTest(t, database, orgID, realBlockID, externalSHA1, referrers)
+	})
 	return storageClass
 }
 

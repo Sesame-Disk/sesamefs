@@ -41,6 +41,20 @@ environment also held every application secret. It now gets only its own variabl
 variable leaves its spec unchanged and that no application secret reaches it (RED on main,
 GREEN after). Closes `ISSUE-SWARM-CASSANDRA-ENV-FILE-01` on merge. PRE-GC/A1 OPEN, GC OFF.
 
+## 2026-11-09 — Hot-path Paxos characterization
+
+A real-Cassandra integration test pins the Paxos rounds of the upload routes: a web upload of
+a new file runs N + d + 7 (N new blocks, d directory levels), a desktop push of M one-block
+files 2M + 4. It also shows that HEAD publications in two libraries of one organization share
+one `system.paxos` row. Under `SESAMEFS_REQUIRE_HOTPATH_PAXOS_CHARACTERIZATION=1` an unreachable
+Cassandra or object store fails the test, and `TestMain` fails the run unless both tests
+complete. Registers `ISSUE-HOTPATH-GLOBAL-PAXOS-01`;
+[the record](./HOTPATH-PAXOS-CHARACTERIZATION.md) lists the options. Its
+[option evaluation](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08)
+(2026-12-08, static audit) recommends keeping the commit, file and directory claims. C is
+excluded, the direct commit LWT is a separate candidate and B stays open. No runtime change.
+PRE-GC/A1 OPEN, GC OFF.
+
 ## 2026-11-09 — Production on Docker Swarm
 
 `docker-compose.swarm.yml` is the production stack: one region per host, each a

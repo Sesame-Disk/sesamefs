@@ -920,6 +920,30 @@ Manual test flow to verify the full GC pipeline:
 
 ---
 
+## Hot-path Paxos characterization
+
+`internal/integration/hotpath_paxos_characterization_test.go` runs the production upload
+handlers in-process on a session with a query observer and pins how many Paxos rounds (LWTs
+and `SERIAL` reads, per table) each upload route issues, plus that HEAD publications in two
+libraries of one organization share one `system.paxos` row. It needs the integration stack;
+reading `system.paxos` falls back to the Cassandra superuser (`CASSANDRA_SUPERUSER_PASSWORD`
+from `.env`; the user name defaults to `cassandra`). Set
+`SESAMEFS_REQUIRE_HOTPATH_PAXOS_CHARACTERIZATION=1` so an unreachable Cassandra or object store fails instead of
+skipping. A change to the hot path changes the pinned shapes on purpose: update the test and
+[the record](./HOTPATH-PAXOS-CHARACTERIZATION.md) together.
+
+The `go-integration-test` service sets other evidence gates in its environment, and a `-run`
+filter would leave them unobserved and fail the package. The command below unsets every
+`SESAMEFS_REQUIRE_*` variable, then sets only this gate. Both tests must complete, or
+`TestMain` fails the run:
+
+```bash
+docker compose --profile test run --rm --build go-integration-test sh -c '
+  for gate in $(env | grep -o "^SESAMEFS_REQUIRE_[A-Z0-9_]*"); do unset "$gate"; done
+  SESAMEFS_REQUIRE_HOTPATH_PAXOS_CHARACTERIZATION=1 \
+    go test -tags integration -count=1 -v -run TestHotPathPaxos ./internal/integration/'
+```
+
 ## Swarm stack checks
 
 `bash scripts/test-swarm-stack.sh` renders `docker-compose.swarm.yml` with `docker compose`

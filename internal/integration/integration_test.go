@@ -117,6 +117,7 @@ func TestMain(m *testing.M) {
 		os.Getenv("SESAMEFS_REQUIRE_LIBRARY_HARD_DELETE_LEASE_SERIAL_DOMAIN_EVIDENCE") == "1" ||
 		os.Getenv("SESAMEFS_REQUIRE_LIBRARY_CONTINUITY_EVIDENCE") == "1" ||
 		os.Getenv("SESAMEFS_REQUIRE_IDENTITY_AUTHORITY_EVIDENCE") == "1" ||
+		os.Getenv("SESAMEFS_REQUIRE_HOTPATH_PAXOS_CHARACTERIZATION") == "1" ||
 		os.Getenv("SESAMEFS_REQUIRE_LIBRARY_BASELINE_CERTIFIER_EVIDENCE") == "1" ||
 		os.Getenv("SESAMEFS_REQUIRE_LIBRARY_BASELINE_CERTIFIER_UNAVAILABLE_DC_EVIDENCE") == "1" ||
 		os.Getenv("SESAMEFS_REQUIRE_LIBRARY_BASELINE_CERTIFIER_PARTIAL_FS_EVIDENCE") == "1" ||
@@ -236,6 +237,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv("SESAMEFS_REQUIRE_G5_EVIDENCE") == "1" && (!g5CoexistenceObserved || !g5PaginationObserved || !g5GraceObserved) {
 		fmt.Println("required G5 Cassandra/MinIO old-life, bounded seek and fresh zero-epoch grace evidence was not observed")
 		code = 1
+	}
+	if os.Getenv(hotPathPaxosEvidenceEnv) == "1" {
+		if missing := hotPathPaxosMissing(); len(missing) > 0 {
+			fmt.Printf("%s=1 requires both hot-path Paxos characterizations to complete; missing=%s\n", hotPathPaxosEvidenceEnv, strings.Join(missing, ","))
+			code = 1
+		}
 	}
 	if os.Getenv("SESAMEFS_REQUIRE_G4_EVIDENCE") == "1" && !g4CoexistenceObserved {
 		fmt.Println("required G4 Cassandra/MinIO coexistence evidence was not observed")
