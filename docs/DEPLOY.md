@@ -1318,7 +1318,7 @@ Before pulling, on each existing node:
 2. Set `CASSANDRA_REPLICATION_CLASS=NetworkTopologyStrategy` and `CASSANDRA_REPLICATION_DCS` to the full topology you want (single-region: `dc-name:1`; multi-region: `dc-na:1,dc-eu:1,...`).
 3. Keep `CASSANDRA_CONSISTENCY=LOCAL_QUORUM` and `CASSANDRA_SERIAL_CONSISTENCY=SERIAL` unless you are deliberately changing the Cassandra consistency contract. In multi-region, `SERIAL` is the safe default for LWT/CAS on shared rows such as library HEAD and block refcounts.
 4. Pull and `docker compose up -d` as usual. The bootstrap container reapplies the policy idempotently.
-5. A single-DC switch from `SimpleStrategy{rf=1}` to `NetworkTopologyStrategy{dc:1}` preserves replica placement. When increasing RF or adding a DC with existing data, follow [Step M4.7](#step-m4--deploy-order) after the ALTER to redistribute data in both keyspaces.
+5. A single-DC switch from `SimpleStrategy{rf=1}` to `NetworkTopologyStrategy{dc:1}` preserves replica placement. When increasing RF or adding a DC with existing data, follow [Step M4.7](#step-m4--deploy-order) after the ALTER to redistribute data in both keyspaces, and keep SesameFS stopped from the ALTER until those repairs complete.
 
 ### Restart a service
 
@@ -1988,8 +1988,15 @@ If every line is `[OK]`, proceed to Step M4.
    docker compose -f docker-compose.prod.yml exec cassandra nodetool repair --full -pr system_auth
    ```
 
-   > Wait for both repairs to complete across all nodes before relying on the new
-   > replicas. Full repair includes data already marked repaired, including auth
+   > Treat the time from the `ALTER` until both repairs complete on every node as a
+   > maintenance window: keep every SesameFS replica in every DC stopped. As soon as the
+   > new policy applies, Cassandra routes reads to the new replicas before they hold
+   > data. A quorum read can then be answered only by empty replicas. For example,
+   > raising a DC from RF 1 to 3 makes `LOCAL_QUORUM` 2 of 3, and two new replicas
+   > can answer. The read then reports a row as absent. SesameFS uses
+   > absence reads, including `EACH_QUORUM` absence proofs, to make decisions, so a
+   > false absence is not just a stale read. Start SesameFS only after both repairs
+   > have finished. Full repair includes data already marked repaired, including auth
    > metadata in `system_auth`. A fresh empty cluster can skip this step.
    > See the [Cassandra 5.0 repair procedure](https://cassandra.apache.org/doc/5.0/cassandra/managing/operating/repair.html#full-repair-example).
 

@@ -86,6 +86,16 @@ This is the only layout here that retains every DC's local quorum with one node 
 per DC. After any one region is lost, six replicas remain, one more than global Paxos
 needs. Global Paxos always needs responses from at least two regions.
 
+## Availability is not geographic durability
+
+The `SERIAL` columns above describe whether global Paxos can still form a majority. They
+do not say where an acknowledged ordinary write lives. A write at `LOCAL_QUORUM` is
+acknowledged by replicas in the coordinator's DC; other DCs receive it asynchronously.
+If a region is lost permanently, writes it acknowledged that had not yet reached another
+DC are lost. This holds for every layout here, including 3 / 3 / 3: RF changes how many
+copies exist inside a DC, not whether an acknowledgment waited for another region. Only
+the consistency level would change that, and no change to it is proposed here.
+
 ## Not available: "a quorum with at least one ack outside the main region"
 
 `QUORUM` counts acknowledgments without regard to DC. `EACH_QUORUM` requires a majority
@@ -97,8 +107,10 @@ while normal write acknowledgments still follow the regular consistency level.
 - Set the target layout through `CASSANDRA_REPLICATION_DCS` before first boot; see
   [DEPLOY.md](./DEPLOY.md#step-m4--deploy-order). To increase RF with existing data,
   apply the new policy to both `sesamefs` and `system_auth`, then run full repair for
-  both keyspaces across all token ranges. See the
-  [deployment procedure](./DEPLOY.md#upgrading-from-a-pre-networktopologystrategy-build).
+  both keyspaces across all token ranges. Until that repair completes, quorum reads can
+  reach new, still-empty replicas, so SesameFS must stay stopped during the window. See
+  [Step M4.7](./DEPLOY.md#step-m4--deploy-order) and the
+  [upgrade procedure](./DEPLOY.md#upgrading-from-a-pre-networktopologystrategy-build).
 - X2 is closed only under the stable-topology contract: changing the DC set or RF with
   existing reference state requires a separately certified migration before GC can be
   reconsidered ([DEPLOY.md](./DEPLOY.md#current-status-of-the-region-aware-library-feature)).
