@@ -70,6 +70,15 @@ of one organization advance the same `system.paxos` row, keyed by `org_id`. The 
 including a per-library partition key before `001` freezes, are in the
 [hot-path Paxos record](./HOTPATH-PAXOS-CHARACTERIZATION.md#options). Still OPEN.
 
+**Update (2026-12-08):** [option B studied](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08):
+the HEAD statements keep their text under `((org_id, library_id))`. Of the 12 organization
+reads, four move to point reads and eight need a canonical organization read, including
+user trash. A standalone membership table can miss a partial row that blocks purge today.
+SAI on `org_id` remains a candidate pending distributed evidence that it preserves the purge guard under replica
+disagreement and index unavailability. Rekeying before `001` freezes requires recreating
+the keyspaces. The effect on cross-region failures remains unmeasured. A maintainer decision
+is pending. Still OPEN.
+
 ### ISSUE-HOTPATH-GLOBAL-PAXOS-01: Every upload runs global Paxos rounds per new fs object, besides the per-block install
 
 **Status:** OPEN (2026-11-09), counted on real Cassandra; latency on the real three DCs not
@@ -93,6 +102,80 @@ X1 evidence depends on and needs a maintainer decision. The
 [option evaluation](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08)
 (2026-12-08, static audit) recommends keeping the commit, file and directory claims;
 option C is excluded, the direct commit LWT is a separate candidate and B stays open.
+
+### ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01: A late library update recreates a partial row after hard delete
+
+**Status:** OPEN (2026-12-09), code-verified; the CQL sequence was reproduced on Cassandra
+5.0.9, the HTTP race was not. **Severity:** P3 / correctness; pre-existing. The API writers
+are current runtime. The GC worker writers are PRE-GC and unreachable while
+`GC_ENABLED=false`. Found in review of the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#the-organization-hard-delete-guard-needs-an-authoritative-read).
+**Affected:** every unconditional `UPDATE libraries ... WHERE org_id = ? AND library_id = ?`
+outside the HEAD LWTs. In `internal/api/v2`: `RenameLibrary`, `UpdateLibrary` and
+`ChangeStorageClass` (`libraries.go`); owner transfer through `updateLibraryOwner`
+(`write_helpers.go`, called from `admin_libraries.go`, `org_admin_repos.go` and
+`library_settings.go`); history settings (`admin_libraries.go`, `library_settings.go`);
+auto-delete (`library_settings.go`); encrypted-library password change (`encryption.go`);
+API soft delete (`softDeleteLibrary`, `write_helpers.go`). In `internal/gc`:
+`CassandraStore.SoftDeleteLibrary`. Restore is tracked separately under
+[`ISSUE-GC-HARD-DELETE-LEASE-NONFENCING-01`](#issue-gc-hard-delete-lease-nonfencing-01-a-stale-lease-owner-can-resume-its-final-lifecycle-batch).
+
+An unconditional `UPDATE` recreates a partial canonical row if its write lands after
+permanent deletion. In the API, rename, update, storage-class change, owner transfer,
+password change and soft delete can stall after the projection source read. The two history
+settings and auto-delete also read HEAD, so their window starts after that last successful
+read. In each case it ends when the write applies. The final organization hard-delete guard
+(`ensureOrgHasNoLiveChildren`) rejects deletion if the partial row is visible to its read.
+
+**Owner transfer.** Pause `updateLibraryOwner` after it reads an active library. Move the
+library to trash, permanently delete it, then let the transfer batch apply. It recreates a
+canonical row with the new owner and no HEAD, name or deletion timestamp. The same batch
+recreates the new owner's active `libraries_by_owner` entry from the earlier snapshot.
+`GetUserLibraries` supplies the ID to both library listing handlers, which accept the
+partial canonical row as active. The desktop listing can return it with an empty
+`head_commit_id`.
+[Transfer batch](../internal/api/v2/write_helpers.go#L195) ·
+[Owner discovery](../internal/middleware/permissions.go#L926) ·
+[Desktop listing](../internal/api/v2/libraries.go#L312) ·
+[Web listing](../internal/api/v2/libraries.go#L1427)
+
+**GC soft delete.** The user cascade holds the user lease and calls `SoftDeleteLibrary`
+without acquiring the library lease. It can read an already trashed library, pause after
+its final canonical read, and resume its unconditional batch after API permanent deletion.
+The organization cascade holds the library lease when it calls the same writer, on the
+path where it found no trash marker. If it pauses after the store's final canonical read,
+the API can trash the library, then permanently delete it after taking over the stale
+lease. The original soft-delete batch carries no lease generation and can apply on
+resumption. That is the stale-holder mechanism of
+[`ISSUE-GC-HARD-DELETE-LEASE-NONFENCING-01`](#issue-gc-hard-delete-lease-nonfencing-01-a-stale-lease-owner-can-resume-its-final-lifecycle-batch),
+reached through the organization cascade's soft delete, which that issue does not list. A
+fix for lease fencing should cover this writer too. Both cascades are PRE-GC paths.
+[User cascade](../internal/gc/worker.go#L3097) ·
+[Organization cascade](../internal/gc/worker.go#L3409) ·
+[Worker soft-delete batch](../internal/gc/store_cassandra.go#L5872) ·
+[API hard-delete lease](../internal/api/v2/library_delete_helpers.go#L171)
+
+A real-Cassandra RED/GREEN should cover the canonical and derived writes and assert that
+neither listing returns the deleted library after a delayed owner transfer. Exercise the
+user-cascade overlap and the organization-cascade lease takeover separately. The CQL
+probe establishes the upsert behavior. The HTTP and worker schedules are source-reviewed
+and have yet to be reproduced.
+
+### ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01: Six organization library reads answer success after a failed read
+
+**Status:** OPEN (2026-12-09), code-verified. **Severity:** P3 / correctness; pre-existing;
+found in review of the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#what-changes-and-what-does-not).
+**Affected:** the library counts (`internal/api/v2/org_admin.go`, `admin_extra.go`), user
+trash (`deleted_libraries.go`), superadmin trash clean-up (`admin_libraries.go`) and search
+(`search.go`).
+
+The first four ignore the error from `iter.Close()` on `SELECT ... FROM libraries WHERE
+org_id = ?`. Search returns it, but the handler drops it. An initial failure can produce a
+zero count or empty list. A later page failure can produce a partial count or list. The
+clean-up can answer `success: true` after skipping or processing only part of the candidates,
+and mixed search can return only the successful branch's results. Under option B a missed
+query conversion can produce the same symptoms if Cassandra rejects the query with
+`InvalidRequest`. Cover initial and later-page failures in RED/GREEN tests and assess caller
+compatibility before changing the HTTP error response.
 
 ### ISSUE-HEALTH-PING-FALSE-OK-01: `/ping` answers 200 through nginx with the backend down
 

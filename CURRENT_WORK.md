@@ -11,8 +11,16 @@ lists what each round protects and three options (identity claims off the hot pa
 per-library `libraries` key before `001` freezes, a home DC per library). The
 [option evaluation](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-evaluation-2026-12-08), a
 static audit, recommends keeping the commit, file and directory claims. C is excluded, the
-direct commit LWT is a separate candidate and B stays open. No gate closes; PRE-GC/A1 OPEN,
-GC OFF.
+direct commit LWT is a separate candidate. The
+[option B study](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08) evaluates a
+per-library `libraries` key before `001` freezes. The HEAD statements keep their text.
+Four organization reads move to point reads. Eight need a canonical organization read,
+including user trash.
+SAI on `org_id` remains a candidate pending a maintainer decision and distributed evidence
+for the purge guard. The schema change requires recreating the keyspaces. Two pre-existing
+P3 follow-ups found in review: `ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01` and
+`ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01`.
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
 ## Previous merged slice: Swarm preflight data directory and firewall notes (2026-11-10, PR #334)
 
