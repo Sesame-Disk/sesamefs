@@ -14,7 +14,8 @@ static audit, recommends keeping the commit, file and directory claims. C is exc
 direct commit LWT is a separate candidate. The
 [option B study](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08) evaluates a
 per-library `libraries` key before `001` freezes. The HEAD statements keep their text.
-Five organization reads move to point reads. Seven need a canonical organization read.
+Four organization reads move to point reads. Eight need a canonical organization read,
+including user trash.
 SAI on `org_id` remains a candidate pending a maintainer decision and distributed evidence
 for the purge guard. The schema change requires recreating the keyspaces. Two pre-existing
 P3 follow-ups found in review: `ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01` and

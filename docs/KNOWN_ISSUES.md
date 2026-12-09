@@ -72,8 +72,8 @@ including a per-library partition key before `001` freezes, are in the
 
 **Update (2026-12-08):** [option B studied](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08):
 the HEAD statements keep their text under `((org_id, library_id))`. Of the 12 organization
-reads, five move to point reads and seven need a canonical organization read. A standalone
-membership table can miss a partial row that blocks purge today. SAI on `org_id` remains
+reads, four move to point reads and eight need a canonical organization read, including
+user trash. A standalone membership table can miss a partial row that blocks purge today. SAI on `org_id` remains
 a candidate pending distributed evidence that it preserves the purge guard under replica
 disagreement and index unavailability. Rekeying before `001` freezes requires recreating
 the keyspaces. The effect on cross-region failures remains unmeasured. A maintainer decision
@@ -111,14 +111,13 @@ of the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#the-organization-har
 **Affected:** `RenameLibrary`, `UpdateLibrary` and `ChangeStorageClass` in
 `internal/api/v2/libraries.go`.
 
-Each reads the live library state, then writes `UPDATE libraries ... WHERE org_id = ? AND
-library_id = ?` without a condition. If the library is moved to trash and permanently deleted
-between the two (the API permanent delete or the GC library cascade), the late `UPDATE`
-recreates a canonical row with no HEAD and no owner. The organization hard-delete guard
-(`ensureOrgHasNoLiveChildren`) sees that row and refuses the purge. The window needs the
-request to stall across two other operations. Other visible effects of the resurrected row
-and its read-model rows were not checked. Fix with a real-Cassandra RED/GREEN, for example a
-conditional update on the live state.
+Each handler reads the live library state and then reads the canonical row again to build
+the admin projections. If the library is moved to trash and permanently deleted after the
+second successful read and before `batch.Exec()`, the unconditional `UPDATE libraries`
+recreates a canonical row with no HEAD or owner. The organization hard-delete guard
+(`ensureOrgHasNoLiveChildren`) sees that row and refuses the purge. The effects of the
+late projection writes remain unverified. A real-Cassandra RED/GREEN should cover this
+interleaving and both canonical and derived writes.
 
 ### ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01: Six organization library reads answer success after a failed read
 
@@ -129,10 +128,13 @@ trash (`deleted_libraries.go`), superadmin trash clean-up (`admin_libraries.go`)
 (`search.go`).
 
 The first four ignore the error from `iter.Close()` on `SELECT ... FROM libraries WHERE
-org_id = ?`. Search returns it, but the handler drops it. A read error, such as a timeout,
-therefore answers `200` with zero, an empty list or `success: true` with nothing cleaned.
-Under option B the same reads would fail with `InvalidRequest` if a migration missed them.
-Fix with a RED/GREEN per endpoint.
+org_id = ?`. Search returns it, but the handler drops it. An initial failure can produce a
+zero count or empty list. A later page failure can produce a partial count or list. The
+clean-up can answer `success: true` after skipping or processing only part of the candidates,
+and mixed search can return only the successful branch's results. Under option B a missed
+query conversion can produce the same symptoms if Cassandra rejects the query with
+`InvalidRequest`. Cover initial and later-page failures in RED/GREEN tests and assess caller
+compatibility before changing the HTTP error response.
 
 ### ISSUE-HEALTH-PING-FALSE-OK-01: `/ping` answers 200 through nginx with the backend down
 

@@ -136,7 +136,7 @@ identity goes through the same DC, which is what has to be designed and proved.
 | Option | What changes | Rounds after it | Cost and risk | Schema |
 |---|---|---|---|---|
 | **A. Identity claims off the hot path** | Writers stop claiming. If the certifier is ever activated, it uses the fenced cutover PC-D1B already allows for unproven identities. The writers' own protection goes too; see [Option evaluation](#option-evaluation-2026-12-08) | Web N + 3 (blocks, lease, HEAD); push M + 1 (blocks, HEAD) | Reverses part of PC-D1B and PR #231. Removes the runtime write-once protection the writers rely on today, not only the certifier's input. The certifier stays frozen until that cutover exists | None |
-| **B. `libraries` keyed `((org_id, library_id))`** | One Paxos state per library; point reads and LWTs keep their `WHERE` clause | Same count, separate HEAD Paxos state per library | Five of the 12 organization reads move to point reads. Seven need a canonical organization read. SAI on `org_id` is a candidate that requires evidence before it can back the purge guard. A full-table scan is the comparison baseline. The HEAD statements keep their text ([study](#option-b-study-2026-12-08)). X1 evidence must be re-run on the new key | Primary key: only cheap while `001` is editable |
+| **B. `libraries` keyed `((org_id, library_id))`** | One Paxos state per library; point reads and LWTs keep their `WHERE` clause | Same count, separate HEAD Paxos state per library | Four of the 12 organization reads move to point reads. Eight need a canonical organization read, including user trash. SAI on `org_id` is a candidate that requires evidence before it can back the purge guard. A full-table scan is the comparison baseline. The HEAD statements keep their text ([study](#option-b-study-2026-12-08)). X1 evidence must be re-run on the new key | Primary key: only cheap while `001` is editable |
 | **C. A home DC per library** | HEAD and the lease run with `LOCAL_SERIAL` in the library's home DC; other regions forward the publication | Same count, but those rounds stay in one DC; a remote upload pays one forward round trip | A library cannot be written while its home DC is down, until a fenced handover. Contradicts the current decision that HEAD writers use global `SERIAL`. Blocks are per organization, not per library: extending this to the block install is X4's placement-domain question. X1 evidence must be re-run | One added column, possible after `001` freezes |
 
 B splits HEAD contention by library. The block installs, finalize lease, identity claims and
@@ -270,7 +270,7 @@ membership-table design for the organization hard-delete guard; the design below
   that match those statements keep matching.
 - **Each LWT still touches one row.** None conditions on two libraries, and no conditional
   batch touches `libraries`. Linearizability per library is all the code asks of Paxos there.
-- **Full-table scans are unaffected:** `cmd/sesamefs/main.go:271`,
+- **The three existing full-table scans keep their CQL:** `cmd/sesamefs/main.go:271`,
   `internal/api/v2/admin_extra_system.go:35`, `internal/gc/store_cassandra.go:4823`.
 - **The 12 whole-organization reads (`WHERE org_id = ?`) need a path.** Without one,
   Cassandra rejects them with `InvalidRequest`. That is not always visible to a client. Six
@@ -279,22 +279,25 @@ membership-table design for the organization hard-delete guard; the design below
     `internal/api/v2/admin_extra.go:788`) and the user trash
     (`internal/api/v2/deleted_libraries.go:90`) ignore the error from `iter.Close()`.
   - The superadmin trash clean-up (`internal/api/v2/admin_libraries.go:1269`) ignores it too
-    and answers `success: true` with nothing cleaned.
+    and answers `success: true`.
   - The two search reads (`internal/api/v2/search.go:132`, `:180`) return the error, but the
     handler (`:106`, `:114`) drops it and answers `200`.
 
-  A missed read there answers `200` with zero, an empty list or no clean-up. The same happens
-  today on any read error, such as a timeout
+  An initial read failure can yield `200` with zero, an empty list or a successful clean-up
+  that misses the affected organization's candidates. A later page failure can leave a
+  partial count or trash listing, and the clean-up can process the candidates already read.
+  When only one search branch fails, the handler can return results from the other branch.
+  These outcomes already occur on read errors such as timeouts
   ([`ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01`](./KNOWN_ISSUES.md#issue-library-org-read-errors-as-empty-01-six-organization-library-reads-answer-success-after-a-failed-read)).
 
 ### The organization hard-delete guard needs an authoritative read
 
 `ensureOrgHasNoLiveChildren` (`internal/gc/store_cassandra.go:6523`) reads the organization
-partition. It also sees partial rows. `RenameLibrary` (`internal/api/v2/libraries.go:1197`)
-reads the live state, then runs an unconditional `UPDATE libraries SET name = ?, updated_at = ?`.
-If the request stalls between the two while the library is hard-deleted, the late `UPDATE`
-recreates a row without HEAD. `UpdateLibrary` and `ChangeStorageClass` follow the same
-pattern. The review reproduced that CQL sequence on Cassandra 5.0.9; the defect itself is
+partition. It also sees partial rows. `RenameLibrary`, `UpdateLibrary` and `ChangeStorageClass`
+read the live state and then read the canonical row again to build the admin projections.
+If the library is hard-deleted after that last successful read and before `batch.Exec()`,
+the unconditional update recreates a row without HEAD or owner. The review reproduced the
+CQL sequence on Cassandra 5.0.9. The HTTP interleaving remains untested. The defect is
 pre-existing and tracked as
 [`ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01`](./KNOWN_ISSUES.md#issue-library-late-update-partial-row-01-a-late-library-update-recreates-a-partial-row-after-hard-delete).
 Today's guard query returned the row; a membership table, `libraries_by_org`, written in the
@@ -322,7 +325,10 @@ Two candidates for reading the canonical table under the new key:
 The purge guard can use SAI as its sole read only after the distributed checks below
 establish equivalence for the tested failure schedules. A read error, including when too
 few replicas have a queryable index to satisfy the read consistency, must block purge
-unless a canonical scan can establish safe absence. The guard still needs a maintainer
+unless a canonical scan can complete and find no matching row. Compare both reads with the
+current organization-partition read at the same consistency. The pilot's `LOCAL_QUORUM`
+only describes visibility in the coordinator's DC, so agreement between the two reads
+alone does not establish visibility in other DCs. The guard still needs a maintainer
 decision before using SAI. The current baseline has no secondary indexes and the migration
 test asserts that decision.
 [Schema audit J](./SCHEMA-BOTTLENECK-AUDIT.md#j-starred_files-secondary-index--reverse-lookup-projection)
@@ -334,16 +340,22 @@ test asserts that decision.
 |---|---|---|---|
 | Library lists, two | `internal/api/v2/libraries.go:292`, `:1416` | Point reads, `IN` in chunks, over the accessible set the handler already builds with `GetUserLibraries` (owned libraries from `libraries_by_owner` plus shares). Today they read the whole organization and discard what the user cannot access. Keeps the fan-out off a list the desktop client polls | Same |
 | Search, two | `internal/api/v2/search.go:132`, `:180` | The same, over the accessible map they already filter by | Same |
-| User trash | `internal/api/v2/deleted_libraries.go:90` | Enumerate owned libraries including soft-deleted entries, then point reads that check the canonical owner and deletion state | Same |
+| User trash | `internal/api/v2/deleted_libraries.go:90` | Unchanged query through the index, with owner and deletion state filtered from the canonical rows in Go | Full-table scan filtered by organization, canonical owner and deletion state |
 | Library counts, two | `internal/api/v2/admin_extra.go:788`, `internal/api/v2/org_admin.go:304` | Unchanged text, through the index | Count rows from a canonical scan filtered by organization |
 | Trash clean-up, two | `internal/api/v2/admin_libraries.go:1269`, `internal/api/v2/org_admin_repos.go:400` | Unchanged text, through the index | Full-table scan |
 | GC, three | `ListLibrariesByOwner` (`internal/gc/store_cassandra.go:5813`), `ListLibrariesForOrg` (`:6344`), `ensureOrgHasNoLiveChildren` (`:6526`) | Unchanged text, through the index. Callers: the user cascade (`internal/gc/worker.go:3098`), the organization cascade (`:3402`) and the organization hard-delete guard | Full-table scan |
 
-Five reads move to point reads. The other seven keep their CQL text with SAI or scan
-the canonical table without it. The admin read models (`libraries_by_org_updated` and
-`libraries_by_owner`) carry no completeness contract for those seven. User trash also
-needs an enumeration that includes soft-deleted libraries. `GetUserLibraries` filters
-soft-deleted owned entries before returning.
+Four reads move to point reads. The other eight can keep their CQL with SAI or scan the
+canonical table without it. User trash needs canonical enumeration. `GetUserLibraries`
+filters out soft-deleted owned entries, and even an enumeration that includes them can
+miss a library if it relies on `libraries_by_owner`. The admin transfer handler allows
+transfer of a soft-deleted library. Its logged batch changes the canonical owner and
+writes the new owner's projection in separate partitions. If the canonical change is
+visible first, the current trash query can see the library for its new owner while a
+projection-first read has no ID to verify.
+[Admin transfer](../internal/api/v2/admin_libraries.go#L657) ?
+[Owner update batch](../internal/api/v2/write_helpers.go#L195) ?
+[Cassandra batch isolation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html#batch)
 
 ### Cost
 
@@ -354,9 +366,10 @@ soft-deleted owned entries before returning.
   accessible set, local DC, no Paxos. That is more requests per list but fewer rows read when
   the user sees a fraction of the organization. Not measured; the desktop client polls the
   list.
-- **Admin and GC reads.** With SAI, one indexed range read; without it, a full-table scan.
-  The number of replicas contacted depends on token coverage, query limit and consistency.
-  Measure the cost of proving an organization empty and of counting all its rows.
+- **Trash, admin and GC reads.** SAI uses indexed range reads. The fallback scans the
+  full table. The number of replicas contacted depends on token coverage, query limit and
+  consistency. Measure the user trash latency, the cost of counting all of an organization's
+  rows and the cost of proving it empty.
 - **Storage.** One small partition per library instead of one wide partition per
   organization, spread over the ring, plus the index.
 
@@ -364,13 +377,16 @@ soft-deleted owned entries before returning.
 
 Cassandra cannot change a primary key. The change belongs in `001` while it is editable, which
 recreates every keyspace: development, CI and the three pilot regions. The pilot's data is
-disposable by the maintainer's decision of 2026-11-06. After `001` freezes, B needs a
-differently named table, every statement rewritten to use it and a copy of the data: much more
-work than now. Startup checks the applied migration checksum before serving requests. A
+disposable under the [maintainer's pilot decision](./PROD-READINESS-VERIFICATION-20261106.md#maintainer-decisions-2026-11-06).
+After `001` freezes, B needs a differently named table, rewritten statements and a copy
+of the data. Startup checks the applied migration checksum before serving requests. A
 binary with the old embedded `001` stops on the checksum mismatch after the new schema is
 applied. With a queryable SAI index, Cassandra still accepts the old organization-only CQL.
-The rollout and rollback each need a matching binary and recreated keyspace. The
-implementation must preserve the HTTP and Seafile sync contracts.
+For rollout and rollback, stop all processes that can use or initialize the keyspace
+before recreating it, then start only binaries with the matching migration. The checksum
+check runs at startup. An already running process has passed that check, and a stale binary
+can initialize an empty keyspace if it starts first. The implementation must preserve the
+HTTP and Seafile sync contracts.
 [Migrator checksum validation](../internal/db/migrator.go) and [Server startup](../cmd/sesamefs/main.go)
 
 ### What B leaves open
@@ -386,26 +402,36 @@ implementation must preserve the HTTP and Seafile sync contracts.
 1. `TestHotPathPaxosLibraryHeadSharesOrgPartition` turned around: two libraries of one
    organization each advance their own `system.paxos` row and the organization has none. RED
    on the current schema, GREEN after the change.
-2. The cross-region rehearsal shape behind `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`
-   rerun: three regions, three libraries of one organization, 72 uploads, about 80 ms RTT,
-   using the historical 1 s CAS contention and 2 s write timeouts, then 5 s for each.
-   Compare the failure rate before and after rekeying.
-3. On real Cassandra, a live library or a partial row left by a late rename must block
-   organization purge. Compare each cascade with its current contract. The organization
-   enumerates its libraries, and a user cascade enumerates rows whose canonical
-   `owner_id` equals that user. The late-rename row has no owner and must still block the
-   organization guard.
+2. Reproduce the [cross-region rehearsal](./PROD-READINESS-VERIFICATION-20261106.md#three-dc-rehearsal)
+   behind `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01` with both schemas. Use three
+   regions, three libraries of one organization and two repetitions of 36 uploads at about
+   80 ms RTT. Compare failure rates at each timeout setting (historical 1 s CAS contention and
+   2 s writes, then 5 s for both). Record the failing stage to distinguish HEAD timeouts from
+   those on the remaining Paxos operations.
+3. On real Cassandra, the final organization hard-delete guard must reject deletion while
+   a live library or a partial row from a late rename still exists. Exercise that guard
+   separately from the cascade, which may remove a row before the guard runs. Compare
+   both cascades with their current contracts. The organization enumerates its libraries,
+   and a user cascade enumerates rows whose canonical `owner_id` equals that user.
+   The late-rename row has no owner and must still count for the organization guard.
 4. Compare indexed and canonical reads at the same consistency. Cover the three-DC pilot
-   layout (RF 1 per DC) and disagreement inside one DC (RF 3, `LOCAL_QUORUM`), with a
-   replica missing an insert or delete. Cover an empty organization, an unavailable or
-   building index, and a read error. Check that a failed read cannot be treated as absence.
-   Measure range-read cost with multiple nodes per DC.
-5. Verify each converted endpoint preserves its response contract. Include soft-deleted
-   entries in user trash, confirm the two counts against canonical rows, and assert that
-   a failed read cannot yield an empty `200` response, a zero count or a successful
-   clean-up. This covers the six reads listed above, including search and the superadmin
-   trash clean-up. Check index queryability on the
-   serving replicas before enabling SAI-dependent reads.
+   layout (RF 1 per DC, `LOCAL_QUORUM`) and disagreement inside one DC (RF 3,
+   `LOCAL_QUORUM`), with a replica missing an insert or delete. Compare against the
+   current partition read and the rekeyed canonical scan with the same data and fault
+   schedule. Cover an empty organization, an unavailable or building index, and a read
+   error before or during pagination. Put nonmatching rows before the matching row to
+   verify that the scan applies the existence limit after filtering by organization.
+   A failed read must not count as absence. Measure range-read cost with multiple nodes per DC.
+5. Verify successful responses through the current HTTP endpoints and Seafile clients.
+   Include a soft-deleted library whose transfer is visible in `libraries` while the new
+   owner's projection is missing. Check both owners' trash lists and compare both counts
+   with canonical rows. For the six reads that currently mask errors, test failures before
+   the first row and after a successful page. Include mixed search where only one branch
+   fails, and trash clean-up after some candidates or organizations have already been
+   processed. Check that the response reports the failure and accounts for any completed
+   work. Changing when these endpoints return `200` requires caller evidence and a
+   compatibility assessment. Check index queryability on the serving replicas before
+   enabling SAI-dependent reads.
 6. Rerun the X1 three-DC HEAD suites on the rekeyed table in an isolated test stack.
 7. Measure list latency in a large organization and sequential single-upload latency before
    and after the change. Measure HEAD CAS with and without SAI to isolate the index write cost.
