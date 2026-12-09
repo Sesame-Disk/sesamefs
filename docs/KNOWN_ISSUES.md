@@ -71,8 +71,11 @@ including a per-library partition key before `001` freezes, are in the
 [hot-path Paxos record](./HOTPATH-PAXOS-CHARACTERIZATION.md#options). Still OPEN.
 
 **Update (2026-12-08):** [option B studied](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08):
-the HEAD statements keep their text under `((org_id, library_id))`, and 12 organization reads
-move to point reads or a complete membership index. It is recommended while `001` is editable,
+the HEAD statements keep their text under `((org_id, library_id))`. Of the 12 organization
+reads, five move to point reads. The other seven need an authoritative organization read, such
+as a SAI index on `org_id`, which reverses the baseline's no-secondary-index decision. A
+membership table was refuted on review: it can miss a partial row that blocks the organization
+purge today. It is recommended while `001` is editable,
 which means recreating every keyspace. Its effect on the cross-region failure rate is not
 measured. It needs a maintainer decision. Still OPEN.
 

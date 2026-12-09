@@ -136,7 +136,7 @@ identity goes through the same DC, which is what has to be designed and proved.
 | Option | What changes | Rounds after it | Cost and risk | Schema |
 |---|---|---|---|---|
 | **A. Identity claims off the hot path** | Writers stop claiming. If the certifier is ever activated, it uses the fenced cutover PC-D1B already allows for unproven identities. The writers' own protection goes too; see [Option evaluation](#option-evaluation-2026-12-08) | Web N + 3 (blocks, lease, HEAD); push M + 1 (blocks, HEAD) | Reverses part of PC-D1B and PR #231. Removes the runtime write-once protection the writers rely on today, not only the certifier's input. The certifier stays frozen until that cutover exists | None |
-| **B. `libraries` keyed `((org_id, library_id))`** | One Paxos state per library; point reads and LWTs keep their `WHERE` clause | Same count, no contention between libraries | 12 whole-organization reads (`WHERE org_id = ?`) move to point reads or a complete organization index; the HEAD statements keep their text ([study](#option-b-study-2026-12-08)). X1 evidence must be re-run on the new key | Primary key: only cheap while `001` is editable |
+| **B. `libraries` keyed `((org_id, library_id))`** | One Paxos state per library; point reads and LWTs keep their `WHERE` clause | Same count, no contention between libraries | 12 whole-organization reads (`WHERE org_id = ?`) move to point reads or an authoritative organization read (a SAI index on `org_id`, which reverses the no-secondary-index decision, or a full-table scan); the HEAD statements keep their text ([study](#option-b-study-2026-12-08)). X1 evidence must be re-run on the new key | Primary key: only cheap while `001` is editable |
 | **C. A home DC per library** | HEAD and the lease run with `LOCAL_SERIAL` in the library's home DC; other regions forward the publication | Same count, but those rounds stay in one DC; a remote upload pays one forward round trip | A library cannot be written while its home DC is down, until a fenced handover. Contradicts the current decision that HEAD writers use global `SERIAL`. Blocks are per organization, not per library: extending this to the block install is X4's placement-domain question. X1 evidence must be re-run | One added column, possible after `001` freezes |
 
 A and B together leave, per web upload, N block installs (X4), the lease and one HEAD CAS
@@ -251,9 +251,10 @@ latency of a single upload stays the same.
 
 ## Option B study (2026-12-08)
 
-A static audit of `main` at `d81adec28` and a probe on a disposable single-node Cassandra
+A static audit of `main` at `d81adec28` and probes on a disposable single-node Cassandra
 5.0.9. Nothing was implemented. The effect on the cross-region failure rate was not measured;
-it is the main evidence an implementation owes.
+it is the main evidence an implementation owes. A review of the first draft refuted its
+membership-table design for the organization hard-delete guard; the design below replaces it.
 
 ### What changes and what does not
 
@@ -261,90 +262,81 @@ it is the main evidence an implementation owes.
 
 - **The HEAD path keeps its statements.** Of the 126 statements on `libraries` outside tests,
   105 name both `org_id` and `library_id` in `WHERE`, six are `INSERT`s, three are full-table
-  scans and 12 read a whole organization. A composite
-  partition key accepts the same `WHERE org_id = ? AND library_id = ?`, so every HEAD,
-  initial-HEAD, rollback and continuity LWT (`internal/api/sync.go:3802`,
-  `internal/api/v2/fs_helpers.go:701`, `:977`, `internal/api/v2/write_helpers.go:900`,
-  `internal/db/library_continuity.go:98`, `:136`, `:173`) keeps its text, its conditions and
-  its `SerialConsistency`. The mutation scripts that match those statements keep matching.
+  scans and 12 read a whole organization. A composite partition key accepts the same
+  `WHERE org_id = ? AND library_id = ?`, so every HEAD, initial-HEAD, rollback and continuity
+  LWT (`internal/api/sync.go:3802`, `internal/api/v2/fs_helpers.go:701`, `:977`,
+  `internal/api/v2/write_helpers.go:900`, `internal/db/library_continuity.go:98`, `:136`,
+  `:173`) keeps its text, its conditions and its `SerialConsistency`. The mutation scripts
+  that match those statements keep matching.
 - **Each LWT still touches one row.** None conditions on two libraries, and no conditional
   batch touches `libraries`. Linearizability per library is all the code asks of Paxos there.
 - **Full-table scans are unaffected:** `cmd/sesamefs/main.go:271`,
   `internal/api/v2/admin_extra_system.go:35`, `internal/gc/store_cassandra.go:4823`.
-- **The 12 whole-organization reads (`WHERE org_id = ?`) stop working.** Cassandra rejects
-  them with `InvalidRequest`, so a missed conversion fails loudly at the first call, not
-  silently.
+- **The 12 whole-organization reads (`WHERE org_id = ?`) need a path.** Without one,
+  Cassandra rejects them with `InvalidRequest`. That is not always visible to a client: the two
+  library counts (`internal/api/v2/org_admin.go:304`, `internal/api/v2/admin_extra.go:786`)
+  and the user trash (`internal/api/v2/deleted_libraries.go:90`) ignore the error from
+  `iter.Close()`, so a missed read there answers `200` with zero or an empty list.
 
-Probed on Cassandra 5.0.9, with a copy of the key and of the conditions:
+### The organization hard-delete guard needs an authoritative read
 
-- the HEAD CAS, the initial-HEAD CAS with its `created_at != null` guard and the continuity
-  CAS apply as before;
-- the initial-HEAD CAS on a missing row returns `[applied] False` and creates no phantom row;
-- `library_id IN (...)` works with a fixed `org_id`;
-- an organization-only `SELECT` is rejected;
-- a conditional batch across the canonical table and an index table is rejected ("Batch with
-  conditions cannot span multiple tables");
-- `system.paxos` holds one row per library, whose `row_key` is the composite encoding
-  `0x0010 <org_id> 00 0010 <library_id> 00`.
+`ensureOrgHasNoLiveChildren` (`internal/gc/store_cassandra.go:6523`) reads the organization
+partition. It also sees partial rows. `RenameLibrary` (`internal/api/v2/libraries.go:1197`)
+reads the live state, then runs an unconditional `UPDATE libraries SET name = ?, updated_at = ?`.
+If the request stalls between the two while the library is hard-deleted, the late `UPDATE`
+recreates a row without HEAD. The review reproduced that CQL sequence on Cassandra 5.0.9.
+Today's guard query returned the row; a membership table, `libraries_by_org`, written in the
+creation and deletion batches, returned nothing. A logged batch also lets a reader see the
+canonical row before an index row in another partition. A membership table is therefore not
+an authoritative list. Counting it would also include a library between the rollback's
+canonical delete and its later cleanup (`internal/api/v2/library_rollback.go:25`), which the
+current count excludes. That design is withdrawn.
+
+Two reads remain authoritative under the new key:
+
+- **A SAI index on `org_id`.** Probed on Cassandra 5.0.9: `CREATE INDEX ... ON libraries (org_id)
+  USING 'sai'` accepts a component of the composite partition key. The current
+  `WHERE org_id = ?` text runs unchanged, `LIMIT 1` and `count(*)` included. The HEAD CAS
+  applies. After a delete, the late unconditional `UPDATE` recreates a row that the indexed
+  query returns, as today's guard does, and the count is exact. On one node the index is
+  written with the row, so there is no window between them. Indexed reads at `LOCAL_QUORUM`
+  across replicas were not probed. The cost is that the read fans out to every node of the
+  DC. The pilot runs one node per DC; the cost grows with nodes per DC. It also reverses a
+  decision: the baseline schema has no secondary index
+  ([schema audit J](./SCHEMA-BOTTLENECK-AUDIT.md#j-starred_files-secondary-index--reverse-lookup-projection)),
+  and `internal/db/migrator_test.go` asserts it.
+- **A full-table scan filtered by organization**, like the three existing scans. It stays
+  authoritative without an index, but reads the whole table, every organization, on each call.
+  It fits the hard-delete guard, which runs rarely and only with GC on, and none of the other
+  reads.
 
 ### The 12 organization reads
 
-| Reads | Where | Replacement |
-|---|---|---|
-| Library lists, two | `internal/api/v2/libraries.go:292`, `:1416` | Point reads, `IN` in chunks, over the accessible set the handler already builds with `GetUserLibraries` (owned libraries from `libraries_by_owner` plus shares). Today they read the whole organization and discard what the user cannot access |
-| Search, two | `internal/api/v2/search.go:132`, `:180` | The same, over the accessible map they already filter by |
-| User trash | `internal/api/v2/deleted_libraries.go:90` | The user's owned libraries, then point reads |
-| Library counts, two | `internal/api/v2/admin_extra.go:788`, `internal/api/v2/org_admin.go:304` | Count of the organization index |
-| Trash clean-up, two | `internal/api/v2/admin_libraries.go:1269`, `internal/api/v2/org_admin_repos.go:400` | Organization index, then point reads |
-| GC, three | `ListLibrariesByOwner` (`internal/gc/store_cassandra.go:5813`), `ListLibrariesForOrg` (`:6344`), `ensureOrgHasNoLiveChildren` (`:6526`) | Organization index, then point reads. Callers: the user cascade (`internal/gc/worker.go:3098`), the organization cascade (`:3402`) and the organization hard-delete guard |
+| Reads | Where | With SAI (recommended) | Without an index |
+|---|---|---|---|
+| Library lists, two | `internal/api/v2/libraries.go:292`, `:1416` | Point reads, `IN` in chunks, over the accessible set the handler already builds with `GetUserLibraries` (owned libraries from `libraries_by_owner` plus shares). Today they read the whole organization and discard what the user cannot access. Keeps the fan-out off a list the desktop client polls | Same |
+| Search, two | `internal/api/v2/search.go:132`, `:180` | The same, over the accessible map they already filter by | Same |
+| User trash | `internal/api/v2/deleted_libraries.go:90` | The user's owned libraries, then point reads | Same |
+| Library counts, two | `internal/api/v2/admin_extra.go:788`, `internal/api/v2/org_admin.go:304` | Unchanged text, through the index | Full-table scan, or a count that is no longer exact |
+| Trash clean-up, two | `internal/api/v2/admin_libraries.go:1269`, `internal/api/v2/org_admin_repos.go:400` | Unchanged text, through the index | Full-table scan |
+| GC, three | `ListLibrariesByOwner` (`internal/gc/store_cassandra.go:5813`), `ListLibrariesForOrg` (`:6344`), `ensureOrgHasNoLiveChildren` (`:6526`) | Unchanged text, through the index. Callers: the user cascade (`internal/gc/worker.go:3098`), the organization cascade (`:3402`) and the organization hard-delete guard | Full-table scan |
 
-The GC reads and the guard need a complete list, so the index cannot be one of the admin
-read models: `libraries_by_org_updated` and `libraries_by_owner` carry no completeness
-contract, and the owner, part of the second one's key, changes on transfer.
-
-### The organization index
-
-A new table, `libraries_by_org ((org_id), library_id)`, holds membership only. It carries no
-mutable column, so the HEAD CAS and the other updates do not write it. Its contract is that
-it contains every library with a canonical row, and possibly more:
-
-- **Create.** All six `INSERT INTO libraries` already run in a logged batch
-  (`internal/api/v2/libraries.go:634`, `:663`, `admin_libraries.go:586`, `admin_extra.go:672`,
-  `groups.go:990`, `org_admin_groups.go:662`). The index row joins the same batch through one
-  `internal/db` helper, so no caller can omit it.
-- **Delete.** The two plain deletes are already in logged batches
-  (`internal/api/v2/library_delete_helpers.go:57`, `internal/gc/store_cassandra.go:6272`): the
-  index delete joins them. The LWT rollback delete (`write_helpers.go:900`) cannot share a
-  batch with the index. Its index delete belongs to the cleanup batch that runs after it
-  (`cleanupRolledBackLibraryDerivedState`, `internal/api/v2/library_rollback.go:107`), which
-  `library_rollback_pending` already replays after a crash.
-- **Readers** revalidate every index entry with a point read of the canonical row and skip
-  entries without one. They never delete index entries: a delete from a reader could race a
-  create still replicating from another DC and drop a live library from the index.
-
-A logged batch is atomic but not isolated across partitions: for a short window a reader can
-see the canonical row before the index row. Today the hard-delete guard reads the organization
-partition at the session consistency, so a library created in another DC and not yet
-replicated is already invisible to it. The guard runs only on an organization already marked
-deleted. B keeps that strength; it does not make the guard stronger.
-
-One case changes. A plain `UPDATE` on a library whose row was hard-deleted recreates a partial
-row. Today the guard would see that row and refuse to purge the organization. With B the row
-has no index entry, so the guard passes and the row stays in place. No sequence in the
-current code was shown to cause it. There are 11 `UPDATE libraries` statements without a
-condition, so the implementation has to test it.
+Without an index, five admin and GC reads scan the whole table. With SAI, five reads keep their
+text and none of them is polled. Either way the admin read models (`libraries_by_org_updated`,
+`libraries_by_owner`) do not replace them: they carry no completeness contract.
 
 ### Cost
 
-- **Upload path.** No added statement; the same rounds, now one Paxos state per library.
+- **Upload path.** No added statement; the same rounds, now one Paxos state per library. The
+  SAI index adds index work to every write of `libraries`, the HEAD CAS included. Not measured.
 - **Lists and search.** One organization partition read becomes point reads over the user's
   accessible set, local DC, no Paxos. That is more requests per list but fewer rows read when
   the user sees a fraction of the organization. Not measured; the desktop client polls the
   list.
-- **Admin and GC reads.** One index partition read plus point reads, in chunks. Not on the
-  hot path.
+- **Admin and GC reads.** One indexed read that fans out to the DC's nodes. Not on the hot
+  path.
 - **Storage.** One small partition per library instead of one wide partition per
-  organization, spread over the ring.
+  organization, spread over the ring, plus the index.
 
 ### Schema, deployment and rollback
 
@@ -352,7 +344,7 @@ Cassandra cannot change a primary key. The change belongs in `001` while it is e
 recreates every keyspace: development, CI and the three pilot regions. The pilot's data is
 disposable by the maintainer's decision of 2026-11-06. After `001` freezes, B needs a
 differently named table, every statement rewritten to use it and a copy of the data: much more
-work than now. An older binary cannot run against the new schema, because its organization
+work than now. An older binary cannot run against the new schema: its list, search and trash
 reads are rejected. Rolling back means recreating the keyspace again. The HTTP API and the
 Seafile sync protocol are unchanged.
 
@@ -372,11 +364,15 @@ Seafile sync protocol are unchanged.
    rerun: three regions, three libraries of one organization, 72 uploads, about 80 ms RTT,
    shipped and 5 s timeouts. It is the number B exists to change; the result decides whether
    the issue closes.
-3. The index contract: create and delete through each path, a crash between the rollback LWT
-   and its cleanup with reaper recovery, the hard-delete guard against a live library, and the
-   partial-row case above. On real Cassandra.
-4. The X1 three-DC HEAD suites rerun on the new schema, because they write through the
-   rekeyed table. The integration suite runs in a private compose project. The 17 test files
-   that insert `libraries` rows directly use the same helper, so their libraries appear in
-   lists.
-5. List latency for an organization with many libraries, before and after.
+3. The hard-delete guard on real Cassandra: a live library, and the late-rename partial row
+   (stall `RenameLibrary` after its state read, hard-delete, release) must block the purge.
+   The organization and user cascades must list the same rows the guard sees.
+4. With SAI, the indexed reads at `LOCAL_QUORUM` on three DCs, with a replica that missed a
+   write, and their cost with more than one node per DC.
+5. A test per converted endpoint, with the read failing: no `200` with an empty result. The
+   counts and the user trash stop ignoring `iter.Close()`. A schema guard checks the index
+   against the effective schema, not the file.
+6. The X1 three-DC HEAD suites rerun on the new schema, because they write through the
+   rekeyed table. The integration suite runs in a private compose project.
+7. List latency for an organization with many libraries, before and after, and the write
+   cost of the index on the HEAD CAS.

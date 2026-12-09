@@ -14,7 +14,9 @@ static audit, recommends keeping the commit, file and directory claims. C is exc
 direct commit LWT is a separate candidate. The
 [option B study](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08) recommends a
 per-library `libraries` key before `001` freezes. The HEAD statements keep their text, 12
-organization reads change, and every keyspace is recreated. It awaits a maintainer decision.
+organization reads change (SAI index on `org_id` recommended for the authoritative ones, a
+reversal of the no-secondary-index decision), and every keyspace is recreated. It awaits a
+maintainer decision.
 No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
 ## Previous merged slice: Swarm preflight data directory and firewall notes (2026-11-10, PR #334)
