@@ -858,17 +858,17 @@ administrative bootstrap is explicit. A normal production app deploy does not
 run `cassandra-bootstrap` automatically and does not modify Cassandra auth,
 roles, keyspaces, or replication as a side effect.
 
-Run the phases in this order:
+Run these phases in order. Start the local Cassandra node and wait for it to be healthy:
 
 ```bash
-# Phase 1: bring up the local Cassandra node first.
-docker compose -f docker-compose.prod.yml up -d cassandra
+docker compose -f docker-compose.prod.yml up -d --wait cassandra
+```
 
-# Phase 2: once the multi-DC cluster is formed and healthy, run bootstrap once
-# from the designated admin node only.
-docker compose -f docker-compose.prod.yml --profile bootstrap up cassandra-bootstrap
+Once the cluster is healthy, run [the bootstrap in Step M4.5](#step-m4--deploy-order)
+from the designated admin node. Start the application services after the bootstrap
+exits with code `0`:
 
-# Phase 3: start the application services normally.
+```bash
 docker compose -f docker-compose.prod.yml up -d sesamefs frontend
 ```
 
@@ -1054,23 +1054,17 @@ docker network inspect sfs-net >/dev/null 2>&1 || docker network create sfs-net
 # Pull the release images referenced in SESAMEFS_IMAGE / FRONTEND_IMAGE
 docker compose -f docker-compose.prod.yml pull
 
-# Phase 1: start the local Cassandra node first
-docker compose -f docker-compose.prod.yml up -d cassandra
-
-# Phase 2: from the designated admin node only, run the one-shot Cassandra bootstrap
-docker compose -f docker-compose.prod.yml --profile bootstrap up cassandra-bootstrap
-
-# Phase 3: start the normal app services
-docker compose -f docker-compose.prod.yml up -d sesamefs frontend
-
-# Watch logs during startup
-docker compose -f docker-compose.prod.yml logs -f
+# Start the local Cassandra node and wait for it to be healthy
+docker compose -f docker-compose.prod.yml up -d --wait cassandra
 ```
 
-Cassandra takes ~60–90 seconds to become healthy on first boot.
-Do not start SesameFS before the explicit bootstrap step has completed at least
-once for the cluster, or the backend will fail fast because the keyspace does
-not exist yet.
+From the designated admin node, run [the bootstrap in Step M4.5](#step-m4--deploy-order)
+once the cluster is healthy. Wait for exit code `0` before starting SesameFS:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d sesamefs frontend
+docker compose -f docker-compose.prod.yml logs -f
+```
 
 ---
 
@@ -1962,21 +1956,25 @@ If every line is `[OK]`, proceed to Step M4.
   # Should show every node as UN (Up/Normal) in its respective DC
   ```
 
-5. **Run Cassandra bootstrap once from the designated admin node only**:
+5. **Run Cassandra bootstrap once from the designated admin node only**.
+   Confirm Cassandra is healthy before running the one-shot container.
 
-  ```bash
-  docker compose -f docker-compose.prod.yml --profile bootstrap up cassandra-bootstrap
-  ```
+   ```bash
+   docker compose -f docker-compose.prod.yml --profile bootstrap run --rm --no-deps -T cassandra-bootstrap
+   ```
 
-  > The bootstrap retries every 15 s until the application role holds its grants, up to
-  > `CASSANDRA_BOOTSTRAP_ATTEMPTS` (default 12). On a fresh three-DC cluster the first attempt
-  > usually fails right after the `system_auth` change and the second converges
-  > (`ISSUE-CASSANDRA-BOOTSTRAP-3DC-ROLE-01`). A non-zero exit means it never converged:
-  > read its log before running it again. Running it on a configured cluster is safe.
-  >
-  > Do **not** target `cassandra-bootstrap` on more than one node. In a
-  > multi-DC cluster that would reapply auth/keyspace/replication changes from
-  > multiple places and can leave Cassandra metadata inconsistent.
+   > Continue to Step M4.6 only after the command exits with code `0`. Compose returns
+   > the bootstrap process's exit code. The bootstrap retries every 15 s until the
+   > application role holds its grants, up to `CASSANDRA_BOOTSTRAP_ATTEMPTS` (default 12).
+   > On a fresh three-DC cluster, the first attempt can fail after changing
+   > `system_auth` (see `ISSUE-CASSANDRA-BOOTSTRAP-3DC-ROLE-01`).
+   >
+   > A nonzero exit can occur after one or both keyspaces have already changed. Keep
+   > SesameFS stopped and use the command output to diagnose the failure before retrying.
+   >
+   > Run the bootstrap only from the designated admin node. In a multi-DC cluster,
+   > running it from multiple nodes reapplies auth, keyspace and replication changes
+   > from multiple places and can leave Cassandra metadata inconsistent.
 
 6. **Verify the applied replication policy** (from any node):
 
