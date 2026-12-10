@@ -858,17 +858,17 @@ administrative bootstrap is explicit. A normal production app deploy does not
 run `cassandra-bootstrap` automatically and does not modify Cassandra auth,
 roles, keyspaces, or replication as a side effect.
 
-Run the phases in this order:
+Run these phases in order. Start the local Cassandra node and wait for it to be healthy:
 
 ```bash
-# Phase 1: bring up the local Cassandra node first.
-docker compose -f docker-compose.prod.yml up -d cassandra
+docker compose -f docker-compose.prod.yml up -d --wait cassandra
+```
 
-# Phase 2: once the multi-DC cluster is formed and healthy, run bootstrap once
-# from the designated admin node only.
-docker compose -f docker-compose.prod.yml --profile bootstrap up cassandra-bootstrap
+Once the cluster is healthy, run [the bootstrap in Step M4.5](#step-m4--deploy-order)
+from the designated admin node. Start the application services after the bootstrap
+exits with code `0`:
 
-# Phase 3: start the application services normally.
+```bash
 docker compose -f docker-compose.prod.yml up -d sesamefs frontend
 ```
 
@@ -1054,23 +1054,17 @@ docker network inspect sfs-net >/dev/null 2>&1 || docker network create sfs-net
 # Pull the release images referenced in SESAMEFS_IMAGE / FRONTEND_IMAGE
 docker compose -f docker-compose.prod.yml pull
 
-# Phase 1: start the local Cassandra node first
-docker compose -f docker-compose.prod.yml up -d cassandra
-
-# Phase 2: from the designated admin node only, run the one-shot Cassandra bootstrap
-docker compose -f docker-compose.prod.yml --profile bootstrap up cassandra-bootstrap
-
-# Phase 3: start the normal app services
-docker compose -f docker-compose.prod.yml up -d sesamefs frontend
-
-# Watch logs during startup
-docker compose -f docker-compose.prod.yml logs -f
+# Start the local Cassandra node and wait for it to be healthy
+docker compose -f docker-compose.prod.yml up -d --wait cassandra
 ```
 
-Cassandra takes ~60–90 seconds to become healthy on first boot.
-Do not start SesameFS before the explicit bootstrap step has completed at least
-once for the cluster, or the backend will fail fast because the keyspace does
-not exist yet.
+From the designated admin node, run [the bootstrap in Step M4.5](#step-m4--deploy-order)
+once the cluster is healthy. Wait for exit code `0` before starting SesameFS:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d sesamefs frontend
+docker compose -f docker-compose.prod.yml logs -f
+```
 
 ---
 
@@ -1309,16 +1303,23 @@ Older builds bootstrapped the `sesamefs` keyspace as
 `SimpleStrategy{replication_factor: 1}` and required a manual
 `ALTER KEYSPACE` to switch to NetworkTopologyStrategy. The current bootstrap
 applies the declared replication policy to both `sesamefs` and `system_auth`
-on every `docker compose up`, so the first deploy of this build will
-`ALTER KEYSPACE` the existing cluster.
+when the `cassandra-bootstrap` service runs. That service is in the `bootstrap`
+profile, so an ordinary `docker compose up` does not run it. The first bootstrap
+of this build will `ALTER KEYSPACE` the existing cluster.
 
 Before pulling, on each existing node:
 
 1. Confirm the cluster's actual DC name (`docker compose -f docker-compose.prod.yml exec cassandra nodetool status`) and make sure `CASSANDRA_DC` in `.env` matches it. The bootstrap will refuse to apply a policy that does not include the local DC.
 2. Set `CASSANDRA_REPLICATION_CLASS=NetworkTopologyStrategy` and `CASSANDRA_REPLICATION_DCS` to the full topology you want (single-region: `dc-name:1`; multi-region: `dc-na:1,dc-eu:1,...`).
 3. Keep `CASSANDRA_CONSISTENCY=LOCAL_QUORUM` and `CASSANDRA_SERIAL_CONSISTENCY=SERIAL` unless you are deliberately changing the Cassandra consistency contract. In multi-region, `SERIAL` is the safe default for LWT/CAS on shared rows such as library HEAD and block refcounts.
-4. Pull and `docker compose up -d` as usual. The bootstrap container reapplies the policy idempotently.
-5. Single-region single-DC `SimpleStrategy{rf=1} → NetworkTopologyStrategy{dc:1}` places replicas identically; repair is a no-op but harmless. Multi-DC migrations or RF changes still require `nodetool repair sesamefs` and `nodetool repair system_auth` after the ALTER.
+4. Stop SesameFS on every node in every DC (`docker compose -f docker-compose.prod.yml stop sesamefs`) and keep Cassandra running. Pull the new build.
+5. Apply the policy as in [Step M4](#step-m4--deploy-order):
+   - run the bootstrap once from the designated admin node only (M4.5);
+   - verify both keyspaces (M4.6);
+   - if the change increases RF or adds a DC with existing data, complete the full repair on every node in every DC (M4.7).
+
+   A single-DC switch from `SimpleStrategy{rf=1}` to `NetworkTopologyStrategy{dc:1}` preserves replica placement and needs no repair.
+6. Start SesameFS only after step 5 has succeeded, the first node alone, as in M4.8.
 
 ### Restart a service
 
@@ -1893,6 +1894,7 @@ If every line is `[OK]`, proceed to Step M4.
 ### Step M4 — Deploy order
 
 1. **Declare Cassandra replication in `.env` before first boot** on every node:
+   For choosing the RF per DC, see [Cassandra topology options](./CASSANDRA-TOPOLOGY-OPTIONS.md).
 
   ```bash
   # The project default is NetworkTopologyStrategy.
@@ -1954,21 +1956,25 @@ If every line is `[OK]`, proceed to Step M4.
   # Should show every node as UN (Up/Normal) in its respective DC
   ```
 
-5. **Run Cassandra bootstrap once from the designated admin node only**:
+5. **Run Cassandra bootstrap once from the designated admin node only**.
+   Confirm Cassandra is healthy before running the one-shot container.
 
-  ```bash
-  docker compose -f docker-compose.prod.yml --profile bootstrap up cassandra-bootstrap
-  ```
+   ```bash
+   docker compose -f docker-compose.prod.yml --profile bootstrap run --rm --no-deps -T cassandra-bootstrap
+   ```
 
-  > The bootstrap retries every 15 s until the application role holds its grants, up to
-  > `CASSANDRA_BOOTSTRAP_ATTEMPTS` (default 12). On a fresh three-DC cluster the first attempt
-  > usually fails right after the `system_auth` change and the second converges
-  > (`ISSUE-CASSANDRA-BOOTSTRAP-3DC-ROLE-01`). A non-zero exit means it never converged:
-  > read its log before running it again. Running it on a configured cluster is safe.
-  >
-  > Do **not** target `cassandra-bootstrap` on more than one node. In a
-  > multi-DC cluster that would reapply auth/keyspace/replication changes from
-  > multiple places and can leave Cassandra metadata inconsistent.
+   > Continue to Step M4.6 only after the command exits with code `0`. Compose returns
+   > the bootstrap process's exit code. The bootstrap retries every 15 s until the
+   > application role holds its grants, up to `CASSANDRA_BOOTSTRAP_ATTEMPTS` (default 12).
+   > On a fresh three-DC cluster, the first attempt can fail after changing
+   > `system_auth` (see `ISSUE-CASSANDRA-BOOTSTRAP-3DC-ROLE-01`).
+   >
+   > A nonzero exit can occur after one or both keyspaces have already changed. Keep
+   > SesameFS stopped and use the command output to diagnose the failure before retrying.
+   >
+   > Run the bootstrap only from the designated admin node. In a multi-DC cluster,
+   > running it from multiple nodes reapplies auth, keyspace and replication changes
+   > from multiple places and can leave Cassandra metadata inconsistent.
 
 6. **Verify the applied replication policy** (from any node):
 
@@ -1977,17 +1983,27 @@ If every line is `[OK]`, proceed to Step M4.
   docker compose -f docker-compose.prod.yml exec cassandra sh -lc 'cqlsh -u cassandra -p "$CASSANDRA_SUPERUSER_PASSWORD" -e "DESCRIBE KEYSPACE system_auth"'
   ```
 
-7. **Run repair to sync existing data when expanding an existing cluster** (on each new node):
+7. **Run full repair after increasing RF or adding a DC to a cluster with existing data**.
+   Once the new replication policy is in effect and all Cassandra nodes are up, run
+   both commands on every Cassandra node in every DC. `-pr` selects the node's primary
+   token ranges. Running on all nodes covers the cluster.
 
-  ```bash
-  docker compose -f docker-compose.prod.yml exec cassandra nodetool repair sesamefs
-  docker compose -f docker-compose.prod.yml exec cassandra nodetool repair system_auth
-  ```
+   ```bash
+   docker compose -f docker-compose.prod.yml exec cassandra nodetool repair --full -pr sesamefs
+   docker compose -f docker-compose.prod.yml exec cassandra nodetool repair --full -pr system_auth
+   ```
 
-  > This is required when you add a new DC after data already exists, including
-  > existing auth metadata in `system_auth`. For a fresh empty cluster where
-  > all DCs are bootstrapped before SesameFS starts serving traffic, this step
-  > can be skipped.
+   > Treat the time from the `ALTER` until both repairs complete on every node as a
+   > maintenance window: keep every SesameFS replica in every DC stopped. As soon as the
+   > new policy applies, Cassandra routes reads to the new replicas before they hold
+   > data. A quorum read can then be answered only by empty replicas. For example,
+   > raising a DC from RF 1 to 3 makes `LOCAL_QUORUM` 2 of 3, and two new replicas
+   > can answer. The read then reports a row as absent. SesameFS uses
+   > absence reads, including `EACH_QUORUM` absence proofs, to make decisions, so a
+   > false absence is not just a stale read. Start SesameFS only after both repairs
+   > have finished. Full repair includes data already marked repaired, including auth
+   > metadata in `system_auth`. A fresh empty cluster can skip this step.
+   > See the [Cassandra 5.0 repair procedure](https://cassandra.apache.org/doc/5.0/cassandra/managing/operating/repair.html#full-repair-example).
 
 8. **Start SesameFS + frontend**, the first node alone, then all others once its
    migration has logged `Migrations completed successfully`:

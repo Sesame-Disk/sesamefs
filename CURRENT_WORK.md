@@ -1,6 +1,16 @@
 # Current Work
 
-## Active slice: hot-path Paxos characterization and option evaluation (2026-11-09, 2026-12-08)
+## Active slice: Cassandra topology options (2026-12-09)
+
+Docs only. [Cassandra topology options](docs/CASSANDRA-TOPOLOGY-OPTIONS.md) compares RF
+layouts for three regions (1/1/1, 3/1/1, 3/2/2, 3/3/3) against the consistency levels the
+code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
+`EACH_QUORUM` for repair and GC proofs. Recommends 3/3/3 for per-DC node tolerance or
+3/2/2 with less redundancy. In 3/1/1, loss of the main region blocks global Paxos and
+HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
+No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
+
+## Previous merged slice: hot-path Paxos characterization and option evaluation (2026-11-09, 2026-12-08, PRs #332, #337)
 
 Characterization only, no runtime change. A real-Cassandra test counts the Paxos rounds of
 each upload route: a web upload runs N + d + 7 (N new blocks, d directory levels), a desktop
