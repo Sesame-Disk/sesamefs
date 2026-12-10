@@ -147,19 +147,19 @@ application applies the embedded schema migrations when `go run` starts.
 
 ```bash
 cp .env.prod.example .env
-# Fill in all values in .env, then bring up Cassandra first:
-docker compose -f docker-compose.prod.yml up -d cassandra
+# Fill in all values in .env, then bring up Cassandra and wait until it is healthy:
+docker compose -f docker-compose.prod.yml up -d --wait cassandra
 
-# Run the one-shot Cassandra bootstrap explicitly from the designated node:
-docker compose -f docker-compose.prod.yml --profile bootstrap up cassandra-bootstrap
+# Run the one-shot Cassandra bootstrap once, from the designated admin node only:
+docker compose -f docker-compose.prod.yml --profile bootstrap run --rm --no-deps -T cassandra-bootstrap
 
-# Start the normal app services:
+# Start the app services only after the bootstrap exited with code 0:
 docker compose -f docker-compose.prod.yml up -d sesamefs frontend
 ```
 
 If SesameFS runs behind nginx or another reverse proxy, set `server.trusted_proxies` in your YAML config or `SERVER_TRUSTED_PROXIES` in `.env` to the exact proxy IP/CIDR values that are allowed to supply `X-Forwarded-For` and `X-Real-IP`. In the supported production chain `client -> central nginx -> internal SesameFS nginx -> Go`, the internal nginx, typically the nginx inside the `frontend` container, preserves the real client IP already resolved by the central nginx, so Go only needs to trust the internal nginx hop. This assumes that internal nginx is private and only reachable from trusted internal paths. Leaving it empty is the secure default and makes SesameFS use the direct peer IP instead.
 
-See [docs/DEPLOY.md](docs/DEPLOY.md) for the full production guide (DNS, SSL, firewall, etc.).
+See [docs/DEPLOY.md](docs/DEPLOY.md) for the full production guide (DNS, SSL, firewall, etc.). For a multi-DC cluster and for what to do when the bootstrap exits nonzero, follow [Step M4](docs/DEPLOY.md#step-m4--deploy-order).
 
 ### Multi-Region Testing
 
