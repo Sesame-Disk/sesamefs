@@ -1,9 +1,14 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-
-type Credentials = {
-  email: string;
-  password: string;
-};
+import {
+  baseURL,
+  credentials,
+  dedicatedSessionToken,
+  getErrorMessage,
+  isLocalDesktopBaseURL,
+  readJSON,
+  sessionToken,
+  type SmokeRole,
+} from './smoke-auth';
 
 type PublicSmokeRepoResult =
   | { repoId: string; repoName: string }
@@ -12,64 +17,6 @@ type PublicSmokeRepoResult =
 type PublicLinkResult =
   | { token: string }
   | { skipReason: string };
-
-const baseURL = process.env.DESKTOP_BASE_URL || 'http://localhost:3000';
-const trustedDesktopHosts = new Set(['localhost', '127.0.0.1', 'frontend']);
-
-function isTrustedDesktopBaseURL(url: string) {
-  try {
-    const { hostname, protocol } = new URL(url);
-    return (protocol === 'http:' || protocol === 'https:') && trustedDesktopHosts.has(hostname);
-  } catch {
-    return false;
-  }
-}
-
-const isLocalDesktopBaseURL = isTrustedDesktopBaseURL(baseURL);
-
-function requireEnv(name: string) {
-  const value = process.env[name];
-  return typeof value === 'string' && value.length > 0;
-}
-
-function assertDesktopSmokeCredentialConfig() {
-  if (isLocalDesktopBaseURL) {
-    return;
-  }
-
-  const requiredVars = [
-    'DESKTOP_SMOKE_USER_EMAIL',
-    'DESKTOP_SMOKE_USER_PASSWORD',
-    'DESKTOP_SMOKE_ORG_ADMIN_EMAIL',
-    'DESKTOP_SMOKE_ORG_ADMIN_PASSWORD',
-    'DESKTOP_SMOKE_SYS_ADMIN_EMAIL',
-    'DESKTOP_SMOKE_SYS_ADMIN_PASSWORD',
-  ];
-  const missingVars = requiredVars.filter((name) => !requireEnv(name));
-
-  if (missingVars.length > 0) {
-    throw new Error(
-      `Set explicit DESKTOP_SMOKE_* credentials for non-local runs. Missing: ${missingVars.join(', ')}`
-    );
-  }
-}
-
-assertDesktopSmokeCredentialConfig();
-
-const credentials = {
-  user: {
-    email: process.env.DESKTOP_SMOKE_USER_EMAIL || 'user@sesamefs.local',
-    password: process.env.DESKTOP_SMOKE_USER_PASSWORD || 'dev-token-user',
-  },
-  orgAdmin: {
-    email: process.env.DESKTOP_SMOKE_ORG_ADMIN_EMAIL || 'admin@sesamefs.local',
-    password: process.env.DESKTOP_SMOKE_ORG_ADMIN_PASSWORD || 'dev-token-admin',
-  },
-  sysAdmin: {
-    email: process.env.DESKTOP_SMOKE_SYS_ADMIN_EMAIL || 'superadmin@sesamefs.local',
-    password: process.env.DESKTOP_SMOKE_SYS_ADMIN_PASSWORD || 'dev-token-superadmin',
-  },
-} satisfies Record<string, Credentials>;
 
 const publicSmokeRepoPrefix = 'desktop-split-public-smoke-';
 const publicLinkPassword = 'desktop-split-secret';
@@ -93,45 +40,6 @@ function authHeaders(token: string) {
 
 function hasPublicSmokePrefix(value: string) {
   return publicSmokePrefixes().some((prefix) => value.startsWith(prefix));
-}
-
-async function readJSON(response: { json(): Promise<unknown> }) {
-  try {
-    return await response.json();
-  } catch {
-    return {};
-  }
-}
-
-function getErrorMessage(payload: unknown) {
-  if (!payload || typeof payload !== 'object') {
-    return '';
-  }
-
-  const candidate = payload as Record<string, unknown>;
-  const error = candidate.error ?? candidate.error_msg;
-  return typeof error === 'string' ? error : '';
-}
-
-async function loginViaAPI(request: APIRequestContext, user: Credentials) {
-  const response = await request.post('/api2/auth-token/', {
-    form: {
-      username: user.email,
-      password: user.password,
-    },
-  });
-
-  const payload = await readJSON(response) as Record<string, unknown>;
-  if (!response.ok()) {
-    throw new Error(`API login failed for ${user.email}: ${getErrorMessage(payload) || response.status()}`);
-  }
-
-  const token = payload.token;
-  if (typeof token !== 'string' || token.length === 0) {
-    throw new Error(`API login for ${user.email} did not return a token`);
-  }
-
-  return token;
 }
 
 async function cleanupPublicSmokeArtifacts(request: APIRequestContext, token: string) {
@@ -323,79 +231,100 @@ async function createProtectedUploadLink(request: APIRequestContext, token: stri
   return { token: linkToken };
 }
 
-async function login(page: Page, user: Credentials, nextPath: string) {
-  const encodedNext = encodeURIComponent(nextPath);
+// The desktop login page is SSO-only: it has no password form. A completed SSO
+// login ends with the backend setting the httpOnly `sesamefs_auth` cookie to
+// `<email>@<token>`. The smoke environment has no identity provider, so it gets
+// an API token (see smoke-auth.ts) and installs that same cookie before opening
+// the requested route.
+async function login(page: Page, role: SmokeRole, nextPath: string, token = sessionToken(role)) {
+  await page.context().addCookies([{
+    name: 'sesamefs_auth',
+    value: `${credentials[role].email}@${token}`,
+    url: baseURL,
+    httpOnly: true,
+    sameSite: 'Lax',
+  }]);
 
-  await page.goto(`/login/?next=${encodedNext}`);
-  await expect(page).toHaveURL(new RegExp(`/login/\\?next=${encodedNext}$`));
-
-  await page.locator('#email').fill(user.email);
-  await page.locator('#password').fill(user.password);
-  await page.getByRole('button', { name: /log in/i }).click();
+  await page.goto(nextPath);
 
   await expect(page).toHaveURL(new RegExp(`${escapeRegExp(nextPath)}/?$`));
   await expect(page.locator('#main')).toBeVisible();
 }
 
+async function expectSSOLoginPage(page: Page) {
+  const panel = page.getByRole('region', { name: 'Login form' });
+  await expect(panel).toBeVisible();
+  // The panel shows the SSO button when OIDC is configured, and a notice otherwise.
+  await expect(
+    panel.getByRole('button', { name: 'Continue with SSO' })
+      .or(panel.getByText('SSO is not available in this environment', { exact: false }))
+  ).toBeVisible();
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+}
+
 test.describe('Desktop split smoke', () => {
-  test('redirects unauthenticated app routes to login', async ({ page }) => {
+  test('redirects unauthenticated app routes to the SSO login page', async ({ page }) => {
     await page.goto('/dashboard/');
 
     await expect(page).toHaveURL(/\/login\/\?next=%2Fdashboard%2F$/);
-    await expect(page.locator('#email')).toBeVisible();
-    await expect(page.locator('#password')).toBeVisible();
+    await expectSSOLoginPage(page);
   });
 
-  test('completes login and returns to the requested dashboard route', async ({ page }) => {
-    await login(page, credentials.user, '/dashboard/');
+  test('opens the requested dashboard route with a session cookie', async ({ page }) => {
+    await login(page, 'user', '/dashboard/');
 
     await expect(page.getByRole('link', { name: 'All Activities' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Shared with me' })).toBeVisible();
   });
 
   test('logs out from the account menu', async ({ page }) => {
-    await login(page, credentials.user, '/dashboard/');
+    // Logout can revoke the session token, so this test does not use the shared one.
+    await login(page, 'user', '/dashboard/', await dedicatedSessionToken(page.request, 'user'));
 
     await page.locator('#my-info').click();
     await expect(page.locator('#user-info-popup')).toBeVisible();
     await page.getByRole('link', { name: 'Log out' }).click();
 
     await expect(page).toHaveURL(/\/login\/(\?next=%2F)?$/);
-    await expect(page.locator('#email')).toBeVisible();
+    await expectSSOLoginPage(page);
+
+    // The backend cleared the session, so app routes require login again.
+    await page.goto('/dashboard/');
+    await expect(page).toHaveURL(/\/login\/\?next=%2Fdashboard%2F$/);
   });
 
   test('loads org admin routes for authorized users', async ({ page }) => {
-    await login(page, credentials.orgAdmin, '/org/info/');
+    await login(page, 'orgAdmin', '/org/info/');
 
-    await expect(page.locator('h3.sf-heading')).toContainText('Admin');
+    await expect(page.getByRole('heading', { name: 'Admin', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Users' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Groups' })).toBeVisible();
   });
 
   test('blocks org admin routes for non-admin users before mount', async ({ page }) => {
-    await login(page, credentials.user, '/org/info/');
+    await login(page, 'user', '/org/info/');
 
     await expect(page.getByRole('heading', { name: 'Permission denied' })).toBeVisible();
     await expect(page.getByText('organization admin access', { exact: false })).toBeVisible();
   });
 
   test('loads sys admin routes for superadmins', async ({ page }) => {
-    await login(page, credentials.sysAdmin, '/sys/info/');
+    await login(page, 'sysAdmin', '/sys/info/');
 
-    await expect(page.locator('h3.sf-heading')).toContainText('System Admin');
+    await expect(page.getByRole('heading', { name: 'System Admin', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Users' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Libraries' })).toBeVisible();
   });
 
   test('blocks sys admin routes for non-superadmins before mount', async ({ page }) => {
-    await login(page, credentials.user, '/sys/info/');
+    await login(page, 'user', '/sys/info/');
 
     await expect(page.getByRole('heading', { name: 'Permission denied' })).toBeVisible();
     await expect(page.getByText('system admin access', { exact: false })).toBeVisible();
   });
 
   test('org subscription view', async ({ page }) => {
-    await login(page, credentials.orgAdmin, '/dashboard/');
+    await login(page, 'orgAdmin', '/dashboard/');
 
     const subscriptionEnabled = await page.evaluate(() => Boolean(window.app?.pageOptions?.enableSubscription));
     test.skip(!subscriptionEnabled, 'Subscriptions are disabled in the current environment.');
@@ -407,7 +336,7 @@ test.describe('Desktop split smoke', () => {
 
 test.describe.serial('Desktop split public link smoke', () => {
   test('loads password-protected public share links through the frontend shell', async ({ page, request }) => {
-    const token = await loginViaAPI(request, credentials.orgAdmin);
+    const token = sessionToken('orgAdmin');
     await cleanupPublicSmokeArtifacts(request, token);
 
     const repo = await createPublicSmokeRepo(request, token, 'share');
@@ -464,7 +393,7 @@ test.describe.serial('Desktop split public link smoke', () => {
   });
 
   test('loads password-protected public upload links through the frontend shell', async ({ page, request }) => {
-    const token = await loginViaAPI(request, credentials.orgAdmin);
+    const token = sessionToken('orgAdmin');
     await cleanupPublicSmokeArtifacts(request, token);
 
     const repo = await createPublicSmokeRepo(request, token, 'upload');
