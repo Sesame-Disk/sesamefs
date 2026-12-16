@@ -405,18 +405,21 @@ No Go module or frontend lockfile is changed for them here.
 
 ### Go modules
 
-`govulncheck ./...` reports all six as reachable from this module.
+`govulncheck ./...` reported all six as reachable from this module on 2026-10-21.
 
 | Module | Current | Fixed in | Advisories |
 |---|---|---|---|
-| `golang.org/x/net` | v0.56.0 | v0.60.0 | GO-2026-6617, GO-2026-6612, GO-2026-6611, GO-2026-6603 |
 | `github.com/xuri/excelize/v2` | v2.11.0 | v2.11.1-0.20260915055537-22f76f9acb94 | GO-2026-6688, GO-2026-6684 |
+
+**2026-12-16:** the four `golang.org/x/net` advisories (GO-2026-6617, GO-2026-6612,
+GO-2026-6611, GO-2026-6603) are fixed by `x/net` v0.64.0 and removed from the table.
+`govulncheck` now reports 6 reachable, all in `excelize`.
 
 Keep the module updates separate from the CA toolchain change and run the full
 Go suite afterwards.
 
 **2026-11-06 re-run on main@a21f4203d:** `govulncheck` reports 10 reachable: the four
-`x/net` entries above and six for `excelize` (adding GO-2026-6680, GO-2026-6677,
+`x/net` entries (fixed since) and six for `excelize` (adding GO-2026-6680, GO-2026-6677,
 GO-2026-6676 and GO-2026-6674). `npm audit --omit=dev` reports 40: 2 critical, 16
 high, 18 moderate, 4 low. The `seafile-js` update is open as #324, with #325 for the
 nested `form-data`. **Do not merge either yet:** `seafile-js` 0.2.241 no longer exports
