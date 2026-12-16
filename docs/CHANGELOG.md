@@ -8,6 +8,20 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-16 — Go 1.26.12 and golang.org/x/net v0.64.0
+
+Pin `go.mod`, both build images and the Go images used by the test, rehearsal and
+schema-equivalence scripts to Go 1.26.12, the 8 December 2026 security release.
+CVE-2026-97048 and CVE-2026-97049 (excessive memory parsing media types and
+multipart headers) are in code the upload handlers use; CVE-2026-97044,
+CVE-2026-97047 and CVE-2026-97053 are in `net/http` and `net/http/httputil`.
+`golang.org/x/net` moves from v0.56.0 to v0.64.0, which also closes the four
+deferred `x/net` advisories in KNOWN_ISSUES; it raises `x/crypto` to v0.60.0,
+`x/sync` to v0.25.0, `x/sys` to v0.50.0 and `x/text` to v0.44.0. `govulncheck`
+goes from 15 reachable advisories to 6, all in `excelize`, which stays deferred.
+No application API, schema or configuration change. The fixes reach a deployment
+when its image is rebuilt and redeployed.
+
 ## 2026-11-18 — Go 1.26.11 for the 10 November 2026 security release
 
 Pin `go.mod`, both build images and the Go images used by the test, rehearsal and

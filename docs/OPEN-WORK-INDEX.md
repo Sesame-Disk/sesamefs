@@ -16,7 +16,7 @@ No gate closes. PRE-GC/A1 OPEN, GC OFF.
 
 [PR #322](https://github.com/Sesame-Disk/sesamefs/pull/322) fixes the CA/TLS
 standard-library advisories only. The remaining reachable Go module findings
-(`golang.org/x/net`, `excelize`) and the frontend lockfile findings — critical
+(`excelize`) and the frontend lockfile findings — critical
 `form-data` via `seafile-js` before the proposed bump, direct editor/postcss
 highs, and the dev backlog — are tracked in
 [KNOWN_ISSUES](./KNOWN_ISSUES.md#deferred-dependency-advisories-2026-10-21).
