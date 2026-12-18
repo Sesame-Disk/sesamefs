@@ -226,6 +226,10 @@ type UploadLinkCreateRequest struct {
 // CreateUploadLink creates a new upload link
 // Implements: POST /api/v2.1/upload-links/
 func (h *UploadLinkHandler) CreateUploadLink(c *gin.Context) {
+	if !requireUploadLinkMutationCredential(c) {
+		return
+	}
+
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
@@ -394,6 +398,10 @@ func (h *UploadLinkHandler) CreateUploadLink(c *gin.Context) {
 // DeleteUploadLink deletes an upload link
 // Implements: DELETE /api/v2.1/upload-links/:token/
 func (h *UploadLinkHandler) DeleteUploadLink(c *gin.Context) {
+	if !requireUploadLinkMutationCredential(c) {
+		return
+	}
+
 	token := c.Param("token")
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
@@ -424,6 +432,10 @@ func (h *UploadLinkHandler) DeleteUploadLink(c *gin.Context) {
 // UpdateUploadLink updates an upload link (expiration, password)
 // Implements: PUT /api/v2.1/upload-links/:token/
 func (h *UploadLinkHandler) UpdateUploadLink(c *gin.Context) {
+	if !requireUploadLinkMutationCredential(c) {
+		return
+	}
+
 	token := c.Param("token")
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")

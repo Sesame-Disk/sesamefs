@@ -8,6 +8,19 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-17 — Close read-scoped API key bypass on upload-links and file-shares
+
+Apply the API-key scope ceiling in the six upload-link and file-share mutation
+handlers. Upload-link create/update/delete now require `read-write` (or `admin`);
+file-share create/update/delete require `admin`; repo API tokens are refused
+explicitly for all six mutations. Existing library authority, live-library,
+permission-flag and creator-ownership checks remain in place. Direct API keys and
+sessions derived through `/api2/auth-token/` are both covered; ordinary sessions
+are unchanged. Unit handler tests and the real-stack integration matrix verify
+denial, allowed scopes, scope-not-authority, repo-token refusal and revoked
+derived-session rejection. Closes `ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`.
+No schema, configuration or response-shape change for authorized callers.
+
 ## 2026-12-16 — Go 1.26.12 and golang.org/x/net v0.64.0
 
 Pin `go.mod`, both build images and the Go images used by the test, rehearsal and

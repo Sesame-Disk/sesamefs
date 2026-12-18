@@ -632,7 +632,7 @@ certify. Neither closes `ISSUE-LIB-DELETED-FENCE-01`, a productive consumer, PC-
 | **Anonymous object-storage downloads** | ✅ Closed (2026-08-07) — never affected production | The `mc anonymous set download` lines existed only in the four development/test Compose files. Production deploys from `docker-compose.prod.yml`, which ships no MinIO, against provider-native S3 that is private by default. The lines are now removed; nothing depended on them, since every MinIO consumer authenticates. The original entry overstated the finding by not separating the dev Compose files from the production one. See ISSUE-OBJECT-STORAGE-ANONYMOUS-DOWNLOAD-01. |
 | **Chunked upload chunk state is node-local** | 🔴 Open — multi-instance only | `chunkManager` is process-local; non-sticky routing silently drops files. See ISSUE-UPLOAD-CHUNK-MULTINODE-01 (readiness B1). |
 | **Library mutations have no permission gate** | ✅ Fixed 2026-08-22 | `UpdateLibrary`, `POST /:repo_id?op=rename` and `ChangeStorageClass` ran behind `authMiddleware` only and never consulted the caller's authority. All three now distinguish the canonical owner from organization-role overrides: owner API keys require `read-write`, organization owner/admin/superadmin overrides require `admin`, repo API tokens and content shares remain insufficient. Negative tests cover all three handlers. See ISSUE-LIBRARY-MUTATION-NO-PERMISSION-CHECK-01, and ISSUE-LIBRARY-CLASS-CHANGE-RESIDENCY-01 for the remaining runtime-placement and historical-content residency scope. |
-| **API-key read scope bypasses upload-link and file-share mutations** | 🔴 Open — verified preexisting 2026-08-22 | Six authenticated mutation handlers resolve the user's underlying library authority or link ownership without applying the current credential's API-key scope. A `read` API key can create, update or delete upload links and, for an owner/admin user, create, update or delete user/group shares. Both direct API-key auth and derived sessions are affected. See ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01. |
+| **API-key read scope bypasses upload-link and file-share mutations** | ✅ Fixed 2026-12-17 | Six authenticated mutation handlers now apply the current credential's ceiling before mutation: upload-link create/update/delete require `read-write` (or `admin`), file-share create/update/delete require `admin`, and repo API tokens are refused. Library authority and creator ownership checks remain additive. Unit and real-stack direct-key/derived-session matrices cover all six handlers. See ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01. |
 | **Desktop SSO pending-token store** | 🔴 Open — multi-instance only | In-memory per process; poll and callback on different instances never deliver the token. See ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01. |
 | OIDC Authentication | ✅ Complete (Phase 1) | `docs/OIDC.md` |
 | Garbage Collection | 🔴 **Destructive GC disabled; PRE-GC/A1 OPEN** | X1 (`ISSUE-GC-UPLOAD-FENCE-REMATERIALIZATION-01`) is CLOSED for the stated physical-life scope: the maintainer merged [the E1 decision](./E1-FINAL-DISPOSITION.md#final-acceptance-decision-2026-10-16) in #312 on 2026-10-17. Its [criterion disposition](#issue-gc-upload-fence-rematerialization-01-physical-delete-aba-can-remove-re-uploaded-bytes) separates exact identity, ownership, recovery and publication from remaining convergence. X2 is closed under its stable-topology contract. GC stays OFF fleet-wide until the complete [PRE-GC/A1 gate](./X1-CRITICAL-PATH.md#6-pre-gc-list-a1-prerequisites) also closes; this is not production readiness. |
@@ -12287,7 +12287,7 @@ this fix is not progress against any of X1's four closure criteria.
 
 ### ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01: Read-scoped API keys can perform upload-link and file-share mutations
 
-**Status**: 🔴 Open — verified preexisting 2026-08-22; accepted by the maintainer for the [disposable internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#accepted-go-live-blockers) on 2026-11-06, not closed
+**Status**: ✅ Fixed 2026-12-17 — verified preexisting 2026-08-22; accepted by the maintainer for the [disposable internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#accepted-go-live-blockers) on 2026-11-06, now closed
 **Severity**: High (authorization / least-privilege bypass)
 **Affected**: `UploadLinkHandler.CreateUploadLink`, `UpdateUploadLink`,
 `DeleteUploadLink`; `FileShareHandler.CreateShare`, `UpdateSharePermission`,
@@ -12346,6 +12346,20 @@ violates the advertised `read` / `read-write` / `admin` contract.
 - `admin` is required for file-share administration.
 - Ordinary session behavior remains unchanged.
 - Revoked and expired derived credentials retain their existing failure behavior.
+
+#### Resolution (2026-12-17)
+
+All six handlers apply `requireUploadLinkMutationCredential` (upload-links:
+`read-write` or `admin`) or `requireFileShareMutationCredential` (file-shares:
+`admin`) before any state read or mutation. Repo API tokens are explicitly
+rejected for all six mutations. Existing library-authority, live-library,
+permission-flag and creator-ownership checks remain in place. Unit tests pin
+handler-level refusal and admin/ordinary-session validation paths; the
+real-stack integration matrix covers direct API keys, sessions derived via
+`/api2/auth-token/`, repo API tokens, revoked derived sessions, and that an
+`admin` key does not substitute for library authority. `read` keys and
+non-`admin` keys cannot mutate shares; `read-write` keys can manage only
+upload-links for which the user already has authority.
 
 ---
 

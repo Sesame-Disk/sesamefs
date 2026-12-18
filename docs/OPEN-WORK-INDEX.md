@@ -412,20 +412,22 @@ Three gates, kept separate on purpose:
   X2 closed 2026-08-14.
   See the GC section below.
 - **Single-node go-live** — blocked by the resource-amplification finding
-  below (`ISSUE-SYNC-FSID-WORK-AMPLIFICATION-01`) and the API-key mutation-scope
-  bypass (`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`).
-  `ISSUE-RECVFS-DECOMPRESSION-AMPLIFICATION-01` was fixed 2026-10-05 (see
-  Recently closed). Nothing about GC gates
-  these, and closing X1 does not close them. `ISSUE-ZIP-STREAM-LATEFAIL-01` is
-  Medium per the registry, not a go-live blocker. The maintainer
+  below (`ISSUE-SYNC-FSID-WORK-AMPLIFICATION-01`). The API-key mutation-scope
+  bypass (`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`) was fixed
+  2026-12-17. `ISSUE-RECVFS-DECOMPRESSION-AMPLIFICATION-01` was fixed
+  2026-10-05 (see Recently closed). Nothing about GC gates these, and closing
+  X1 does not close them. `ISSUE-ZIP-STREAM-LATEFAIL-01` is Medium per the
+  registry, not a go-live blocker. The maintainer
   [accepted both for the disposable internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#accepted-go-live-blockers)
-  (2026-11-06); they stay OPEN and still block external users or data that must survive.
+  (2026-11-06); the remaining resource-amplification finding stays OPEN and
+  still blocks external users or data that must survive.
 - **Multi-instance operation** — additionally blocked by the node-local
   state issues in the table below.
 
 What genuinely closed: NF-1 2026-07-25; B4 2026-08-04; the object-storage
 posture issue and the sync public-link token auth gap 2026-08-07;
-`ISSUE-LIBRARY-MUTATION-NO-PERMISSION-CHECK-01` 2026-08-22. See
+`ISSUE-LIBRARY-MUTATION-NO-PERMISSION-CHECK-01` 2026-08-22;
+`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01` 2026-12-17. See
 [PROD-SECURITY-READINESS-20260724.md](./PROD-SECURITY-READINESS-20260724.md)
 (dated snapshot) and
 [PROD-READINESS-VERIFICATION-20260822.md](./PROD-READINESS-VERIFICATION-20260822.md)
@@ -573,7 +575,7 @@ logical-block PK replacement, and X1 remain open.
 | `ISSUE-PCD1B-AUTHORITY-CLAIM-RETIREMENT-01` | MEDIUM (P2) — accepted debt, registered 2026-09-20 | Identity authority claims are write-once and non-expiring and survive deletion of their source row, so claims for failed initializations, losing commits and deleted identities/libraries accumulate with no retirement protocol. Greenfield cost, not historical residue; not a merge precondition for #228/#229 | [known issue](./KNOWN_ISSUES.md#issue-pcd1b-authority-claim-retirement-01) · [PC-D1B](./PC-D1B-METADATA-IDENTITY-AUTHORITY.md) |
 | `ISSUE-SYNC-PUTBLOCK-READINESS-HOTPATH-COST-01` | P2 (performance) | #206's declared O(N)-per-block readiness cost has no tuned concurrency default, no redundant-read elimination, and no per-block pipeline; three independent follow-up lines, not a #206 blocker | [known issue](./KNOWN_ISSUES.md#issue-sync-putblock-readiness-hotpath-cost-01) - tech debt, unstarted |
 | `ISSUE-PUBLISH-REPAIR-KNOWN-LOSER-DURABILITY-01` | MEDIUM (P2) — OPEN PRE-GC cleanup/convergence (E1-16: W2-12 X1 safety CLOSED-EVIDENCE) | E1-12 Office pre-D safety subset CLOSED-EVIDENCE: actual CAS-loser → SIGKILL → zero refs → productive GC veto → fresh-process UNKNOWN retention. No durable loser witness or eventual cleanup authority; W2-12 overall OPEN | [known issue](./KNOWN_ISSUES.md#issue-publish-repair-known-loser-durability-01) · [E1-12 evidence](./E1-12-KNOWN-LOSER-CRASH-SAFETY.md) |
-| `ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01` | HIGH | Six upload-link and file-share mutation handlers apply the user's underlying library authority or creator identity without applying the current credential's API-key scope; a `read` key can exceed its advertised authority | Verified preexisting 2026-08-22; direct API keys and derived sessions are affected. See [known issue](./KNOWN_ISSUES.md) and [technical debt](./TECHNICAL-DEBT.md#14-api-key-scope-hardening-follow-up-2026-04-04) |
+| `ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01` | HIGH ✅ Fixed 2026-12-17 | Six upload-link and file-share mutation handlers now apply the credential ceiling: upload-links require `read-write`/`admin`, file-shares require `admin`, and repo API tokens are refused. Direct-key and derived-session unit/real-stack matrices cover all six; library authority and ownership checks remain additive | [known issue](./KNOWN_ISSUES.md#issue-apikey-read-scope-uploadlink-fileshare-01-read-scoped-api-keys-can-perform-upload-link-and-file-share-mutations) · [technical debt](./TECHNICAL-DEBT.md#14-api-key-scope-hardening-follow-up-2026-04-04) |
 | `ISSUE-GC-STALE-CLAIM-READ-CONSISTENCY-01` | ✅ Resolved (`333db3c5e`, P4a; see KNOWN_ISSUES) — the separate `ISSUE-GC-STALE-CLAIM-SETTLE-RACE-01` remains open PRE-GC | `ReleaseStaleBlockClaim` decides "no claim to release" from a session-consistency read, and that zero makes the caller consume the candidate — so a claim taken by a GC worker in ANOTHER datacenter (RF 1 per DC: the quorums do not intersect) can be missed, stranding a live block behind `gc_state='deleting'`. No data loss; the cost is a permanent upload refusal. Found auditing X2; the clean fix depends on X1's serial-domain decision (EACH_QUORUM here would couple ordinary queue drain to every DC being up; SERIAL collides with R12) |
 | `ISSUE-LIBRARY-HEAD-SERIAL-DOMAIN-01` | MEDIUM (multi-DC only) ✅ **Resolved 2026-09-14** | The six canonical HEAD-authority LWTs (four legacy writers plus the two PC-D1A authority-only primitives) pin `SerialConsistency(db.LibraryHeadSerialConsistency)` = global `SERIAL` and no longer inherit `serial_consistency`. Session default `LOCAL_SERIAL` is still allowed for other LWTs. PC-0 chain-pins the domain; mutation M1–M28 RED plus PC-D1A's 13 directed mutation legs RED; real 3-DC concurrent advance + initial HEAD under session `LOCAL_SERIAL` have exactly one winner. Satisfies the PC-D1 global SERIAL prerequisite; PC-D1A foundation landed and PR #228 implemented the fail-closed certifier gate; mapping promotion is implemented by PR #233 (merged), while productive frontier activation remains OPEN | [known issue](./KNOWN_ISSUES.md#issue-library-head-serial-domain-01) |
 | `ISSUE-LIBRARY-INITIAL-HEAD-CONCURRENCY-01` | HIGH (P1) ✅ **Resolved 2026-09-11** | HEAD initialization now goes through `FSHelper.InitializeLibraryHeadIfUnset` (`IF head_commit_id = null AND created_at != null`); the two unconditional initializers are gone, `GET /commit/HEAD` returns the Paxos-settled HEAD from a blind DC instead of overwriting it; unit + single-cluster + real 3-DC handler-level evidence; `TestPC0NoUnconditionalHeadUpdateRemains` and mutation leg M10 pin the resolution; the blind-DC guarantee is stated for the shipped global `SERIAL` domain (`ISSUE-LIBRARY-HEAD-SERIAL-DOMAIN-01` closed 2026-09-14: HEAD LWTs pin global SERIAL even when the session default is `LOCAL_SERIAL`). Fourth round: `rollbackNewLibrary` takes authority with `DELETE ... IF head_commit_id = null` so a creator's own failure cannot destroy a HEAD another initializer published. `PublicationCoordinator` prerequisite met. Second review round (same day) closed 4 more runtime gaps: v4 CAS-write-timeout misclassification, creation-handler `503 Retry-After` that promised a resumption it could not deliver (now an honest `500` + preserved `repo_id`; durable resumption split out as `ISSUE-GROUP-LIBRARY-CREATION-RESUMABILITY-01`), KNOWN_LOSER cleanup ordering, and unattributed commit rows on definitive rejection | [known issue](./KNOWN_ISSUES.md#issue-library-initial-head-concurrency-01) · [PC-0 §3.4](./PUBLICATION-PROTOCOL-CHARACTERIZATION.md) · `scripts/h1-initial-head-multidc-validation.sh` |
