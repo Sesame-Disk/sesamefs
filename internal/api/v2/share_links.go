@@ -646,11 +646,15 @@ func (h *ShareLinkHandler) DeleteShareLink(c *gin.Context) {
 	userID := c.GetString("user_id")
 
 	// Read from primary table to verify ownership and get clustering keys
-	var createdBy, libID string
+	var createdBy, libID, linkType string
 	var createdAt time.Time
 	if err := h.db.Session().Query(`
-		SELECT created_by, library_id, created_at FROM share_links WHERE link_token = ?
-	`, token).Scan(&createdBy, &libID, &createdAt); err != nil {
+		SELECT created_by, library_id, created_at, link_type FROM share_links WHERE link_token = ?
+	`, token).Scan(&createdBy, &libID, &createdAt, &linkType); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "share link not found"})
+		return
+	}
+	if linkType != "share" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "share link not found"})
 		return
 	}
@@ -693,7 +697,7 @@ func (h *ShareLinkHandler) UpdateShareLink(c *gin.Context) {
 	userID := c.GetString("user_id")
 
 	// Look up existing link to verify ownership and get current values
-	var createdBy, libID, filePath, currentPermission, currentPasswordHash string
+	var createdBy, libID, filePath, currentPermission, currentPasswordHash, linkType string
 	var currentExpiresAt *time.Time
 	var viewCount, downloadCount int
 	var maxDownloads *int
@@ -701,10 +705,14 @@ func (h *ShareLinkHandler) UpdateShareLink(c *gin.Context) {
 
 	if err := h.db.Session().Query(`
 		SELECT created_by, library_id, file_path, permission, expires_at,
-		       view_count, download_count, max_downloads, created_at, password_hash
+		       view_count, download_count, max_downloads, created_at, password_hash, link_type
 		FROM share_links WHERE link_token = ?
 	`, token).Scan(&createdBy, &libID, &filePath, &currentPermission, &currentExpiresAt,
-		&viewCount, &downloadCount, &maxDownloads, &createdAt, &currentPasswordHash); err != nil {
+		&viewCount, &downloadCount, &maxDownloads, &createdAt, &currentPasswordHash, &linkType); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "share link not found"})
+		return
+	}
+	if linkType != "share" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "share link not found"})
 		return
 	}
@@ -850,12 +858,12 @@ func (h *ShareLinkHandler) BatchDeleteShareLinks(c *gin.Context) {
 	failed := make([]gin.H, 0)
 
 	for _, tk := range req.Tokens {
-		var createdBy, libID string
+		var createdBy, libID, linkType string
 		var createdAt time.Time
 		err := h.db.Session().Query(
-			`SELECT created_by, library_id, created_at FROM share_links WHERE link_token = ?`, tk,
-		).Scan(&createdBy, &libID, &createdAt)
-		if err != nil {
+			`SELECT created_by, library_id, created_at, link_type FROM share_links WHERE link_token = ?`, tk,
+		).Scan(&createdBy, &libID, &createdAt, &linkType)
+		if err != nil || linkType != "share" {
 			failed = append(failed, gin.H{"token": tk, "error_msg": "not found"})
 			continue
 		}
