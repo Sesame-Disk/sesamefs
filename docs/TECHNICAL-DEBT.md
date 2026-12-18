@@ -1284,8 +1284,15 @@ tokens. The adjacent route-surface audit remains open.
   issue resolution for the unit and real-stack direct-key/derived-session matrix.
 - The adjacent route surface still needs a systematic matrix audit; fixing these
   six handlers must not be treated as proof that every route consumes scope.
-  `ShareLinkHandler` and the legacy `shares.go` handlers show the same pattern of
-  bare authority/creator checks and need their own follow-up decision.
+  Registered follow-ups from the 2026-12-17 review:
+  `ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01`,
+  `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`,
+  `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` and
+  `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`. `ShareLinkHandler` and the legacy
+  `shares.go` handlers show the same pattern of bare authority/creator checks
+  and need their own follow-up decision. The unified `share_links` handlers now
+  validate `link_type` so they cannot cross-mutate upload-links and share-links;
+  custom share-permission mutations now require `admin` scope.
 - `admin` scope keys remain intentionally powerful and should be issued only to trusted tooling
 - some legacy handlers still compare raw `superadmin` role strings; any cross-org authority checks should be normalized to `IsPlatformSuperAdmin(...)` rather than relying on role text alone
 

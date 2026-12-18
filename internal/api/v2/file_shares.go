@@ -1064,6 +1064,10 @@ func (h *FileShareHandler) GetCustomSharePermission(c *gin.Context) {
 // CreateCustomSharePermission creates a new custom share permission for the current user.
 // POST /api/v2.1/repos/:repo_id/custom-share-permissions/
 func (h *FileShareHandler) CreateCustomSharePermission(c *gin.Context) {
+	if !requireFileShareMutationCredential(c) {
+		return
+	}
+
 	userID := c.GetString("user_id")
 
 	var body struct {
@@ -1110,6 +1114,10 @@ func (h *FileShareHandler) CreateCustomSharePermission(c *gin.Context) {
 // UpdateCustomSharePermission updates an existing custom share permission.
 // PUT /api/v2.1/repos/:repo_id/custom-share-permissions/:perm_id/
 func (h *FileShareHandler) UpdateCustomSharePermission(c *gin.Context) {
+	if !requireFileShareMutationCredential(c) {
+		return
+	}
+
 	userID := c.GetString("user_id")
 	permID := c.Param("perm_id")
 
@@ -1171,6 +1179,10 @@ func (h *FileShareHandler) UpdateCustomSharePermission(c *gin.Context) {
 // DeleteCustomSharePermission deletes a custom share permission.
 // DELETE /api/v2.1/repos/:repo_id/custom-share-permissions/:perm_id/
 func (h *FileShareHandler) DeleteCustomSharePermission(c *gin.Context) {
+	if !requireFileShareMutationCredential(c) {
+		return
+	}
+
 	userID := c.GetString("user_id")
 	permID := c.Param("perm_id")
 

@@ -16,10 +16,19 @@ file-share create/update/delete require `admin`; repo API tokens are refused
 explicitly for all six mutations. Existing library authority, live-library,
 permission-flag and creator-ownership checks remain in place. Direct API keys and
 sessions derived through `/api2/auth-token/` are both covered; ordinary sessions
-are unchanged. Unit handler tests and the real-stack integration matrix verify
-denial, allowed scopes, scope-not-authority, repo-token refusal and revoked
-derived-session rejection. Closes `ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`.
-No schema, configuration or response-shape change for authorized callers.
+are unchanged. Review follow-ups are also closed in the same change: handlers
+over the unified `share_links` table validate `link_type` so alternate
+share-link/upload-link paths cannot delete, modify or convert the wrong record,
+and custom share-permission create/update/delete require `admin` scope. Unit and
+real-stack integration matrices verify denial, allowed scopes, scope-not-authority,
+repo-token refusal, revoked derived-session rejection, alternate-route isolation
+and custom-permission protection. Closes
+`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`; independent pre-existing
+follow-ups are registered as `ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01`,
+`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`,
+`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` and
+`ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`. No schema, configuration or
+response-shape change for authorized callers.
 
 ## 2026-12-16 — Go 1.26.12 and golang.org/x/net v0.64.0
 

@@ -196,6 +196,88 @@ func TestFileShareMutations_RequireAdminScope(t *testing.T) {
 	}
 }
 
+func customSharePermissionMutationCases() []linkShareMutationCase {
+	newHandler := func() *FileShareHandler { return NewFileShareHandler(&dbpkg.DB{}) }
+	return []linkShareMutationCase{
+		{
+			name:   "CreateCustomSharePermission",
+			method: http.MethodPost,
+			route:  "/repos/:repo_id/custom-share-permissions",
+			target: "/repos/" + scopeTestRepoID + "/custom-share-permissions",
+			body:   `{}`,
+			handler: func() gin.HandlerFunc {
+				h := newHandler()
+				return h.CreateCustomSharePermission
+			},
+		},
+		{
+			name:   "UpdateCustomSharePermission",
+			method: http.MethodPut,
+			route:  "/repos/:repo_id/custom-share-permissions",
+			target: "/repos/" + scopeTestRepoID + "/custom-share-permissions",
+			body:   `{}`,
+			handler: func() gin.HandlerFunc {
+				h := newHandler()
+				return h.UpdateCustomSharePermission
+			},
+		},
+		{
+			name:   "DeleteCustomSharePermission",
+			method: http.MethodDelete,
+			route:  "/repos/:repo_id/custom-share-permissions",
+			target: "/repos/" + scopeTestRepoID + "/custom-share-permissions",
+			handler: func() gin.HandlerFunc {
+				h := newHandler()
+				return h.DeleteCustomSharePermission
+			},
+		},
+	}
+}
+
+func TestCustomSharePermissionMutations_RequireAdminScope(t *testing.T) {
+	for _, tc := range customSharePermissionMutationCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, scope := range []string{"read", "read-write", "", "bogus"} {
+				w, panicked := serveLinkShareMutation(t, tc, func(c *gin.Context) {
+					c.Set("api_key_scope", scope)
+				})
+				if panicked != nil {
+					t.Fatalf("handler panicked for scope %q instead of rejecting: %v", scope, panicked)
+				}
+				assertStatusError(t, w, http.StatusForbidden, "insufficient api key scope")
+			}
+			for _, setup := range []func(*gin.Context){
+				func(c *gin.Context) {},
+				func(c *gin.Context) { c.Set("api_key_scope", "admin") },
+			} {
+				w, panicked := serveLinkShareMutation(t, tc, setup)
+				if panicked != nil {
+					t.Fatalf("handler panicked for admin/ordinary session: %v", panicked)
+				}
+				if w.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want %d (body: %s)", w.Code, http.StatusBadRequest, w.Body.String())
+				}
+			}
+		})
+	}
+}
+
+func TestCustomSharePermissionMutations_DenyRepoAPITokens(t *testing.T) {
+	for _, tc := range customSharePermissionMutationCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			w, panicked := serveLinkShareMutation(t, tc, func(c *gin.Context) {
+				c.Set("repo_api_token", true)
+				c.Set("repo_api_token_repo_id", scopeTestRepoID)
+				c.Set("repo_api_token_permission", "rw")
+			})
+			if panicked != nil {
+				t.Fatalf("handler panicked instead of rejecting repo API token: %v", panicked)
+			}
+			assertStatusError(t, w, http.StatusForbidden, "repo API tokens cannot manage links or shares")
+		})
+	}
+}
+
 func TestUploadLinkCreate_RequiresReadWriteScope(t *testing.T) {
 	tc := linkShareMutationCases()[0]
 
