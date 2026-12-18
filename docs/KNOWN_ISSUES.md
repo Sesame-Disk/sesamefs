@@ -12363,11 +12363,13 @@ upload-links for which the user already has authority.
 
 The review also closed the same-resource alternate paths found before merge:
 
-- Every handler that reads or mutates the unified `share_links` table now
-  validates the expected `link_type`. Upload-link update/delete require
-  `upload`; `ShareLinkHandler` update/delete/batch-delete and legacy
+- Every mutation handler over the unified `share_links` table now validates the
+  expected `link_type`. Upload-link update/delete require `upload`;
+  `ShareLinkHandler` update/delete/batch-delete and legacy
   `ShareHandler.DeleteShareLink` require `share` and return 404 for other types.
-  A wrong-type request cannot delete, modify, or convert the link.
+  A wrong-type request cannot delete, modify, or convert the link. The legacy
+  read-only `ShareHandler.GetShareLink` is not covered and is tracked separately
+  as `ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01`.
 - `FileShareHandler` custom share-permission create/update/delete now require
   `admin` (and refuse repo API tokens) before any read or mutation, preserving
   the creator check. This prevents a read/write-scoped key from changing or
@@ -12391,10 +12393,17 @@ are tracked separately rather than widened into this fix:
   library existence in the org; it does not verify user authority or API-key
   scope.
 - `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): `ShareLinkHandler`
-  share-link create/update/delete/batch-delete and the legacy share-link delete
-  still lack an API-key scope ceiling for share-link records themselves.
+  share-link create/batch-create/update/delete/batch-delete, including
+  `/multi-share-links/batch`, and the legacy share-link delete still lack an
+  API-key scope ceiling for share-link records themselves.
 - `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01` (P2): `LeaveShareRepo` removes a
   received share without applying the credential scope ceiling.
+- `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` (P2): `FileHandler.GetSmartLink`
+  creates `link_type=internal` rows in `share_links` without checking the
+  credential scope or library authority.
+- `ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01` (P3): legacy
+  `ShareHandler.GetShareLink` (`/api/v2/share-links/:token`) reads any token in
+  `share_links` without checking `link_type`, organization, or ownership.
 
 ---
 
@@ -12439,16 +12448,17 @@ non-member, a low-privilege member and a read-scoped key.
 
 **Status**: 🔴 Open — registered 2026-12-17 from the #342 review; pre-existing
 **Severity**: High (P1 — authorization / least-privilege bypass)
-**Affected**: `ShareLinkHandler.CreateShareLink`, `UpdateShareLink`, `DeleteShareLink`, `BatchDeleteShareLinks`; legacy `ShareHandler.DeleteShareLink` (type checks from #342 do not replace scope checks)
+**Affected**: `ShareLinkHandler.CreateShareLink`, `BatchCreateShareLinks` (`/multi-share-links/batch`), `UpdateShareLink`, `DeleteShareLink`, `BatchDeleteShareLinks`; legacy `ShareHandler.DeleteShareLink` (type checks from #342 do not replace scope checks)
 
 Upload-link handlers and custom share permissions now enforce the credential
 ceiling, but share-link mutations themselves still rely on bare library access
-or creator checks. A `read` API key can therefore create, update or delete share
-links owned by its user (the #342 type check stops cross-mutation of upload
-links, not share-link mutation). Decide whether share-link creation requires
-`read-write` or `admin` and apply it consistently to create/update/delete/batch,
-keeping library authority and creator ownership checks. Add direct-key and
-derived-session tests.
+or creator checks. A `read` API key can therefore create, batch-create, update
+or delete share links owned by its user (the #342 type check stops
+cross-mutation of upload links, not share-link mutation). Decide whether
+share-link creation requires `read-write` or `admin` and apply it consistently
+to create/batch-create/update/delete/batch-delete, keeping library authority
+and creator ownership checks. Add direct-key and derived-session tests,
+including the `/multi-share-links/batch` alias.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 
@@ -12461,6 +12471,42 @@ request's `api_key_scope`, so a read-scoped API key can remove a share the user
 received. This is distinct from owner/admin share administration; apply the
 appropriate credential ceiling while preserving the existing recipient checks,
 and cover direct and derived credentials in tests.
+
+### ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01: GetSmartLink creates internal links without scope or library authority
+
+**Status**: 🔴 Open — registered 2026-12-17 from the #342 re-audit; pre-existing
+**Severity**: Medium (P2 — state mutation outside read scope)
+**Affected**: `FileHandler.GetSmartLink` (`internal/api/v2/files.go`), route `GET /api/v2.1/smart-link/`
+
+`GetSmartLink` generates a token and inserts a `share_links` row with
+`link_type = "internal"` when no matching link exists. It does not apply the
+request's `api_key_scope`, so a read-scoped API key can create state. It also
+does not check library authority before creating the row; `ResolveSmartLink`
+checks `internal` type and caller organization, but that does not protect the
+creation path.
+
+**Fix direction:** require the appropriate write credential ceiling (at least
+`read-write` for API keys) and verify library authority/org ownership before
+creating the internal link; keep the existing-idempotency and resolution checks.
+Add direct-key, derived-session and unauthorized-library tests.
+
+### ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01: Legacy GetShareLink reads any link by token
+
+**Status**: 🔴 Open — registered 2026-12-17 from the #342 re-audit; pre-existing
+**Severity**: Low/Medium (P3 — legacy read authorization hygiene)
+**Affected**: `ShareHandler.GetShareLink` (`internal/api/v2/shares.go`), legacy route `GET /api/v2/share-links/:token`
+
+The legacy read path selects any `share_links` row by `link_token` and returns
+its metadata (organization, library, path, creator, permission, counters) to
+any authenticated caller who supplies the token. It validates neither
+`link_type = "share"` nor caller organization, ownership, or library authority.
+Upload, internal and other organizations' link metadata is therefore exposed
+through this route if the token is known.
+
+**Fix direction:** restrict the legacy read to `link_type = "share"` and the
+caller's organization/authority (or retire the legacy route), returning not
+found/forbidden consistently for wrong types and cross-organization tokens.
+Add tests for upload/internal tokens and cross-org tokens.
 
 ---
 

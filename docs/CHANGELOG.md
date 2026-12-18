@@ -26,8 +26,10 @@ and custom-permission protection. Closes
 `ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`; independent pre-existing
 follow-ups are registered as `ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01`,
 `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`,
-`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` and
-`ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`. No schema, configuration or
+`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (including `BatchCreateShareLinks`),
+`ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`,
+`ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` and
+`ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01`. No schema, configuration or
 response-shape change for authorized callers.
 
 ## 2026-12-16 — Go 1.26.12 and golang.org/x/net v0.64.0
