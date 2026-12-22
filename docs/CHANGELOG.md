@@ -8,6 +8,25 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-22 — Enforce credential limits on content writes and share links (PR #345)
+
+A `read` API key could create, rename and delete folders, delete, copy, move and
+lock items, upload, and create, delete, restore or purge libraries: those handlers
+checked the user's authority but not the key's scope. A repo API token could do
+the same in any library its generator can write, and an `r` token could upload.
+Both are now limited to their scope and library. The single move and copy routes
+checked the library in the URL but acted on the one named in the body, so any user
+could copy and move items inside a library they cannot open; a different library
+in the body now returns `400`. The legacy
+`POST /api/v2/share-links` let any organization member create a public link to a
+library they cannot open; it now applies the v2.1 checks and requires
+`read-write`. Public share links stop working when their creator can no longer
+read the library. Previously only downloads did; `?raw=1`, previews and listings
+kept serving content. Closes `ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`,
+`ISSUE-FILE-MOVE-COPY-BODY-REPO-01`,
+`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` and
+`ISSUE-SHARELINK-OUTLIVES-CREATOR-ACCESS-01`.
+
 ## 2026-12-22 — Require admin authority on the department admin routes (PR #343)
 
 `/api/v2.1/admin/address-book/groups/` only required authentication, so any

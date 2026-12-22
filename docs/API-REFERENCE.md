@@ -127,7 +127,12 @@ Object data starts with a type byte:
   for the library owner. A `read-write` key, or a session obtained with it through
   `/api2/auth-token/`, receives `403` on those share mutations. Only admin-capable
   users can create `admin` keys; other users share through a web or SSO session.
-- Repo API tokens receive `403` on all of these mutations, on API-key management and
+- Every content write (folders, files, uploads and upload links, locks, trash) and
+  library create, delete, restore or purge requires `read-write` or `admin`; a
+  `read` key opens OnlyOffice documents in view mode.
+- A repo API token writes files and folders only in the library it was issued for,
+  only with `rw`, and cannot create or delete libraries.
+- Repo API tokens receive `403` on all of the link and share mutations above, on API-key management and
   on the organization and platform administration routes that require `admin` scope.
 - Raw API keys are only returned on creation and are never persisted in plaintext
 - Revoking an API key also invalidates sync/API-token sessions minted from that key

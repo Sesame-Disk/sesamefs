@@ -633,6 +633,7 @@ certify. Neither closes `ISSUE-LIB-DELETED-FENCE-01`, a productive consumer, PC-
 | **Chunked upload chunk state is node-local** | 🔴 Open — multi-instance only | `chunkManager` is process-local; non-sticky routing silently drops files. See ISSUE-UPLOAD-CHUNK-MULTINODE-01 (readiness B1). |
 | **Library mutations have no permission gate** | ✅ Fixed 2026-08-22 | `UpdateLibrary`, `POST /:repo_id?op=rename` and `ChangeStorageClass` ran behind `authMiddleware` only and never consulted the caller's authority. All three now distinguish the canonical owner from organization-role overrides: owner API keys require `read-write`, organization owner/admin/superadmin overrides require `admin`, repo API tokens and content shares remain insufficient. Negative tests cover all three handlers. See ISSUE-LIBRARY-MUTATION-NO-PERMISSION-CHECK-01, and ISSUE-LIBRARY-CLASS-CHANGE-RESIDENCY-01 for the remaining runtime-placement and historical-content residency scope. |
 | **API-key read scope bypasses upload-link and file-share mutations** | ✅ Fixed 2026-12-17 | Six authenticated mutation handlers now apply the current credential's ceiling before mutation: upload-link create/update/delete require `read-write` (or `admin`), file-share and custom-share-permission mutations require `admin`, and repo API tokens are refused on these paths. Unified `share_links` handlers validate `link_type` so alternate share-link routes cannot mutate upload links (and vice versa). Library authority and creator ownership checks remain additive. Unit and real-stack matrices cover the six handlers, alternate routes, and custom permissions. See ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01 and the registered follow-ups. |
+| **Content writes ignore the credential's scope** | ✅ Fixed 2026-12-22 | `read` API keys, and repo API tokens outside their library, could write and delete content. See ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01. |
 | **Desktop SSO pending-token store** | 🔴 Open — multi-instance only | In-memory per process; poll and callback on different instances never deliver the token. See ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01. |
 | OIDC Authentication | ✅ Complete (Phase 1) | `docs/OIDC.md` |
 | Garbage Collection | 🔴 **Destructive GC disabled; PRE-GC/A1 OPEN** | X1 (`ISSUE-GC-UPLOAD-FENCE-REMATERIALIZATION-01`) is CLOSED for the stated physical-life scope: the maintainer merged [the E1 decision](./E1-FINAL-DISPOSITION.md#final-acceptance-decision-2026-10-16) in #312 on 2026-10-17. Its [criterion disposition](#issue-gc-upload-fence-rematerialization-01-physical-delete-aba-can-remove-re-uploaded-bytes) separates exact identity, ownership, recovery and publication from remaining convergence. X2 is closed under its stable-topology contract. GC stays OFF fleet-wide until the complete [PRE-GC/A1 gate](./X1-CRITICAL-PATH.md#6-pre-gc-list-a1-prerequisites) also closes; this is not production readiness. |
@@ -12456,22 +12457,76 @@ reads its library, and that sessions and user keys keep working.
 
 Routes that do not use `RequireScope` are not covered; see the other follow-ups.
 
+### ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01: Content writes ignored the credential's scope and library
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — credential scope escape, including deletion)
+**Affected**: folder create/rename/delete/revert, batch delete, batch copy/move, direct upload, upload and update links, file lock, library create, group-library create/delete, trashed-library restore/purge, OnlyOffice edit mode
+
+These handlers checked the user's organization role and library flags, neither of
+which describes the credential. On the real stack, a `read` API key, and a session
+derived from it, deleted folders and files, uploaded, created and deleted
+libraries. A repo API token issued for one library wrote and deleted in another
+library of the same user and could create libraries, and an `r` token could copy,
+lock and obtain an upload link.
+
+**Resolution:** `contentWriteDenial` (`internal/api/v2/credential_scope.go`)
+requires `read-write` scope or, for a repo API token, `rw` on that same library.
+It runs in `requireWritePermission` and in each handler that did not use it.
+Library create/delete/restore/purge use `requireLibraryOwnerCredential`, which
+refuses repo API tokens. A `read` key opens OnlyOffice in view mode. The user's
+own permission checks are unchanged. Tags, stars, groups and other metadata are
+outside this change. `TestReadAPIKeyCannot*` and
+`TestRepoAPITokenWritesOnlyItsOwnLibrary` failed before and pass after.
+
+### ISSUE-FILE-MOVE-COPY-BODY-REPO-01: Move and copy authorized one library and changed another
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — authorization bypass)
+**Affected**: `FileHandler.MoveFile`, `FileHandler.CopyFile` (`internal/api/v2/files.go`)
+
+Permissions, lock and encryption checks used the library in the URL, while a batch
+copy and a single move used `src_repo_id`/`dst_repo_id` from the body. A user with
+write access to any library could therefore rearrange and duplicate items inside
+another library of the organization that they could not open. They could not read
+its content this way.
+
+**Resolution:** the body may name only the library in the URL; a pair that differs
+from it returns `400`. A mismatched source and destination still returns `501`.
+`TestMoveAndCopyCannotTargetAnotherLibraryThroughTheBody` failed before and passes after.
+
+### ISSUE-SHARELINK-OUTLIVES-CREATOR-ACCESS-01: Public links kept serving after their creator lost access
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — content disclosure)
+**Affected**: every public share-link route resolved by `resolveShareLink` (`internal/api/v2/sharelink_view.go`)
+
+`?dl=1` was refused once the link's creator could not read the library, but
+`?raw=1`, the file preview and the folder listing still returned content to
+anonymous visitors. This also kept links created through
+`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` readable.
+
+**Resolution:** `resolveShareLink` treats a link as unavailable (`404`) when its
+creator has no read access. The row is kept, so the link works again if access is
+restored. `TestShareLinkStopsServingWhenCreatorLosesAccess` covers raw, download,
+preview and listing.
+
 ### ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01: Legacy share-link creation lacks authority and scope
 
-**Status**: 🔴 Open — registered 2026-12-17 from the #342 review; pre-existing
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — registered 2026-12-17 from the #342 review; pre-existing
 **Severity**: High (P1 — authorization / scope bypass)
 **Affected**: `ShareHandler.CreateShareLink` (`internal/api/v2/shares.go`), route `/api/v2/share-links`
 
-The legacy create path validates request JSON and checks that the library exists
-in the organization, but never checks that the caller has authority over that
-library or that the current API-key scope allows the mutation. Any authenticated
-organization member, including a read-scoped API key or a low-privilege user,
-can create a share link for an otherwise inaccessible live library in the org.
+The legacy create path only checked that the library existed in the organization,
+so any member could create a public link to a library they could not open.
 
-**Fix direction:** either remove/deprecate the legacy `/api/v2/share-links`
-create route or apply the same library-authority and credential-scope checks as
-the supported v2.1 share-link handler. Add handler and real-stack tests for a
-non-member, a low-privilege member and a read-scoped key.
+**Resolution:** both single-link creation routes share
+`authorizeShareLinkCreation`: library read access, the `download_external_link`
+flag, and the plan's feature flag, link limit and expiry cap. The legacy route
+also requires `read-write` scope and refuses repo API tokens; the v2.1 routes do
+not yet (`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`). No caller of the legacy
+route was found in the frontends or scripts.
+`TestLegacyShareLinkCreationRequiresLibraryAuthority` failed before and passes after.
 
 ### ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01: Share-link mutations lack API key scope ceiling
 
