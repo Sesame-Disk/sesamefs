@@ -264,7 +264,7 @@ func (s *Server) registerAPIV21Routes(serverURL string) {
 	protected.GET("/smart-link/", fileHandler.GetSmartLink)
 	protected.GET("/smart-link/:token", fileHandler.ResolveSmartLink)
 	protected.GET("/smart-link/:token/", fileHandler.ResolveSmartLink)
-	v2.RegisterTagRoutes(protected, s.db)
+	v2.RegisterTagRoutes(protected, s.db, s.permMiddleware)
 	protected.GET("/subscription/", s.handleGetSubscription)
 	protected.GET("/subscription", s.handleGetSubscription)
 

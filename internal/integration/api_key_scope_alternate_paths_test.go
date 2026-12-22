@@ -84,6 +84,15 @@ func TestAPIKeyScopeUploadLinkAlternatePathsCannotMutate(t *testing.T) {
 	}
 	for _, tc := range credentialClients {
 		t.Run("alternate-routes/"+tc.name, func(t *testing.T) {
+			if tc.client == readClient {
+				// Refused by scope, before the link type is looked at.
+				assertStatus(t, "read key update", tc.client.PutJSON(t, "/api/v2.1/share-links/"+uploadToken+"/", map[string]string{"permissions": "preview_download"}), http.StatusForbidden)
+				assertStatus(t, "read key delete", tc.client.Delete(t, "/api/v2.1/share-links/"+uploadToken+"/"), http.StatusForbidden)
+				assertStatus(t, "read key batch delete", tc.client.DeleteJSON(t, "/api/v2.1/share-links/", map[string][]string{"tokens": {uploadToken}}), http.StatusForbidden)
+				assertStatus(t, "read key legacy delete", tc.client.Delete(t, "/api/v2/share-links/"+uploadToken), http.StatusForbidden)
+				assertUploadLinkSurvives(t, "read key alternate routes", uploadToken)
+				return
+			}
 			resp := tc.client.PutJSON(t, "/api/v2.1/share-links/"+uploadToken+"/", map[string]interface{}{
 				"permissions":     "preview_download",
 				"expiration_time": expiry,

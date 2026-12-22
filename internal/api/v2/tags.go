@@ -11,13 +11,15 @@ import (
 	"time"
 
 	"github.com/Sesame-Disk/sesamefs/internal/db"
+	"github.com/Sesame-Disk/sesamefs/internal/middleware"
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
 	"github.com/gin-gonic/gin"
 )
 
 // TagHandler handles repository tag operations
 type TagHandler struct {
-	db *db.DB
+	db             *db.DB
+	permMiddleware *middleware.PermissionMiddleware
 }
 
 // NewTagHandler creates a new TagHandler
@@ -26,30 +28,65 @@ func NewTagHandler(database *db.DB) *TagHandler {
 }
 
 // RegisterTagRoutes registers tag-related routes
-func RegisterTagRoutes(router *gin.RouterGroup, database *db.DB) {
+func RegisterTagRoutes(router *gin.RouterGroup, database *db.DB, permMiddleware *middleware.PermissionMiddleware) {
 	h := NewTagHandler(database)
+	h.permMiddleware = permMiddleware
+	read := h.requireTagAccess(middleware.PermissionR)
+	write := h.requireTagAccess(middleware.PermissionRW)
 
 	// Repository tags
-	router.GET("/repos/:repo_id/repo-tags", h.ListRepoTags)
-	router.GET("/repos/:repo_id/repo-tags/", h.ListRepoTags)
-	router.POST("/repos/:repo_id/repo-tags", h.CreateRepoTag)
-	router.POST("/repos/:repo_id/repo-tags/", h.CreateRepoTag)
-	router.PUT("/repos/:repo_id/repo-tags/:tag_id", h.UpdateRepoTag)
-	router.PUT("/repos/:repo_id/repo-tags/:tag_id/", h.UpdateRepoTag)
-	router.DELETE("/repos/:repo_id/repo-tags/:tag_id", h.DeleteRepoTag)
-	router.DELETE("/repos/:repo_id/repo-tags/:tag_id/", h.DeleteRepoTag)
+	router.GET("/repos/:repo_id/repo-tags", read, h.ListRepoTags)
+	router.GET("/repos/:repo_id/repo-tags/", read, h.ListRepoTags)
+	router.POST("/repos/:repo_id/repo-tags", write, h.CreateRepoTag)
+	router.POST("/repos/:repo_id/repo-tags/", write, h.CreateRepoTag)
+	router.PUT("/repos/:repo_id/repo-tags/:tag_id", write, h.UpdateRepoTag)
+	router.PUT("/repos/:repo_id/repo-tags/:tag_id/", write, h.UpdateRepoTag)
+	router.DELETE("/repos/:repo_id/repo-tags/:tag_id", write, h.DeleteRepoTag)
+	router.DELETE("/repos/:repo_id/repo-tags/:tag_id/", write, h.DeleteRepoTag)
 
 	// File tags
-	router.GET("/repos/:repo_id/file-tags", h.GetFileTags)
-	router.GET("/repos/:repo_id/file-tags/", h.GetFileTags)
-	router.POST("/repos/:repo_id/file-tags", h.AddFileTag)
-	router.POST("/repos/:repo_id/file-tags/", h.AddFileTag)
-	router.DELETE("/repos/:repo_id/file-tags/:file_tag_id", h.RemoveFileTag)
-	router.DELETE("/repos/:repo_id/file-tags/:file_tag_id/", h.RemoveFileTag)
+	router.GET("/repos/:repo_id/file-tags", read, h.GetFileTags)
+	router.GET("/repos/:repo_id/file-tags/", read, h.GetFileTags)
+	router.POST("/repos/:repo_id/file-tags", write, h.AddFileTag)
+	router.POST("/repos/:repo_id/file-tags/", write, h.AddFileTag)
+	router.DELETE("/repos/:repo_id/file-tags/:file_tag_id", write, h.RemoveFileTag)
+	router.DELETE("/repos/:repo_id/file-tags/:file_tag_id/", write, h.RemoveFileTag)
 
 	// Tagged files - list files with a specific tag
-	router.GET("/repos/:repo_id/tagged-files/:tag_id", h.ListTaggedFiles)
-	router.GET("/repos/:repo_id/tagged-files/:tag_id/", h.ListTaggedFiles)
+	router.GET("/repos/:repo_id/tagged-files/:tag_id", read, h.ListTaggedFiles)
+	router.GET("/repos/:repo_id/tagged-files/:tag_id/", read, h.ListTaggedFiles)
+}
+
+// requireTagAccess gates every tag route. Tags expose file names and sizes and
+// are keyed by library alone, so without it any authenticated user, in any
+// organization, could read and change them.
+func (h *TagHandler) requireTagAccess(required middleware.LibraryPermission) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		repoUUID, err := gocql.ParseUUID(c.Param("repo_id"))
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid repo_id"})
+			return
+		}
+		repoID := repoUUID.String()
+		if required == middleware.PermissionRW && !h.ensureLiveLibraryByID(c, repoID) {
+			c.Abort()
+			return
+		}
+		allowed, err := h.permMiddleware.HasLibraryAccessCtx(c, c.GetString("org_id"), c.GetString("user_id"), repoID, required)
+		if err != nil {
+			log.Printf("[tags] Failed to check permissions for library %s: %v", repoID, err)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
+			return
+		}
+		if allowed && required == middleware.PermissionRW {
+			allowed = h.permMiddleware.RequirePermFlagForRepo(c, repoID, "modify")
+		}
+		if !allowed {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "you do not have permission to access tags in this library"})
+			return
+		}
+		c.Next()
+	}
 }
 
 // RepoTag represents a repository tag

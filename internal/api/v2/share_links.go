@@ -523,6 +523,10 @@ func (h *ShareLinkHandler) authorizeShareLinkCreation(c *gin.Context, orgID, use
 // CreateShareLink creates a new share link
 // Implements: POST /api/v2.1/share-links/
 func (h *ShareLinkHandler) CreateShareLink(c *gin.Context) {
+	if !requireShareLinkMutationCredential(c) {
+		return
+	}
+
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
@@ -654,6 +658,10 @@ func (h *ShareLinkHandler) CreateShareLink(c *gin.Context) {
 // DeleteShareLink deletes a share link
 // Implements: DELETE /api/v2.1/share-links/:token/
 func (h *ShareLinkHandler) DeleteShareLink(c *gin.Context) {
+	if !requireShareLinkMutationCredential(c) {
+		return
+	}
+
 	token := c.Param("token")
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
@@ -705,6 +713,10 @@ func generateSecureShareToken(length int) (string, error) {
 // UpdateShareLink updates a share link's permissions and/or expiration
 // Implements: PUT /api/v2.1/share-links/:token/
 func (h *ShareLinkHandler) UpdateShareLink(c *gin.Context) {
+	if !requireShareLinkMutationCredential(c) {
+		return
+	}
+
 	token := c.Param("token")
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
@@ -856,6 +868,10 @@ func (h *ShareLinkHandler) UpdateShareLink(c *gin.Context) {
 // BatchDeleteShareLinks deletes multiple share links at once
 // Implements: DELETE /api/v2.1/share-links/
 func (h *ShareLinkHandler) BatchDeleteShareLinks(c *gin.Context) {
+	if !requireShareLinkMutationCredential(c) {
+		return
+	}
+
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
@@ -910,6 +926,10 @@ func generateRandomPassword(length int) string {
 // BatchCreateShareLinks creates multiple share links at once
 // Implements: POST /api/v2.1/multi-share-links/batch/
 func (h *ShareLinkHandler) BatchCreateShareLinks(c *gin.Context) {
+	if !requireShareLinkMutationCredential(c) {
+		return
+	}
+
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
@@ -960,6 +980,12 @@ func (h *ShareLinkHandler) BatchCreateShareLinks(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "you do not have access to this library"})
 			return
 		}
+	}
+
+	// CUSTOM PERMISSION CHECK: download_external_link flag
+	if h.permMiddleware != nil && !h.permMiddleware.RequirePermFlagForRepo(c, req.RepoID, "download_external_link") {
+		c.JSON(http.StatusForbidden, gin.H{"error": "generating share links is not allowed by your permission"})
+		return
 	}
 
 	// ENFORCEMENT CHECK: feature flag + numeric limit
