@@ -34,18 +34,22 @@ func NewGroupHandler(database *db.DB, cfg *config.Config) *GroupHandler {
 func RegisterGroupRoutes(rg *gin.RouterGroup, database *db.DB, cfg *config.Config) *GroupHandler {
 	h := NewGroupHandler(database, cfg)
 
+	// Group roles describe the user, not the credential. Membership decides who
+	// reaches a group's libraries, so changing it needs a write credential.
+	write := apikeys.RequireScope(apikeys.ScopeReadWrite)
+
 	groups := rg.Group("/groups")
 	{
 		groups.GET("", h.ListGroups)
 		groups.GET("/", h.ListGroups)
-		groups.POST("", h.CreateGroup)
-		groups.POST("/", h.CreateGroup)
+		groups.POST("", write, h.CreateGroup)
+		groups.POST("/", write, h.CreateGroup)
 		groups.GET("/:group_id", h.GetGroup)
 		groups.GET("/:group_id/", h.GetGroup)
-		groups.PUT("/:group_id", h.UpdateGroup)
-		groups.PUT("/:group_id/", h.UpdateGroup)
-		groups.DELETE("/:group_id", h.DeleteGroup)
-		groups.DELETE("/:group_id/", h.DeleteGroup)
+		groups.PUT("/:group_id", write, h.UpdateGroup)
+		groups.PUT("/:group_id/", write, h.UpdateGroup)
+		groups.DELETE("/:group_id", write, h.DeleteGroup)
+		groups.DELETE("/:group_id/", write, h.DeleteGroup)
 
 		// Group libraries
 		groups.GET("/:group_id/libraries", h.ListGroupLibraries)
@@ -60,16 +64,16 @@ func RegisterGroupRoutes(rg *gin.RouterGroup, database *db.DB, cfg *config.Confi
 		// Group members
 		groups.GET("/:group_id/members", h.ListGroupMembers)
 		groups.GET("/:group_id/members/", h.ListGroupMembers)
-		groups.POST("/:group_id/members", h.AddGroupMember)
-		groups.POST("/:group_id/members/", h.AddGroupMember)
-		groups.POST("/:group_id/members/bulk", h.BulkAddGroupMembers)
-		groups.POST("/:group_id/members/bulk/", h.BulkAddGroupMembers)
-		groups.POST("/:group_id/members/import", h.ImportGroupMembersViaFile)
-		groups.POST("/:group_id/members/import/", h.ImportGroupMembersViaFile)
-		groups.DELETE("/:group_id/members/:user_email", h.RemoveGroupMember)
-		groups.DELETE("/:group_id/members/:user_email/", h.RemoveGroupMember)
-		groups.PUT("/:group_id/members/:user_email", h.SetGroupAdmin)
-		groups.PUT("/:group_id/members/:user_email/", h.SetGroupAdmin)
+		groups.POST("/:group_id/members", write, h.AddGroupMember)
+		groups.POST("/:group_id/members/", write, h.AddGroupMember)
+		groups.POST("/:group_id/members/bulk", write, h.BulkAddGroupMembers)
+		groups.POST("/:group_id/members/bulk/", write, h.BulkAddGroupMembers)
+		groups.POST("/:group_id/members/import", write, h.ImportGroupMembersViaFile)
+		groups.POST("/:group_id/members/import/", write, h.ImportGroupMembersViaFile)
+		groups.DELETE("/:group_id/members/:user_email", write, h.RemoveGroupMember)
+		groups.DELETE("/:group_id/members/:user_email/", write, h.RemoveGroupMember)
+		groups.PUT("/:group_id/members/:user_email", write, h.SetGroupAdmin)
+		groups.PUT("/:group_id/members/:user_email/", write, h.SetGroupAdmin)
 	}
 
 	return h
@@ -1069,6 +1073,22 @@ func (h *GroupHandler) CreateGroupOwnedLibrary(c *gin.Context) {
 	})
 }
 
+// groupHasWritableLibrary reports whether the library is shared read-write with
+// the group. Group-owned libraries are created with exactly that share.
+func groupHasWritableLibrary(db interface{ Session() *gocql.Session }, orgID, groupID, libraryID string) (bool, error) {
+	iter := db.Session().Query(`
+		SELECT org_id, shared_to, shared_to_type, permission FROM shares WHERE library_id = ?
+	`, libraryID).Iter()
+	var shareOrgID, sharedTo, sharedToType, permission string
+	found := false
+	for iter.Scan(&shareOrgID, &sharedTo, &sharedToType, &permission) {
+		if shareOrgID == orgID && sharedToType == "group" && sharedTo == groupID && permission == "rw" {
+			found = true
+		}
+	}
+	return found, iter.Close()
+}
+
 // DeleteGroupOwnedLibrary soft-deletes a group-owned library.
 // DELETE /api/v2.1/groups/:group_id/group-owned-libraries/:library_id/
 func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
@@ -1099,6 +1119,16 @@ func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
 	`, groupUUID.String(), userID).Scan(&role); err == nil && (role == "owner" || role == "admin") {
 		isGroupAdmin = true
+	}
+	// Anyone can create a group and administer it, so the role only counts for
+	// libraries the group itself can write to.
+	if isGroupAdmin {
+		isGroupAdmin, err = groupHasWritableLibrary(h.db, orgID, groupUUID.String(), repoID)
+		if err != nil {
+			log.Printf("[DeleteGroupOwnedLibrary] Failed to read shares of library %s: %v", repoID, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
+			return
+		}
 	}
 
 	// Check library exists and is not already deleted; also get owner_id

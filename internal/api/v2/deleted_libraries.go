@@ -180,9 +180,15 @@ func (h *DeletedLibraryHandler) RestoreDeletedRepo(c *gin.Context) {
 
 	// Superadmin and org admin can restore any library in their scope; regular users only their own
 	isAdmin := middleware.HasRequiredOrgRole(callerRole, middleware.RoleAdmin)
-	if ownerID != userID && !isAdmin {
-		c.JSON(http.StatusForbidden, gin.H{"error": "only library owner can restore"})
-		return
+	if ownerID != userID {
+		if !isAdmin {
+			c.JSON(http.StatusForbidden, gin.H{"error": "only library owner can restore"})
+			return
+		}
+		// Acting on someone else's library is administration, not content.
+		if !requireLibraryOwnerCredential(c, apikeys.ScopeAdmin) {
+			return
+		}
 	}
 
 	// Restore: clear deleted_at + re-add library storage to aggregate counters.
@@ -272,6 +278,9 @@ func (h *DeletedLibraryHandler) PermanentDeleteRepo(c *gin.Context) {
 	if ownerID != userID {
 		if !middleware.HasRequiredOrgRole(callerRole, middleware.RoleAdmin) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "only library owner or admin can permanently delete"})
+			return
+		}
+		if !requireLibraryOwnerCredential(c, apikeys.ScopeAdmin) {
 			return
 		}
 	}

@@ -135,7 +135,7 @@ func (s *Server) registerAPIV2Routes(serverURL string) {
 		v2.RegisterBlockRoutes(protected, s.db, s.storage, s.storageManager, s.config, s.permMiddleware)
 	}
 	v2.RegisterShareRoutes(protected, s.db, s.config, s.permMiddleware)
-	v2.RegisterRestoreRoutes(protected, s.db, s.config)
+	v2.RegisterRestoreRoutes(protected, s.db, s.config, s.permMiddleware)
 }
 
 func (s *Server) registerLegacyAPIV2Routes(serverURL string) {
