@@ -411,9 +411,10 @@ the failover half reachable.
 Single-region deployments with external monitoring do not need items 1-4: with one
 region there is no cross-region failover to gate and no residency edge to cross.
 That is a **storage-topology** statement and not a production-readiness verdict.
-The topology-independent library mutation permission gate is fixed, but the
-API-key scope bypass in upload-link and file-share mutations remains an independent
-production blocker (`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`). A
+The topology-independent library mutation permission gate is fixed, and the
+API-key scope bypass in upload-link and file-share mutations
+(`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`) was fixed 2026-12-17; see
+[OPEN-WORK-INDEX.md](./OPEN-WORK-INDEX.md) for the blockers that remain open. A
 multiregion deployment that must honour a residency commitment still needs the
 residency items, not only items 1-4.
 
