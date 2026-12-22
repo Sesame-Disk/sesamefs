@@ -375,6 +375,12 @@ func (h *BatchOperationHandler) handleBatchOperation(c *gin.Context, opType stri
 		return
 	}
 
+	// A same-library operation has no destination check below, and a repo API
+	// token must not reach a source outside its own library.
+	if !requireContentWriteCredential(c, req.SrcRepoID) {
+		return
+	}
+
 	// CUSTOM PERMISSION CHECK: modify (move) or copy flag
 	if h.permMiddleware != nil {
 		flag := "modify"

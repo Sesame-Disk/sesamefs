@@ -395,7 +395,7 @@ func (h *FileViewHandler) serveOnlyOfficeEditor(c *gin.Context, repoID, filePath
 	// Determine edit mode
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 	mode := "view"
-	if ooHandler.canEditFile(filename) {
+	if ooHandler.canEditFile(filename) && contentWriteDenial(c, repoID) == "" {
 		mode = "edit"
 	}
 

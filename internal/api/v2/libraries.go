@@ -482,6 +482,10 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 
 	log.Printf("[CreateLibrary] Creating library: name=%q, encrypted=%v, orgID=%q, userID=%q", req.Name, req.Encrypted, orgID, userID)
 
+	if !requireLibraryOwnerCredential(c, apikeys.ScopeReadWrite) {
+		return
+	}
+
 	// ========================================================================
 	// PERMISSION CHECK: Require at least "user" role to create libraries
 	// ========================================================================

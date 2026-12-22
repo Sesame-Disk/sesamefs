@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Sesame-Disk/sesamefs/internal/apikeys"
 	"github.com/Sesame-Disk/sesamefs/internal/config"
 	"github.com/Sesame-Disk/sesamefs/internal/db"
 	dbpkg "github.com/Sesame-Disk/sesamefs/internal/db"
@@ -918,6 +919,10 @@ func (h *GroupHandler) CreateGroupOwnedLibrary(c *gin.Context) {
 		return
 	}
 
+	if !requireLibraryOwnerCredential(c, apikeys.ScopeReadWrite) {
+		return
+	}
+
 	// Verify caller is an owner or admin of the group
 	var role string
 	if err := h.db.Session().Query(`
@@ -1080,6 +1085,10 @@ func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 
 	if h.db == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "database not available"})
+		return
+	}
+
+	if !requireLibraryOwnerCredential(c, apikeys.ScopeReadWrite) {
 		return
 	}
 

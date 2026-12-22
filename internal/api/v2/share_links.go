@@ -463,6 +463,63 @@ type ShareLinkCreateRequest struct {
 	Permissions    string `json:"permissions" form:"permissions"` // "preview_download", "preview_only", or JSON
 }
 
+// authorizeShareLinkCreation applies the library authority and plan limits that
+// every single-link creation route must share, answering the response itself when
+// it refuses. It returns the expiry in days after the plan's cap.
+func (h *ShareLinkHandler) authorizeShareLinkCreation(c *gin.Context, orgID, userID, repoID string, expireDays int, hasExpirationTime bool) (int, bool) {
+	// PERMISSION CHECK: User must have at least read access to the library
+	if h.permMiddleware != nil {
+		hasAccess, err := h.permMiddleware.HasLibraryAccess(orgID, userID, repoID, middleware.PermissionR)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
+			return 0, false
+		}
+		if !hasAccess {
+			c.JSON(http.StatusForbidden, gin.H{"error": "you do not have access to this library"})
+			return 0, false
+		}
+	}
+
+	// CUSTOM PERMISSION CHECK: download_external_link flag
+	if h.permMiddleware != nil && !h.permMiddleware.RequirePermFlagForRepo(c, repoID, "download_external_link") {
+		c.JSON(http.StatusForbidden, gin.H{"error": "generating share links is not allowed by your permission"})
+		return 0, false
+	}
+
+	// ENFORCEMENT CHECK: feature flag + numeric limit + expiry cap
+	if h.config != nil {
+		enforcement := GetOrgEnforcement(h.db, orgID, h.config)
+		if !enforcement.Profile.Features.CanGenerateShareLink {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":            "Share link creation is not available on your plan",
+				"upgrade_required": true,
+			})
+			return 0, false
+		}
+		if enforcement.Profile.Limits.MaxShareLinks > 0 {
+			count := CountShareLinks(h.db, orgID)
+			if count >= enforcement.Profile.Limits.MaxShareLinks {
+				c.JSON(http.StatusForbidden, gin.H{
+					"error":   "Share link limit reached",
+					"limit":   enforcement.Profile.Limits.MaxShareLinks,
+					"current": count,
+				})
+				return 0, false
+			}
+		}
+		if max := enforcement.Profile.Limits.ShareLinkExpireDaysMax; max > 0 {
+			if expireDays > max {
+				expireDays = max
+			}
+			if expireDays == 0 && !hasExpirationTime {
+				expireDays = max
+			}
+		}
+	}
+
+	return expireDays, true
+}
+
 // CreateShareLink creates a new share link
 // Implements: POST /api/v2.1/share-links/
 func (h *ShareLinkHandler) CreateShareLink(c *gin.Context) {
@@ -497,55 +554,11 @@ func (h *ShareLinkHandler) CreateShareLink(c *gin.Context) {
 		return
 	}
 
-	// PERMISSION CHECK: User must have at least read access to the library
-	if h.permMiddleware != nil {
-		hasAccess, err := h.permMiddleware.HasLibraryAccess(orgID, userID, req.RepoID, middleware.PermissionR)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
-			return
-		}
-		if !hasAccess {
-			c.JSON(http.StatusForbidden, gin.H{"error": "you do not have access to this library"})
-			return
-		}
-	}
-
-	// CUSTOM PERMISSION CHECK: download_external_link flag
-	if h.permMiddleware != nil && !h.permMiddleware.RequirePermFlagForRepo(c, req.RepoID, "download_external_link") {
-		c.JSON(http.StatusForbidden, gin.H{"error": "generating share links is not allowed by your permission"})
+	expireDays, ok := h.authorizeShareLinkCreation(c, orgID, userID, req.RepoID, req.ExpireDays, req.ExpirationTime != "")
+	if !ok {
 		return
 	}
-
-	// ENFORCEMENT CHECK: feature flag + numeric limit + expiry cap
-	if h.config != nil {
-		enforcement := GetOrgEnforcement(h.db, orgID, h.config)
-		if !enforcement.Profile.Features.CanGenerateShareLink {
-			c.JSON(http.StatusForbidden, gin.H{
-				"error":            "Share link creation is not available on your plan",
-				"upgrade_required": true,
-			})
-			return
-		}
-		if enforcement.Profile.Limits.MaxShareLinks > 0 {
-			count := CountShareLinks(h.db, orgID)
-			if count >= enforcement.Profile.Limits.MaxShareLinks {
-				c.JSON(http.StatusForbidden, gin.H{
-					"error":   "Share link limit reached",
-					"limit":   enforcement.Profile.Limits.MaxShareLinks,
-					"current": count,
-				})
-				return
-			}
-		}
-		if max := enforcement.Profile.Limits.ShareLinkExpireDaysMax; max > 0 {
-			if req.ExpireDays > max {
-				req.ExpireDays = max
-			}
-			if req.ExpireDays == 0 && req.ExpirationTime == "" {
-				req.ExpireDays = max
-			}
-		}
-	}
+	req.ExpireDays = expireDays
 
 	// Normalize permission to canonical JSON format
 	permissionJSON := normalizePermissionInput(req.Permissions)

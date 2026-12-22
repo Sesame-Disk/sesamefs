@@ -448,16 +448,17 @@ func (h *FileHandler) requireDecryptSession(c *gin.Context, orgID, userID, repoI
 // Returns true if access is allowed (user is admin or user role).
 // Returns false and sends 403 response if user is readonly or guest.
 func (h *FileHandler) requireWritePermission(c *gin.Context, orgID, userID string) bool {
-	// Check repo API token permission first
+	return h.requireWritePermissionForRepo(c, orgID, userID, c.Param("repo_id"))
+}
+
+// requireWritePermissionForRepo is requireWritePermission for handlers whose
+// library ID comes from the request body instead of the URL.
+func (h *FileHandler) requireWritePermissionForRepo(c *gin.Context, orgID, userID, repoID string) bool {
+	// The credential's own ceiling comes first: the role below is the user's.
+	if !requireContentWriteCredential(c, repoID) {
+		return false
+	}
 	if isRepoToken, _ := c.Get("repo_api_token"); isRepoToken == true {
-		tokenPerm := c.GetString("repo_api_token_permission")
-		if tokenPerm != "rw" {
-			log.Printf("[PERMISSION] Write access denied for repo API token (permission: %s)", tokenPerm)
-			c.JSON(http.StatusForbidden, gin.H{
-				"error": "insufficient permissions: write operations require 'rw' token permission",
-			})
-			return false
-		}
 		return true
 	}
 
@@ -2754,6 +2755,11 @@ func (h *FileHandler) MoveFile(c *gin.Context) {
 	if dstRepoID == "" {
 		dstRepoID = repoID
 	}
+	if srcRepoID == dstRepoID && srcRepoID != repoID {
+		// The checks above answered for the library in the URL only.
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source and destination must be the library in the URL"})
+		return
+	}
 
 	// Build source and destination paths
 	var srcPaths []string
@@ -3142,6 +3148,11 @@ func (h *FileHandler) CopyFile(c *gin.Context) {
 	if dstRepoID == "" {
 		dstRepoID = repoID
 	}
+	if srcRepoID == dstRepoID && srcRepoID != repoID {
+		// The checks above answered for the library in the URL only.
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source and destination must be the library in the URL"})
+		return
+	}
 
 	// Build source and destination paths
 	var srcPaths []string
@@ -3314,6 +3325,12 @@ func (h *FileHandler) getUploadLinkWithCreator(c *gin.Context, createToken func(
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
+	// The minted upload token carries only the user, so this is the last point
+	// where the credential behind it is known.
+	if !requireContentWriteCredential(c, repoID) {
+		return
+	}
+
 	// ENCRYPTION CHECK: Encrypted libraries require active decrypt session
 	if !h.requireDecryptSession(c, orgID, userID, repoID) {
 		return
@@ -3358,6 +3375,10 @@ func (h *FileHandler) UploadFile(c *gin.Context) {
 	parentDir = normalizePath(parentDir)
 
 	replace := c.DefaultPostForm("replace", "0") == "1"
+
+	if !requireContentWriteCredential(c, repoID) {
+		return
+	}
 
 	// CUSTOM PERMISSION CHECK: upload flag
 	if h.permMiddleware != nil && !h.permMiddleware.RequirePermFlag(c, "upload") {
@@ -4668,6 +4689,10 @@ func (h *FileHandler) RevertDirectory(c *gin.Context) {
 
 	dirPath = normalizePath(dirPath)
 
+	if !requireContentWriteCredential(c, repoID) {
+		return
+	}
+
 	// CUSTOM PERMISSION CHECK: modify flag
 	if h.permMiddleware != nil && !h.permMiddleware.RequirePermFlag(c, "modify") {
 		c.JSON(http.StatusForbidden, gin.H{"error": "modify is not allowed by your permission"})
@@ -4880,6 +4905,10 @@ func (h *FileHandler) LockFile(c *gin.Context) {
 
 	// Normalize path
 	filePath = normalizePath(filePath)
+
+	if !requireContentWriteCredential(c, repoID) {
+		return
+	}
 
 	// CUSTOM PERMISSION CHECK: modify flag
 	if h.permMiddleware != nil && !h.permMiddleware.RequirePermFlag(c, "modify") {
@@ -5475,11 +5504,6 @@ func (h *FileHandler) BatchDeleteItems(c *gin.Context) {
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
-	// PERMISSION CHECK: Readonly and guest users cannot delete items
-	if !h.requireWritePermission(c, orgID, userID) {
-		return
-	}
-
 	var req BatchDeleteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -5493,6 +5517,11 @@ func (h *FileHandler) BatchDeleteItems(c *gin.Context) {
 
 	if len(req.Dirents) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "dirents is required"})
+		return
+	}
+
+	// PERMISSION CHECK: Readonly and guest users cannot delete items
+	if !h.requireWritePermissionForRepo(c, orgID, userID, req.RepoID) {
 		return
 	}
 

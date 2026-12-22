@@ -10,10 +10,12 @@ import (
 const (
 	errInsufficientAPIKeyScope = "insufficient api key scope"
 	errRepoAPITokenShareDenied = "repo API tokens cannot manage links or shares"
+	errRepoAPITokenReadOnly    = "insufficient permissions: write operations require 'rw' token permission"
+	errRepoAPITokenOtherRepo   = "API token does not have access to this library"
 )
 
 // requireLinkShareMutationCredential enforces the credential ceiling for
-// upload-link and file-share mutations.
+// public-link and file-share mutations.
 //
 // Repo API tokens are library-scoped content credentials (at most rw), not
 // credentials for creating public links or administering shares. API key scope
@@ -29,6 +31,41 @@ func requireLinkShareMutationCredential(c *gin.Context, requiredScope string) bo
 	}
 	c.JSON(http.StatusForbidden, gin.H{"error": errInsufficientAPIKeyScope})
 	return false
+}
+
+// contentWriteDenial returns why the current credential may not change content in
+// repoID, or "" when it may. It answers for the credential only: the user's own
+// library permission is a separate check that callers still make.
+//
+// RequirePermFlag and the organization role describe the user, not the
+// credential, so a write handler that relies on them alone lets a read-scoped
+// API key, or a repo API token issued for another library, write as that user.
+func contentWriteDenial(c *gin.Context, repoID string) string {
+	if isRepoToken, _ := c.Get("repo_api_token"); isRepoToken == true {
+		if c.GetString("repo_api_token_permission") != "rw" {
+			return errRepoAPITokenReadOnly
+		}
+		if repoID == "" || c.GetString("repo_api_token_repo_id") != repoID {
+			return errRepoAPITokenOtherRepo
+		}
+		return ""
+	}
+	if !apiKeyScopeAllows(c, apikeys.ScopeReadWrite) {
+		return errInsufficientAPIKeyScope
+	}
+	return ""
+}
+
+func requireContentWriteCredential(c *gin.Context, repoID string) bool {
+	if denial := contentWriteDenial(c, repoID); denial != "" {
+		c.JSON(http.StatusForbidden, gin.H{"error": denial})
+		return false
+	}
+	return true
+}
+
+func requireShareLinkMutationCredential(c *gin.Context) bool {
+	return requireLinkShareMutationCredential(c, apikeys.ScopeReadWrite)
 }
 
 func requireUploadLinkMutationCredential(c *gin.Context) bool {

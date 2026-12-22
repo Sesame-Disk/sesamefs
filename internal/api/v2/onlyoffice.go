@@ -614,7 +614,7 @@ func (h *OnlyOfficeHandler) GetEditorConfig(c *gin.Context) {
 
 	// Determine edit mode
 	mode := "view"
-	if h.canEditFile(filename) {
+	if h.canEditFile(filename) && contentWriteDenial(c, repoID) == "" {
 		mode = "edit"
 	}
 

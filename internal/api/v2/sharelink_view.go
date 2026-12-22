@@ -25,6 +25,7 @@ import (
 	"github.com/Sesame-Disk/sesamefs/internal/db"
 	"github.com/Sesame-Disk/sesamefs/internal/downloadadmission"
 	"github.com/Sesame-Disk/sesamefs/internal/httputil"
+	"github.com/Sesame-Disk/sesamefs/internal/middleware"
 	"github.com/Sesame-Disk/sesamefs/internal/storage"
 	"github.com/Sesame-Disk/sesamefs/internal/streaming"
 	"github.com/Sesame-Disk/sesamefs/internal/traffic"
@@ -39,6 +40,7 @@ type ShareLinkViewHandler struct {
 	storage            *storage.S3Store
 	storageManager     *storage.Manager
 	tokenCreator       TokenCreator
+	permMiddleware     *middleware.PermissionMiddleware
 	serverURL          string
 	downloadAdmission  *downloadadmission.Coordinator
 	uploadLinkResolver func(string) (*uploadLinkData, error)
@@ -68,6 +70,7 @@ func NewShareLinkViewHandler(database *db.DB, cfg *config.Config, s3Store *stora
 		storage:        s3Store,
 		storageManager: storageManager,
 		tokenCreator:   tokenCreator,
+		permMiddleware: middleware.NewPermissionMiddleware(database),
 		serverURL:      serverURL,
 	}
 }
@@ -493,6 +496,17 @@ func (h *ShareLinkViewHandler) resolveShareLink(token string, countView bool) (*
 	// active=false means the link was disabled by an admin (user/org deactivated or deleted).
 	// This is semantically distinct from expiration — a disabled link can be re-enabled on reactivation.
 	isDisabled := !active
+
+	// A link cannot outlive its creator's access. Downloads already enforce this
+	// when the minted token is used; the inline paths (raw, preview, listing)
+	// read content directly, so the link itself has to be refused.
+	if !isDisabled {
+		creatorCanRead, err := h.permMiddleware.HasLibraryAccess(orgID, createdBy, libraryID, middleware.PermissionR)
+		if err != nil {
+			return nil, fmt.Errorf("check share link creator access: %w", err)
+		}
+		isDisabled = !creatorCanRead
+	}
 
 	// Check time expiration and download limit (true "expired" states, unrelated to admin disable)
 	isExpired := false
