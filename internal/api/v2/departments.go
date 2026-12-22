@@ -8,6 +8,7 @@ import (
 
 	"log"
 
+	"github.com/Sesame-Disk/sesamefs/internal/apikeys"
 	"github.com/Sesame-Disk/sesamefs/internal/db"
 	"github.com/Sesame-Disk/sesamefs/internal/middleware"
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
@@ -58,8 +59,10 @@ func RegisterDepartmentRoutes(rg *gin.RouterGroup, database *db.DB, perm *middle
 	h := NewDepartmentHandler(database, perm)
 
 	// Admin endpoint: /api/v2.1/admin/address-book/groups/
-	// Used by sys-admin department management page
-	admin := rg.Group("/admin/address-book/groups")
+	// Used by sys-admin department management page. Handlers act on the caller's
+	// own organization, so organization admins are allowed too. This group is not
+	// under the platform-admin group and must carry its own authority check.
+	admin := rg.Group("/admin/address-book/groups", perm.RequireAdminOrAbove(), apikeys.RequireScope(apikeys.ScopeAdmin))
 	{
 		admin.GET("", h.ListDepartments)
 		admin.GET("/", h.ListDepartments)

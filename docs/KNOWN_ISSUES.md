@@ -2786,6 +2786,25 @@ OIDC `createUser()` wrote to `users` + `users_by_oidc` but NOT `users_by_email`.
 
 ---
 
+### ISSUE-DEPARTMENT-ADMIN-ROUTES-NO-AUTHORITY-01: Department admin routes accepted any authenticated user
+
+**Status**: ✅ Resolved 2026-12-22 — pre-existing
+**Severity**: High (P1 — missing authorization)
+**Affected**: `RegisterDepartmentRoutes` (`internal/api/v2/departments.go`), `/api/v2.1/admin/address-book/groups/`
+
+The group was registered outside the platform-admin group and only required
+authentication, although its handlers are documented as admin only. Any member,
+including a `guest`, could list, create, rename and delete departments of their
+organization. Rename and delete accept any group ID in the organization. API key
+scope was not checked either.
+
+**Resolution:** the group requires organization-admin authority and, for API
+keys, `admin` scope. Organization admins keep access because the handlers act on
+the caller's own organization. `/api/v2.1/departments/`, which lists the caller's
+own departments, is unchanged. Repo API tokens are refused by `RequireScope`.
+`TestDepartmentAdminRoutesRequireOrgAdminAuthority` failed before the change and
+passes after it.
+
 ### ISSUE-ADMIN-USERS-01: Admin User Listing Only Showed Platform-Org Users
 
 **Status**: ✅ Fixed (2026-02-23)

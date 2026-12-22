@@ -607,6 +607,9 @@ That work is adjacent to the broader audit backlog, but distinct from the login-
 | POST | `/admin/groups/:group_id/group-owned-libraries/` | `AdminAddGroupOwnedLibrary` | Creates library + `libraries_by_id` + share to group ("rw") |
 | DELETE | `/admin/groups/:group_id/group-owned-libraries/:library_id/` | `AdminDeleteGroupOwnedLibrary` | Soft-delete via `deleted_at`/`deleted_by` |
 
+The `/admin/address-book/groups/` routes act on the caller's own organization and
+require an organization admin or above. API keys need `admin` scope.
+
 ---
 
 ## 5. Org Admin Panel — ✅ IMPLEMENTED (2026-03-05)
