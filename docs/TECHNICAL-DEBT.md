@@ -1253,9 +1253,11 @@ Future fix options:
 
 Core hardening landed. Direct API key auth and sessions minted from API keys now
 preserve scope metadata, cap effective role by scope, and enforce scope in the
-central library/sync permission paths. A verified route-level residual remains in
-upload-link and file-share mutations:
-`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`.
+central library/sync permission paths. The verified route-level residual in
+upload-link and file-share mutations
+(`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`) was closed on 2026-12-17:
+all six handlers apply the credential ceiling before mutation and reject repo API
+tokens. The adjacent route-surface audit remains open.
 
 ### What Works Today
 
@@ -1276,12 +1278,28 @@ upload-link and file-share mutations:
 ### Remaining Debt
 
 - direct API key auth inside `authMiddleware` still has no dedicated application-level rate limit beyond edge protections
-- Verified defect: upload-link create uses bare `HasLibraryAccess`; upload-link
-  update/delete use creator-only checks; file-share create/update/delete use bare
-  `HasLibraryAccess`. None applies the request's API-key scope ceiling. Tracked as
-  `ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`.
+- Fixed 2026-12-17 (`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`):
+  upload-link create/update/delete require `read-write`, file-share
+  create/update/delete require `admin`, and repo API tokens are refused. See the
+  issue resolution for the unit and real-stack direct-key/derived-session matrix.
 - The adjacent route surface still needs a systematic matrix audit; fixing these
   six handlers must not be treated as proof that every route consumes scope.
+  `RequireScope` rejects repo API tokens since 2026-12-22
+  (`ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01`). Open follow-ups from the
+  reviews: `ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01`,
+  `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01`,
+  `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`,
+  `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`,
+  `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (including `BatchCreateShareLinks`
+  and `/multi-share-links/batch`), `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`,
+  `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` and
+  `ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01`. `ShareLinkHandler` and the
+  legacy `shares.go` handlers show the same pattern of bare authority/creator
+  checks and need their own follow-up decision. The unified `share_links`
+  mutation handlers now validate `link_type` so they cannot cross-mutate
+  upload-links and share-links; custom share-permission mutations now require
+  `admin` scope. The legacy read-only `GetShareLink` is not covered by that type
+  validation and is tracked as a separate read-authorization follow-up.
 - `admin` scope keys remain intentionally powerful and should be issued only to trusted tooling
 - some legacy handlers still compare raw `superadmin` role strings; any cross-org authority checks should be normalized to `IsPlatformSuperAdmin(...)` rather than relying on role text alone
 
@@ -1292,7 +1310,7 @@ upload-link and file-share mutations:
 
 ### Current Code Shape
 
-- `internal/apikeys/scope_middleware.go` enforces scope when `api_key_scope` exists in request context
+- `internal/apikeys/scope_middleware.go` rejects repo API tokens and enforces scope when `api_key_scope` exists in request context
 - `internal/api/server.go` now sets constrained role + `api_key_scope` for direct API key auth
 - `internal/auth/session.go` now stores `source_api_key_hash` and `api_key_scope` on derived sessions
 - `internal/middleware/permissions.go` enforces API key scope in central library permission paths
@@ -1300,7 +1318,7 @@ upload-link and file-share mutations:
 
 ### Recommended Fix Path
 
-1. Close `ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01` and add direct-key and derived-session scope matrices for all six handlers.
+1. Done 2026-12-17: `ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01` closed with direct-key and derived-session scope matrices for all six handlers.
 2. Add dedicated application-layer rate limiting for direct API key auth attempts, not only for `/api2/auth-token/`.
 3. Build an explicit route audit/test matrix for `read`, `read-write`, and `admin` API keys across the most sensitive endpoint families.
 4. Keep admin-scope key issuance narrow and document that these keys are equivalent to high-trust automation credentials.

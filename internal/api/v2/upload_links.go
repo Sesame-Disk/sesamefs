@@ -226,6 +226,10 @@ type UploadLinkCreateRequest struct {
 // CreateUploadLink creates a new upload link
 // Implements: POST /api/v2.1/upload-links/
 func (h *UploadLinkHandler) CreateUploadLink(c *gin.Context) {
+	if !requireUploadLinkMutationCredential(c) {
+		return
+	}
+
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
@@ -394,16 +398,24 @@ func (h *UploadLinkHandler) CreateUploadLink(c *gin.Context) {
 // DeleteUploadLink deletes an upload link
 // Implements: DELETE /api/v2.1/upload-links/:token/
 func (h *UploadLinkHandler) DeleteUploadLink(c *gin.Context) {
+	if !requireUploadLinkMutationCredential(c) {
+		return
+	}
+
 	token := c.Param("token")
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
 	// Read from primary table
-	var createdBy, libID string
+	var createdBy, libID, linkType string
 	var createdAt time.Time
 	if err := h.db.Session().Query(`
-		SELECT created_by, library_id, created_at FROM share_links WHERE link_token = ?
-	`, token).Scan(&createdBy, &libID, &createdAt); err != nil {
+		SELECT created_by, library_id, created_at, link_type FROM share_links WHERE link_token = ?
+	`, token).Scan(&createdBy, &libID, &createdAt, &linkType); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "upload link not found"})
+		return
+	}
+	if linkType != "upload" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "upload link not found"})
 		return
 	}
@@ -424,20 +436,28 @@ func (h *UploadLinkHandler) DeleteUploadLink(c *gin.Context) {
 // UpdateUploadLink updates an upload link (expiration, password)
 // Implements: PUT /api/v2.1/upload-links/:token/
 func (h *UploadLinkHandler) UpdateUploadLink(c *gin.Context) {
+	if !requireUploadLinkMutationCredential(c) {
+		return
+	}
+
 	token := c.Param("token")
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
 	// Read existing link
-	var createdBy, libID, filePath, currentPasswordHash string
+	var createdBy, libID, filePath, currentPasswordHash, linkType string
 	var currentExpiresAt *time.Time
 	var createdAt time.Time
 	var viewCount, uploadCount int
 
 	if err := h.db.Session().Query(`
-		SELECT created_by, library_id, file_path, expires_at, created_at, password_hash, view_count, upload_count
+		SELECT created_by, library_id, file_path, expires_at, created_at, password_hash, view_count, upload_count, link_type
 		FROM share_links WHERE link_token = ?
-	`, token).Scan(&createdBy, &libID, &filePath, &currentExpiresAt, &createdAt, &currentPasswordHash, &viewCount, &uploadCount); err != nil {
+	`, token).Scan(&createdBy, &libID, &filePath, &currentExpiresAt, &createdAt, &currentPasswordHash, &viewCount, &uploadCount, &linkType); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "upload link not found"})
+		return
+	}
+	if linkType != "upload" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "upload link not found"})
 		return
 	}
