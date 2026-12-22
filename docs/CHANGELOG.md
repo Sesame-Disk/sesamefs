@@ -8,6 +8,15 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-22 — Require admin authority on the department admin routes (PR #343)
+
+`/api/v2.1/admin/address-book/groups/` only required authentication, so any
+member of an organization, including a guest, could list, create, rename and
+delete its departments. The group now requires organization-admin authority and,
+for API keys, `admin` scope. Organization admins, platform superadmins and the
+user-facing `/api/v2.1/departments/` listing are unchanged. Closes
+`ISSUE-DEPARTMENT-ADMIN-ROUTES-NO-AUTHORITY-01`.
+
 ## 2026-12-22 — Refuse repo API tokens on administration and API-key routes
 
 `RequireScope` rejects repo API tokens with `403`. They run as the user who
