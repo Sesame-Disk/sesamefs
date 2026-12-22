@@ -10,6 +10,12 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
+## In review: group, trash and restore-job limits (2026-12-22, PR #347, on top of #346)
+
+Group library delete only reaches libraries of that group; group changes require a
+`read-write` key, another user's trash an `admin` key, and restore jobs library access.
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
 ## In review: library access on tags, key scope on share links (2026-12-22, PR #346, on top of #345)
 
 Tag routes require library read or write access instead of only a login; share-link

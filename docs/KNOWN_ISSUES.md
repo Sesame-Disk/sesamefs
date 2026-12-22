@@ -12469,7 +12469,7 @@ requires `read-write` scope or, for a repo API token, `rw` on that same library.
 It runs in `requireWritePermission` and in each handler that did not use it.
 Library create/delete/restore/purge use `requireLibraryOwnerCredential`, which
 refuses repo API tokens. A `read` key opens OnlyOffice in view mode. The user's
-own permission checks are unchanged. Stars, groups and other metadata are
+own permission checks are unchanged. Stars and other metadata are
 outside this change. `TestReadAPIKeyCannot*` and
 `TestRepoAPITokenWritesOnlyItsOwnLibrary` failed before and pass after.
 
@@ -12551,6 +12551,66 @@ tagged files, and create, change or delete tags. File contents were not exposed.
 to the library; writes need write access and the `modify` flag. It also applies the
 API key scope and the repo API token's library and permission.
 `TestTagRoutesRequireLibraryAccess` failed before and passes after.
+
+### ISSUE-GROUP-LIBRARY-DELETE-NO-AUTHORITY-01: Group library delete reached unrelated libraries
+
+**Status**: ✅ Resolved 2026-12-22 in PR #347 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — any user can trash any library of the organization)
+**Affected**: `GroupHandler.DeleteGroupOwnedLibrary` (`DELETE /api/v2.1/groups/:group_id/group-owned-libraries/:library_id/`)
+
+The handler checked that the caller administers the group, not that the library has
+anything to do with it. Any user who can create a group could move any library of
+the organization to the trash, given its ID.
+
+**Resolution:** the group role counts only when the library is shared `rw` with that
+group, which is how group-owned libraries are created. The library owner can still
+delete it. The schema does not mark group-owned libraries, so a group admin can also
+delete a library that its owner shared `rw` with the group.
+`TestGroupAdminDeletesOnlyLibrariesOfTheGroup` failed before and passes after.
+
+### ISSUE-APIKEY-GROUP-MUTATION-SCOPE-01: Group mutations ignored the credential
+
+**Status**: ✅ Resolved 2026-12-22 in PR #347 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — authorization / least-privilege bypass)
+**Affected**: group create, rename, transfer and delete; member add, bulk add, import, role change and remove (`RegisterGroupRoutes`)
+
+A `read` API key, a session derived from it or a repo API token could make every
+group change its user can, including adding members, who then reach the group's
+libraries.
+
+**Resolution:** these routes require `read-write` scope and refuse repo API tokens.
+Group reads are unchanged. Direct shares require `admin` instead; `read-write` was
+chosen here because users who are not organization admins cannot hold `admin` keys.
+`TestGroupMutationsRequireReadWriteScope` failed before and passes after.
+
+### ISSUE-APIKEY-TRASH-ADMIN-SCOPE-01: Read-write keys administered other users' trash
+
+**Status**: ✅ Resolved 2026-12-22 in PR #347 — found and fixed the same day; pre-existing
+**Severity**: Medium (P2 — least-privilege bypass by an organization admin's key)
+**Affected**: `RestoreDeletedRepo` and `PermanentDeleteRepo` (`/repos/deleted/:repo_id`, in `/api2` and `/api/v2.1`)
+
+An organization admin's `read-write` key could restore or permanently delete other
+users' trashed libraries. Other administration routes require `admin` scope.
+
+**Resolution:** acting on another user's library requires `admin` scope. Owners keep
+using `read-write` for their own.
+`TestDeletedLibraryOfAnotherUserRequiresAdminScope` failed before and passes after.
+
+### ISSUE-RESTORE-JOBS-NO-AUTHORITY-01: Restore job routes did not check library access
+
+**Status**: ✅ Resolved 2026-12-22 in PR #347 — found and fixed the same day; pre-existing
+**Severity**: Medium (P2 — metadata disclosure and unwanted rows)
+**Affected**: every route in `RegisterRestoreRoutes` (`internal/api/v2/restore.go`)
+
+Any authenticated caller, including a `read` key, could create cold-storage restore
+jobs for any library ID and list the restore jobs, with library IDs, of its whole
+organization. Rows are stored under the caller's organization, so no other
+organization was affected. The jobs are placeholders that nothing processes yet.
+
+**Resolution:** requesting a restore needs library write access; status and job
+lookups need read access; the list shows only libraries the caller can read. Scope
+and repo-token limits apply. Unknown libraries get the same `403`.
+`TestRestoreJobRoutesRequireLibraryAccess` failed before and passes after.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 

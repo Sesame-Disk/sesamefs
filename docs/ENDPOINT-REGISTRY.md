@@ -105,7 +105,7 @@
 ### GET /api/v2/restore-jobs
 **Handler**: `RestoreHandler.ListRestoreJobs`
 **File**: `internal/api/v2/restore.go`
-**Purpose**: List cold-storage restore jobs for the current organization
+**Purpose**: List cold-storage restore jobs of the libraries the caller can read
 **Added**: 2026-04-02
 
 ### GET /api/v2/repos/:repo_id/restore-jobs/:job_id

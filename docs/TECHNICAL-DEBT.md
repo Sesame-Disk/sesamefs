@@ -1291,7 +1291,9 @@ tokens. The adjacent route-surface audit remains open.
   honour the credential's scope and library
   (`ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`), as do share-link mutations
   (`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`) and tags
-  (`ISSUE-TAG-ROUTES-NO-AUTHORITY-01`). Open follow-ups from the
+  (`ISSUE-TAG-ROUTES-NO-AUTHORITY-01`), group changes
+  (`ISSUE-APIKEY-GROUP-MUTATION-SCOPE-01`) and restore jobs
+  (`ISSUE-RESTORE-JOBS-NO-AUTHORITY-01`). Open follow-ups from the
   reviews: `ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01`,
   `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01`,
   `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`,
