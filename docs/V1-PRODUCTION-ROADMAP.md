@@ -7,6 +7,7 @@ This is a dated v1 planning document, not the source of record for current issue
 Use [OPEN-WORK-INDEX.md](OPEN-WORK-INDEX.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for
 current deployment blockers, and [X1-CRITICAL-PATH.md](X1-CRITICAL-PATH.md) for GC gates.
 An old checklist or priority here does not override those records.
+The order of work for the January 2027 pilot is in [PILOT-PRIORITIES-2027-01.md](PILOT-PRIORITIES-2027-01.md).
 
 **Current GC gate:** X1 is CLOSED for its accepted physical-life scope (2026-10-17). Destructive GC remains blocked by the OPEN PRE-GC/A1 activation gate; `GC_ENABLED=false` is mandatory fleet-wide (X2 closed 2026-08-14); see `X1-CRITICAL-PATH.md`
 

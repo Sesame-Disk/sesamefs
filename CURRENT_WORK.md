@@ -1,6 +1,14 @@
 # Current Work
 
-## Active slice: Cassandra topology options (2026-12-09)
+## Active slice: January 2027 pilot priorities (2026-12-22)
+
+Docs only. [Pilot priorities](docs/PILOT-PRIORITIES-2027-01.md) order what must close before
+internal users and then before invited customers, checked on `main@102c7cbad` with the
+three-DC rehearsal, real `seaf-cli` clients, a browser and a backup and restore drill. Not
+ready for either phase. First: the maintainer decisions, starting with option B before any
+real data. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous slice: Cassandra topology options (2026-12-09)
 
 Docs only. [Cassandra topology options](docs/CASSANDRA-TOPOLOGY-OPTIONS.md) compares RF
 layouts for three regions (1/1/1, 3/1/1, 3/2/2, 3/3/3) against the consistency levels the

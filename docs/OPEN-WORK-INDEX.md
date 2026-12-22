@@ -1,5 +1,13 @@
 # Open Work Index
 
+## January 2027 pilot priorities (2026-12-22)
+
+[Ordered closing lists](./PILOT-PRIORITIES-2027-01.md) for internal users and then invited
+customers, with the decisions needed first. Verified on `main@102c7cbad` with a three-DC
+rehearsal. **Not ready for either phase yet.** Pilot data must now survive, which replaces the
+disposable-pilot decision below. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`. No gate closes.
+PRE-GC/A1 OPEN, GC OFF.
+
 ## Internal deployment readiness verification (2026-11-06)
 
 [Dated verification on main@a21f4203d](./PROD-READINESS-VERIFICATION-20261106.md):
@@ -443,7 +451,7 @@ provenance boundary).
 | `ISSUE-UPLOAD-CHUNK-MULTINODE-01` | HIGH | Chunked-upload state is node-local; non-sticky routing silently loses files | Readiness B1 — **multi-instance only** |
 | `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01` | HIGH | Desktop-SSO pending token is in-memory per process | Readiness B5 — **multi-instance only** |
 | `ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01` | HIGH | Web login state and PKCE verifier are in-memory per process | [Verification 2026-11-06](./PROD-READINESS-VERIFICATION-20261106.md), reproduced across two regions — **multi-instance only** |
-| `ISSUE-GEO-DNS-PER-PROCESS-STATE-01` | P2 | One geographic hostname over three regions: a client whose DNS answer changes region mid-login or mid-upload fails it | [known issue](./KNOWN_ISSUES.md#issue-geo-dns-per-process-state-01-one-geographic-hostname-sends-a-client-to-another-regions-process) |
+| `ISSUE-GEO-DNS-PER-PROCESS-STATE-01` | P1 | One geographic hostname over three regions: a client whose DNS answer changes region mid-login fails it, and mid-upload loses the file with a `200` | [known issue](./KNOWN_ISSUES.md#issue-geo-dns-per-process-state-01-one-geographic-hostname-sends-a-client-to-another-regions-process) |
 
 The single-node HIGH rows are **not duplicated here**; their canonical rows live
 in the High/Medium table below, per rule 4.
@@ -629,7 +637,8 @@ logical-block PK replacement, and X1 remain open.
 | `ISSUE-GC-TAG-COUNTS-DELETE-ERRORS-IGNORED-01` | P2 PRE-GC | GC's tag-count cleanup ignores Cassandra errors and reports success | [known issue](./KNOWN_ISSUES.md#issue-gc-tag-counts-delete-errors-ignored-01-gcs-tag-count-cleanup-reports-success-on-cassandra-errors) |
 | `ISSUE-TAG-CLEANUP-COUNTER-BATCH-01` | P2 | Permanent delete always fails its tag cleanup | [known issue](./KNOWN_ISSUES.md#issue-tag-cleanup-counter-batch-01-permanent-delete-always-fails-its-tag-cleanup) |
 | `ISSUE-LOG-PRINTF-LEVEL-01` | P2 ops | Upload failures log at INFO, so level-based alerts miss the cause | [known issue](./KNOWN_ISSUES.md#issue-log-printf-level-01-upload-failures-log-at-info) |
-| `ISSUE-BACKUP-RESTORE-MISSING-01` | P1, deferred while pilot data is disposable | No backup, restore runbook or restore drill exists; required as soon as data must survive | [known issue](./KNOWN_ISSUES.md#issue-backup-restore-missing-01-no-backup-or-restore-procedure-exists) |
+| `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01` | P1 current runtime | Two desktop clients edit one file: the second gets `503` for good and stops syncing the library | [known issue](./KNOWN_ISSUES.md#issue-sync-conflict-client-stuck-01-a-same-file-conflict-stops-the-second-desktop-client-for-the-whole-library) |
+| `ISSUE-BACKUP-RESTORE-MISSING-01` | P1, blocks the first pilot phase | No backup, restore runbook or restore drill exists; required as soon as data must survive | [known issue](./KNOWN_ISSUES.md#issue-backup-restore-missing-01-no-backup-or-restore-procedure-exists) |
 | `ISSUE-CASSANDRA-REPAIR-RUNBOOK-01` | P2 ops | No scheduled `nodetool repair` procedure; applies from the first three-DC deployment | [known issue](./KNOWN_ISSUES.md#issue-cassandra-repair-runbook-01-no-scheduled-repair-procedure-for-multi-dc) |
 | `ISSUE-PREFLIGHT-SWARM-DATA-DIR-OWNER-01` | P3 ops — CLOSED-FIX on merge | The Swarm preflight required the deploy user to write Cassandra's data directory, which Cassandra chowns to uid 999 on every start | [known issue](./KNOWN_ISSUES.md#issue-preflight-swarm-data-dir-owner-01-the-swarm-preflight-rejects-the-cassandra-data-directory-after-cassandra-starts) |
 | `ISSUE-PROD-COMPOSE-NO-MEMORY-LIMIT-01` | P2 config | No container memory limit: download admission uses the reference fallback and one process can exhaust a shared host | [known issue](./KNOWN_ISSUES.md#issue-prod-compose-no-memory-limit-01-production-compose-sets-no-container-memory-limit) |
@@ -783,7 +792,7 @@ roadmap/PLANS, not this index's defect list; **DUPLICATE** = already had an ISSU
 | 12. Compatibility stubs | ROADMAP / debt | `TECHNICAL-DEBT.md` | |
 | 13. Cold storage restore placeholder | ROADMAP | `V1-PRODUCTION-ROADMAP.md` | `InitiateRestore` placeholder |
 | 14. Text diff | OPEN | `KNOWN_ISSUES` version-diff gap / `TECHNICAL-DEBT` | Frontend URL commented out |
-| 15. Org-admin stats platform leak | OPEN | `ISSUE-ORG-STATS-SCOPE-01` | Already in `KNOWN_ISSUES` |
+| 15. Org-admin stats platform leak | OPEN, low: superadmin only | `ISSUE-ORG-STATS-SCOPE-01` | Already in `KNOWN_ISSUES` |
 | 16. Traffic recorder drops | OPEN | `ISSUE-TRAFFIC-RECORDER-DROPS-01` | Same as quotas item 12 |
 | 17. Devices/license stubs | ROADMAP | sysadmin stubs | |
 | 18. CI / E2E maturity | ROADMAP / debt | `TECHNICAL-DEBT.md` | No repo-root `.github/workflows` |

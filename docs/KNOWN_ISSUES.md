@@ -1,5 +1,31 @@
 # Known Issues - SesameFS
 
+## Pilot readiness audit (2026-12-22)
+
+[Priorities for the January 2027 pilot](./PILOT-PRIORITIES-2027-01.md) on `main@102c7cbad`:
+data must survive, internal users then invited ones, web and desktop, one geographic domain
+over three regions. One new registration, below; the entries it re-measured carry a dated
+update. No gate closes. PRE-GC/A1 OPEN, GC OFF.
+
+### ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01: A same-file conflict stops the second desktop client for the whole library
+
+**Status:** OPEN (2026-12-22), reproduced with two real `seaf-cli` clients in 2 of 2 runs,
+once across regions and once inside one region. **Severity:** P1 / current runtime;
+pre-existing. **Affected:** `mergeSyncDirectoryEntry` and the HEAD promotion loop in
+`internal/api/sync.go`.
+
+Two clients edit the same file from the same base. The first publishes. For the second,
+`mergeSyncDirectoryEntry` returns `errSyncHeadAutoMergeConflict`, the eight attempts run out
+and `PUT /commit/HEAD` answers `503`. The client reports `Network error` and retries the same
+commit, which can never succeed. In the cross-region run it stayed there for the three minutes
+observed; meanwhile a new file on it was not uploaded and a file added by the other client did
+not arrive. No content is lost, but the user is not told about a conflict.
+
+`ISSUE-SYNC-HEAD-RECOVERY-01` records the `503` as the intended fail-closed answer. It
+protects the content; it leaves no way forward for the client. Fix direction: publish both
+versions, the second as a conflict copy, after confirming what the official client expects.
+Close with two real clients editing one file, in one region and across two.
+
 ## Internal deployment readiness verification (2026-11-06)
 
 [Dated verification on main@a21f4203d](./PROD-READINESS-VERIFICATION-20261106.md):
@@ -238,8 +264,8 @@ Fix with a real-Cassandra RED/GREEN, alongside `ISSUE-TAG-CLEANUP-COUNTER-BATCH-
 
 ### ISSUE-BACKUP-RESTORE-MISSING-01: No backup or restore procedure exists
 
-**Status:** OPEN (2026-11-06); deferred by maintainer decision while pilot data is
-disposable. **Severity:** P1; pre-existing. Prerequisite as soon as data must survive.
+**Status:** OPEN (2026-11-06). No longer deferred: since 2026-12-22 pilot data must survive,
+so this blocks its first phase. **Severity:** P1; pre-existing.
 **Source of record for scope:** [roadmap §10](./V1-PRODUCTION-ROADMAP.md).
 
 The repository has no backup script, restore runbook, RTO/RPO or restore drill. With the
@@ -252,6 +278,10 @@ not protect against replicated deletes or corruption, operator error, or losing 
 replica; a single-DC deployment has only one copy. S3 blocks alone cannot rebuild libraries. Close with a Cassandra and bucket
 backup, plus a restore actually performed on a clean environment.
 
+**Update (2026-12-22):** a manual [drill](./PILOT-PRIORITIES-2027-01.md#backup-and-restore-drill)
+restored a small data set into a clean one-node cluster with identical files. It shows the
+approach works; the procedure, schedule and off-host copy are still missing.
+
 ### ISSUE-CASSANDRA-REPAIR-RUNBOOK-01: No scheduled repair procedure for multi-DC
 
 **Status:** OPEN (2026-11-06). **Severity:** P2 / operations; applies from the first
@@ -261,6 +291,10 @@ only when adding a DC.
 With RF 1 per DC and `LOCAL_QUORUM`, a DC that misses writes beyond the hint window
 stays stale until repaired, and a delete can resurrect if repair does not complete
 within `gc_grace_seconds`. Define and schedule repair, then record how it was verified.
+
+**Update (2026-12-22):** the same runbook needs the replacement of a lost host. In a
+[drill](./PILOT-PRIORITIES-2027-01.md#losing-a-region), `replace_address_first_boot` failed on
+every attempt (cause not isolated) and `nodetool removenode` plus an empty node worked.
 
 ### ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01: Web login state is held per process
 
@@ -279,7 +313,8 @@ not reach it; one geographic hostname over several regions can
 ### ISSUE-GEO-DNS-PER-PROCESS-STATE-01: One geographic hostname sends a client to another region's process
 
 **Status:** OPEN (2026-11-09), from the deployment design; not reproduced through real DNS.
-**Severity:** P2 / availability for the multi-region deployment; pre-existing.
+**Severity:** P1 since 2026-12-22 (was P2): the pilot will use this topology, and the upload
+case loses the file without an error; pre-existing.
 **Affected:** production topology: one public hostname whose DNS answers by geography, with
 one backend per region behind it.
 
@@ -290,7 +325,8 @@ desktop SSO pending token (`ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`) and chunked-
 chunks (`ISSUE-UPLOAD-CHUNK-MULTINODE-01`). If a client's DNS answer changes region in the
 middle of one of those flows (another resolver, a VPN, a network change, a DNS failover),
 the second half reaches a process that never saw the first: the login fails with
-`state not found`, or the chunked upload fails and must restart. A client that stays on
+`state not found`, or the chunked upload answers `200` and publishes no file (corrected
+2026-12-22: this entry said it failed and had to restart). A client that stays on
 one region is not affected. Retrying works once the answer is stable. The fix is to keep
 that state in Cassandra; the three linked issues track it.
 
@@ -674,14 +710,14 @@ disabled by the independent X1 gate.
 | **Org Logo Upload** | 🟡 Stub | `UpdateOrgLogo` in org_admin.go accepts the file but does not persist it to storage. Returns a static path from settings. Functional as a route placeholder until an asset storage backend is available. |
 | **Login Analytics History** | 🟡 Partial | `last_login` is now real and persisted in `users.last_login_at`, but there is still no historical login event dataset for trend analysis, login audit timelines, or period-based "users who logged in" charts. See ISSUE-LOGIN-ANALYTICS-01 below. |
 | **File Statistics Pages Are Still Stubbed** | 🟡 Pending | `/sys/statistics/file/` currently returns all-zero series and `/org/statistics-admin/file/` is still unimplemented. Real data depends on new `file_update_logs` and `file_access_logs` tables, not on `login_logs`. See ISSUE-FILE-STATS-01 below. |
-| **Org Admin Statistics Can Leak Platform Scope** | 🔴 Confirmed bug | When org-admin pages are mounted with platform-org context, traffic-based org-admin metrics can resolve to the global aggregate instead of a tenant scope. Affects at least org-admin traffic, org-admin per-user traffic, and org-admin active-users. See ISSUE-ORG-STATS-SCOPE-01 below. |
+| **Org Admin Statistics Can Show Platform Scope To A Superadmin** | 🟡 Open, low (re-read 2026-12-22) | Tenant admins cannot reach it. When org-admin pages are mounted with platform-org context, traffic-based org-admin metrics can resolve to the global aggregate instead of a tenant scope. Affects at least org-admin traffic, org-admin per-user traffic, and org-admin active-users. See ISSUE-ORG-STATS-SCOPE-01 below. |
 | **Per-User Storage Quota Enforcement** | ✅ Fixed (2026-05-14) | `CheckStorageQuota` now evaluates org and per-user storage caps; upload callers pass `userID`; sync validates the published tree delta before advancing HEAD and waits for the matching storage-counter adjust before returning. See ISSUE-USER-STORAGE-ENFORCE-01 below. |
 | **Quota Enforcement Coverage Gaps in V2 Mutations** | ✅ Fixed (2026-05-14) | The affected non-upload mutation handlers now have visible-delta quota wiring. Deleted file/folder restore remains bounded by configured history retention, deleted-library restore remains bounded by trash retention, and cross-repo move still relies on split-phase destination publish plus source removal. Split-phase publish/counter atomicity remains documented as technical debt (§12d/§12e). See ISSUE-QUOTA-COVERAGE-01 below. |
 | **Concurrent Hard-Quota Reservation Hardening** | 🟡 Deferred to separate branch | The existing split pre-check → publish → counter-adjust window is still open. A canonical-row reservation prototype was audited and is not merge-ready for PR61 because it leaks reservations on finalize failure, regresses soft-policy evaluation, races with admin resync, and only hardens `seafhttp`. A smaller safe fix now caches repeated chunk prechecks per upload tracker, but that is not reservation hardening. See ISSUE-QUOTA-RESERVATION-01 below. |
 | **Chunked Upload Traffic Accounting Semantics** | 🟡 Accepted debt | Web chunked uploads now pre-check traffic against the declared `Content-Range` total, and repeated storage prechecks no longer walk HEAD on every chunk, but traffic is still recorded only after successful finalize. Abandoned chunk sessions can consume bandwidth without advancing counters. See ISSUE-CHUNKED-UPLOAD-TRAFFIC-01 below. |
 | **Block Refcount Idempotence After Ambiguous CAS** | ✅ Fixed (2026-05-27) | Replaced mutable `blocks.ref_count` with keyed `block_references`; add/remove is idempotent per referrer. Historical issue retained below. |
 | **`blocks` Hot Partition by `org_id`** | ✅ Fixed (2026-05-26) | `blocks`, `gc_block_candidates`, `gc_s3_orphans`, and the block-id mapping tables now use per-block partitioning so no single org concentrates LWT traffic into one Cassandra partition. The GC scan and S3 orphan recovery paths walk per-day discovery projections instead of partition-scanning by org. See ISSUE-BLOCKS-HOT-PARTITION-01 below. |
-| **Soft-deleted Libraries Still Accept Star Mutations** | 🟡 Pending | `StarFile` still treats a library as live if the canonical row exists, even when `deleted_at` is set. That leaves a real post-soft-delete write window and can reopen cleanup drift during library cascade. See ISSUE-LIB-DELETED-FENCE-01 below. |
+| **Soft-deleted Libraries Still Accept Star Mutations** | 🟡 Pending re-check | Star mutations check the live library state on current `main` (`404` observed 2026-12-22). Other repo-scoped mutations have not been re-checked. See ISSUE-LIB-DELETED-FENCE-01 below. |
 | **Upload S3 PUT Serialized by Metadata Permit** | ✅ Fixed (2026-06-15) | `finalizeUploadBlockMetadataConcurrency = 1` was acquired around the full S3 block PUT, not just the Cassandra LWT. Fixed in `fix/upload-permit-unwrap-s3-put`. See ISSUE-UPLOAD-S3-PERMIT-01 below and `docs/UPLOAD-PERFORMANCE-SECURITY-2026-06.md`. |
 | **Double S3 RTT Per Block (Exists + PUT)** | ✅ Fixed for hot upload paths (2026-06-15) | S3 HEAD replaced by a Cassandra `ProbeBlockReuse` (reuse / direct-PUT / GC-fence) on six server-side upload funnels. NOT global: legacy `BlockStore` Exists+PUT methods remain for unmigrated callers, and the reuse path keeps a canonical-verify HEAD. Fixed in `perf/p2-cassandra-first-hot-reuse`. See ISSUE-UPLOAD-S3-DOUBLE-RTT-01 below and `docs/UPLOAD-PERFORMANCE-SECURITY-2026-06.md`. |
 | **Manual GC Triggers Not Gated on `GC.Enabled`** | ✅ Fixed (2026-08-22) | `TriggerWorker`/`TriggerScanner` checked neither `Enabled` nor `started`, so the `GC_ENABLED=false` kill switch rested on a disabled service having no consumer goroutine rather than on a check where the decision is made — and `POST /api/v2.1/admin/gc/run` answered `{"started":true}` on nodes where nothing ran. Never a live bypass; hardened before a refactor could make it one. See ISSUE-GC-MANUAL-TRIGGER-NOT-GATED-01 below. |
@@ -1005,8 +1041,8 @@ defense-in-depth nicety.
 
 ### ISSUE-ORG-STATS-SCOPE-01: Org-Admin Statistics Can Resolve to Platform-Wide Aggregates
 
-**Status**: 🔴 Confirmed bug (2026-03-26)
-**Severity**: High — tenant-scoped admin views can show platform-wide data under the wrong context
+**Status**: 🟡 Open, narrower than registered (re-read 2026-12-22): `requireOrgAccess` admits only a platform superadmin to the platform organization and refuses a tenant admin any organization but its own, so no tenant sees platform data. The remaining case is a platform superadmin opening `/org/...` and reading platform totals as if they were one organization's
+**Severity**: Low — misleading figures for a platform superadmin (was High)
 **Affected**: `/org/statistics-admin/traffic/`, org-admin user traffic table, `/org/statistics-admin/active-users/`
 
 #### Problem
@@ -1995,7 +2031,8 @@ destructive lifecycle (P4), X1, and destructive-GC activation remain open.
 `map[string]*ChunkUpload` plus temp files in `os.TempDir()`. Upload state
 is entirely node-local. If a load balancer routes chunks from the same upload
 to different nodes, node B creates an empty tracker and finalization fails
-(live-confirmed 2026-07-24: HTTP 200 `success:true` with no dirent).
+(live-confirmed 2026-07-24, and again across two regions on 2026-12-22: every
+chunk answers HTTP 200, the last one `success:true`, with no dirent).
 
 Note: upload *tokens* are Cassandra-backed and multi-node safe
 (`NewCassandraTokenAdapter`). The problem is chunk state only.
@@ -5642,7 +5679,7 @@ There is still ordinary async-cleanup risk if the enqueue or GC worker path is u
 
 ### ISSUE-LIB-DELETED-FENCE-01: Soft-deleted libraries still accept star mutations
 
-**Status**: 🟡 Pending
+**Status**: 🟡 Pending re-check. The star paths described below are fixed on current `main`: both check the live library state (`starred.go`), and starring a deleted library returned `404` on 2026-12-22. What remains is the wider claim about other repo-scoped mutations and the PC-D1A lifecycle note
 **Severity**: Medium-High - lifecycle correctness gap with data-drift risk during GC cascade
 **Affected**: `POST /api/v2.1/starred-items/`, `POST /api2/starredfiles`, and any repo-scoped mutating path that only checks canonical existence
 
@@ -10948,6 +10985,7 @@ tracked rather than left implicit:
 **Severity**: High for `pack-fs` (one request can materialize a multi-GiB response), Medium for `check-fs`
 **Affected**: `PackFS`, `CheckFS` in `internal/api/sync.go`
 **Source of record**: opened 2026-08-12; the fs-id equivalent of `ISSUE-CHECKBLOCKS-WORK-AMPLIFICATION-01` (X11)
+**Update (2026-12-22)**: reproduced on the production images: the backend was OOM-killed at a 4 GiB limit, and requests kept running after their clients disconnected. Blocks invited users in the [pilot priorities](./PILOT-PRIORITIES-2027-01.md#phase-2-before-invited-customers)
 
 #### Problem
 
