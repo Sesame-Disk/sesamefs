@@ -12408,14 +12408,8 @@ are tracked separately rather than widened into this fix:
 - `ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01` (P1): resolved 2026-12-22 in the
   same PR, because the gap also let repo API tokens delete upload links through
   the organization and platform administration routes.
-- `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` (P1): legacy
-  `ShareHandler.CreateShareLink` (`/api/v2/share-links`) checks only live
-  library existence in the org; it does not verify user authority or API-key
-  scope.
-- `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): `ShareLinkHandler`
-  share-link create/batch-create/update/delete/batch-delete, including
-  `/multi-share-links/batch`, and the legacy share-link delete still lack an
-  API-key scope ceiling for share-link records themselves.
+- `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` (P1): resolved 2026-12-22 in PR #345.
+- `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): resolved 2026-12-22 in PR #346.
 - `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01` (P2): `LeaveShareRepo` removes a
   received share without applying the credential scope ceiling.
 - `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` (P2): `FileHandler.GetSmartLink`
@@ -12475,7 +12469,7 @@ requires `read-write` scope or, for a repo API token, `rw` on that same library.
 It runs in `requireWritePermission` and in each handler that did not use it.
 Library create/delete/restore/purge use `requireLibraryOwnerCredential`, which
 refuses repo API tokens. A `read` key opens OnlyOffice in view mode. The user's
-own permission checks are unchanged. Tags, stars, groups and other metadata are
+own permission checks are unchanged. Stars, groups and other metadata are
 outside this change. `TestReadAPIKeyCannot*` and
 `TestRepoAPITokenWritesOnlyItsOwnLibrary` failed before and pass after.
 
@@ -12523,26 +12517,40 @@ so any member could create a public link to a library they could not open.
 **Resolution:** both single-link creation routes share
 `authorizeShareLinkCreation`: library read access, the `download_external_link`
 flag, and the plan's feature flag, link limit and expiry cap. The legacy route
-also requires `read-write` scope and refuses repo API tokens; the v2.1 routes do
-not yet (`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`). No caller of the legacy
+also requires `read-write` scope and refuses repo API tokens; the v2.1 routes
+followed in `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`. No caller of the legacy
 route was found in the frontends or scripts.
 `TestLegacyShareLinkCreationRequiresLibraryAuthority` failed before and passes after.
 
 ### ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01: Share-link mutations lack API key scope ceiling
 
-**Status**: 🔴 Open — registered 2026-12-17 from the #342 review; pre-existing
+**Status**: ✅ Resolved 2026-12-22 in PR #346 — registered 2026-12-17 from the #342 review; pre-existing
 **Severity**: High (P1 — authorization / least-privilege bypass)
-**Affected**: `ShareLinkHandler.CreateShareLink`, `BatchCreateShareLinks` (`/multi-share-links/batch`), `UpdateShareLink`, `DeleteShareLink`, `BatchDeleteShareLinks`; legacy `ShareHandler.DeleteShareLink` (type checks from #342 do not replace scope checks)
+**Affected**: `ShareLinkHandler` create, batch create, update, delete and batch delete, with their `/multi-share-links` aliases; legacy `ShareHandler.DeleteShareLink`
 
-Upload-link handlers and custom share permissions now enforce the credential
-ceiling, but share-link mutations themselves still rely on bare library access
-or creator checks. A `read` API key can therefore create, batch-create, update
-or delete share links owned by its user (the #342 type check stops
-cross-mutation of upload links, not share-link mutation). Decide whether
-share-link creation requires `read-write` or `admin` and apply it consistently
-to create/batch-create/update/delete/batch-delete, keeping library authority
-and creator ownership checks. Add direct-key and derived-session tests,
-including the `/multi-share-links/batch` alias.
+A `read` API key could create, change and delete its user's public share links,
+and a repo API token could do the same as the user who generated it. Batch create
+also skipped the `download_external_link` flag that single create enforces.
+
+**Resolution:** by maintainer decision these mutations require `read-write`, like
+upload links, and refuse repo API tokens. Batch create checks the flag. Listing
+links still works with `read`. `TestShareLinkMutationsRequireReadWriteScope`
+failed before and passes after.
+
+### ISSUE-TAG-ROUTES-NO-AUTHORITY-01: Tag routes did not check library access
+
+**Status**: ✅ Resolved 2026-12-22 in PR #346 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — cross-organization disclosure and modification)
+**Affected**: every route in `RegisterTagRoutes` (`internal/api/v2/tags.go`): `repo-tags`, `file-tags` and `tagged-files`
+
+The routes only required authentication. Anyone with a library's ID, including a
+user of another organization, could list its tags and the names and sizes of its
+tagged files, and create, change or delete tags. File contents were not exposed.
+
+**Resolution:** `requireTagAccess` runs on every tag route. Reads need read access
+to the library; writes need write access and the `modify` flag. It also applies the
+API key scope and the repo API token's library and permission.
+`TestTagRoutesRequireLibraryAccess` failed before and passes after.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 

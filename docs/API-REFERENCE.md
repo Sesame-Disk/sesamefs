@@ -122,15 +122,15 @@ Object data starts with a type byte:
   authority. API callers must always send an explicit valid `scope`.
 - `admin` is never a UI default. An authorized user or platform operator must
   select it explicitly for trusted administration tooling.
-- Upload-link create, update and delete require `read-write` or `admin`. User/group
+- Share-link and upload-link create, update and delete require `read-write` or `admin`. User/group
   share and custom share-permission create, update and delete require `admin`, even
   for the library owner. A `read-write` key, or a session obtained with it through
   `/api2/auth-token/`, receives `403` on those share mutations. Only admin-capable
   users can create `admin` keys; other users share through a web or SSO session.
-- Every content write (folders, files, uploads and upload links, locks, trash) and
+- Every content write (folders, files, uploads and upload links, locks, tags, trash) and
   library create, delete, restore or purge requires `read-write` or `admin`; a
   `read` key opens OnlyOffice documents in view mode.
-- A repo API token writes files and folders only in the library it was issued for,
+- A repo API token writes files, folders and tags only in the library it was issued for,
   only with `rw`, and cannot create or delete libraries.
 - Repo API tokens receive `403` on all of the link and share mutations above, on API-key management and
   on the organization and platform administration routes that require `admin` scope.

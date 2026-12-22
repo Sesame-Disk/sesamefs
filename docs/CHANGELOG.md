@@ -8,6 +8,15 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-22 — Check library access on tags and key scope on share links (PR #346)
+
+Tag routes only required authentication, so a user of another organization with a
+library's ID could read its tags and tagged file names and change its tags. Reads
+now need read access to the library and writes need write access. Creating,
+changing or deleting share links requires a `read-write` key and refuses repo API
+tokens, and batch create checks the external-link permission. Closes
+`ISSUE-TAG-ROUTES-NO-AUTHORITY-01` and `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`.
+
 ## 2026-12-22 — Enforce credential limits on content writes and share links (PR #345)
 
 A `read` API key could create, rename and delete folders, delete, copy, move and

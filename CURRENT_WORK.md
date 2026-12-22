@@ -10,6 +10,12 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
+## In review: library access on tags, key scope on share links (2026-12-22, PR #346, on top of #345)
+
+Tag routes require library read or write access instead of only a login; share-link
+mutations require a `read-write` key and refuse repo API tokens. Compatibility: members with
+read-only access can no longer change tags. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
 ## In review: credential limits on content writes and share links (2026-12-22, PR #345)
 
 Content and library writes honour the API key scope and the repo API token's library and
