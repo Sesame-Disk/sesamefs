@@ -599,15 +599,16 @@ That work is adjacent to the broader audit backlog, but distinct from the login-
 | Method | Endpoint | Handler | Notes |
 |--------|----------|---------|-------|
 | GET | `/admin/organizations/:org_id/departments/` | `AdminListOrgDepartments` | Filters `is_department=true` groups for target org |
-| GET | `/admin/address-book/groups/` | `AdminListAddressBookGroups` | Lists departments for caller's org |
-| POST | `/admin/address-book/groups/` | `AdminAddAddressBookGroup` | FormData: `parent_group`, `group_name`, `group_owner`, `group_staff` |
-| GET | `/admin/address-book/groups/:group_id/` | `AdminGetAddressBookGroup` | Supports `?return_ancestors=true` for hierarchy |
-| PUT | `/admin/address-book/groups/:group_id/` | `AdminUpdateAddressBookGroup` | FormData: `group_name` |
-| DELETE | `/admin/address-book/groups/:group_id/` | `AdminDeleteAddressBookGroup` | Deletes group + members via `groups_by_member` cleanup |
+| GET | `/admin/address-book/groups/` | `DepartmentHandler.ListDepartments` | Lists departments for caller's org |
+| POST | `/admin/address-book/groups/` | `DepartmentHandler.CreateDepartment` | Fields: `name` (or `group_name`), `parent_group` |
+| GET | `/admin/address-book/groups/:group_id/` | `DepartmentHandler.GetDepartment` | Supports `?return_ancestors=true` for hierarchy |
+| PUT | `/admin/address-book/groups/:group_id/` | `DepartmentHandler.UpdateDepartment` | Field: `name` |
+| DELETE | `/admin/address-book/groups/:group_id/` | `DepartmentHandler.DeleteDepartment` | Deletes group + members via `groups_by_member` cleanup |
 | POST | `/admin/groups/:group_id/group-owned-libraries/` | `AdminAddGroupOwnedLibrary` | Creates library + `libraries_by_id` + share to group ("rw") |
 | DELETE | `/admin/groups/:group_id/group-owned-libraries/:library_id/` | `AdminDeleteGroupOwnedLibrary` | Soft-delete via `deleted_at`/`deleted_by` |
 
-The `/admin/address-book/groups/` routes act on the caller's own organization and
+The `/admin/address-book/groups/` routes are registered by `RegisterDepartmentRoutes`
+(`internal/api/v2/departments.go`). They act on the caller's own organization and
 require an organization admin or above. API keys need `admin` scope.
 
 ---

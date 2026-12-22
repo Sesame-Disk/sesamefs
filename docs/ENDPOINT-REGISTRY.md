@@ -1079,37 +1079,42 @@ Before implementing a new endpoint:
 **Added**: 2026-03-05
 
 ### GET /api/v2.1/admin/address-book/groups/
-**Handler**: `AdminHandler.AdminListAddressBookGroups`
-**File**: `internal/api/v2/admin_extra.go`
-**Registration**: `RegisterAdminRoutes` in admin.go
+**Handler**: `DepartmentHandler.ListDepartments`
+**File**: `internal/api/v2/departments.go`
+**Registration**: `RegisterDepartmentRoutes` in departments.go
+**Authority**: organization admin or above; API keys need `admin` scope
 **Purpose**: List department/address-book groups for caller's org
 **Added**: 2026-03-05
 
 ### POST /api/v2.1/admin/address-book/groups/
-**Handler**: `AdminHandler.AdminAddAddressBookGroup`
-**File**: `internal/api/v2/admin_extra.go`
-**Registration**: `RegisterAdminRoutes` in admin.go
-**Purpose**: Create department group. FormData: `parent_group`, `group_name`, `group_owner`, `group_staff`
+**Handler**: `DepartmentHandler.CreateDepartment`
+**File**: `internal/api/v2/departments.go`
+**Registration**: `RegisterDepartmentRoutes` in departments.go
+**Authority**: organization admin or above; API keys need `admin` scope
+**Purpose**: Create department. Fields: `name` (or `group_name`), `parent_group`
 **Added**: 2026-03-05
 
 ### GET /api/v2.1/admin/address-book/groups/:group_id/
-**Handler**: `AdminHandler.AdminGetAddressBookGroup`
-**File**: `internal/api/v2/admin_extra.go`
-**Registration**: `RegisterAdminRoutes` in admin.go
+**Handler**: `DepartmentHandler.GetDepartment`
+**File**: `internal/api/v2/departments.go`
+**Registration**: `RegisterDepartmentRoutes` in departments.go
+**Authority**: organization admin or above; API keys need `admin` scope
 **Purpose**: Get department group with optional ancestors (`?return_ancestors=true`)
 **Added**: 2026-03-05
 
 ### PUT /api/v2.1/admin/address-book/groups/:group_id/
-**Handler**: `AdminHandler.AdminUpdateAddressBookGroup`
-**File**: `internal/api/v2/admin_extra.go`
-**Registration**: `RegisterAdminRoutes` in admin.go
-**Purpose**: Rename department group. FormData: `group_name`
+**Handler**: `DepartmentHandler.UpdateDepartment`
+**File**: `internal/api/v2/departments.go`
+**Registration**: `RegisterDepartmentRoutes` in departments.go
+**Authority**: organization admin or above; API keys need `admin` scope
+**Purpose**: Rename department. Field: `name`
 **Added**: 2026-03-05
 
 ### DELETE /api/v2.1/admin/address-book/groups/:group_id/
-**Handler**: `AdminHandler.AdminDeleteAddressBookGroup`
-**File**: `internal/api/v2/admin_extra.go`
-**Registration**: `RegisterAdminRoutes` in admin.go
+**Handler**: `DepartmentHandler.DeleteDepartment`
+**File**: `internal/api/v2/departments.go`
+**Registration**: `RegisterDepartmentRoutes` in departments.go
+**Authority**: organization admin or above; API keys need `admin` scope
 **Purpose**: Delete department group + member cleanup via `groups_by_member`
 **Added**: 2026-03-05
 

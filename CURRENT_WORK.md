@@ -10,6 +10,18 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
+## Previous merged slice: API key scope and admin route authority (2026-12-22, PRs #342, #343)
+
+Upload-link mutations require `read-write` scope, and user/group share and custom
+share-permission mutations require `admin`. `RequireScope` rejects repo API tokens on the
+administration and API-key routes. The department admin routes, which accepted any
+authenticated user, require an organization admin. Compatibility: `read-write` keys can no
+longer manage shares. Open follow-ups: `ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01` (P1, needs a
+behaviour decision), `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01` and
+`ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`, plus the API key scope items in
+[technical debt §14](docs/TECHNICAL-DEBT.md#14-api-key-scope-hardening-follow-up-2026-04-04).
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
 ## Previous merged slice: hot-path Paxos characterization and option evaluation (2026-11-09, 2026-12-08, PRs #332, #337)
 
 Characterization only, no runtime change. A real-Cassandra test counts the Paxos rounds of

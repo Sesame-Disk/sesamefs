@@ -1285,7 +1285,9 @@ tokens. The adjacent route-surface audit remains open.
 - The adjacent route surface still needs a systematic matrix audit; fixing these
   six handlers must not be treated as proof that every route consumes scope.
   `RequireScope` rejects repo API tokens since 2026-12-22
-  (`ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01`). Open follow-ups from the
+  (`ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01`), and the department admin routes
+  require organization-admin authority and `admin` scope
+  (`ISSUE-DEPARTMENT-ADMIN-ROUTES-NO-AUTHORITY-01`). Open follow-ups from the
   reviews: `ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01`,
   `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01`,
   `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`,

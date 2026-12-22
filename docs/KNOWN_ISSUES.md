@@ -2788,7 +2788,7 @@ OIDC `createUser()` wrote to `users` + `users_by_oidc` but NOT `users_by_email`.
 
 ### ISSUE-DEPARTMENT-ADMIN-ROUTES-NO-AUTHORITY-01: Department admin routes accepted any authenticated user
 
-**Status**: ✅ Resolved 2026-12-22 — pre-existing
+**Status**: ✅ Resolved 2026-12-22 in PR #343 — found during the #342 re-audit; pre-existing
 **Severity**: High (P1 — missing authorization)
 **Affected**: `RegisterDepartmentRoutes` (`internal/api/v2/departments.go`), `/api/v2.1/admin/address-book/groups/`
 
@@ -2803,7 +2803,8 @@ keys, `admin` scope. Organization admins keep access because the handlers act on
 the caller's own organization. `/api/v2.1/departments/`, which lists the caller's
 own departments, is unchanged. Repo API tokens are refused by `RequireScope`.
 `TestDepartmentAdminRoutesRequireOrgAdminAuthority` failed before the change and
-passes after it.
+passes after it. Its repo API token case was added once #342 had merged and was
+not run against the unfixed routes.
 
 ### ISSUE-ADMIN-USERS-01: Admin User Listing Only Showed Platform-Org Users
 
