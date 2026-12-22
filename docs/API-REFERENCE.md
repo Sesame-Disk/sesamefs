@@ -127,7 +127,8 @@ Object data starts with a type byte:
   for the library owner. A `read-write` key, or a session obtained with it through
   `/api2/auth-token/`, receives `403` on those share mutations. Only admin-capable
   users can create `admin` keys; other users share through a web or SSO session.
-- Repo API tokens receive `403` on all of these mutations.
+- Repo API tokens receive `403` on all of these mutations, on API-key management and
+  on the organization and platform administration routes that require `admin` scope.
 - Raw API keys are only returned on creation and are never persisted in plaintext
 - Revoking an API key also invalidates sync/API-token sessions minted from that key
 - If an API key has an expiry, the `/api2/auth-token/` session created from it cannot outlive that key

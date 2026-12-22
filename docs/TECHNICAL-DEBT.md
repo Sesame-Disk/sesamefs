@@ -1284,8 +1284,11 @@ tokens. The adjacent route-surface audit remains open.
   issue resolution for the unit and real-stack direct-key/derived-session matrix.
 - The adjacent route surface still needs a systematic matrix audit; fixing these
   six handlers must not be treated as proof that every route consumes scope.
-  Registered follow-ups from the 2026-12-17 review and re-audit:
-  `ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01`,
+  `RequireScope` rejects repo API tokens since 2026-12-22
+  (`ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01`). Open follow-ups from the
+  reviews: `ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01`,
+  `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01`,
+  `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`,
   `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`,
   `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (including `BatchCreateShareLinks`
   and `/multi-share-links/batch`), `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`,
@@ -1307,7 +1310,7 @@ tokens. The adjacent route-surface audit remains open.
 
 ### Current Code Shape
 
-- `internal/apikeys/scope_middleware.go` enforces scope when `api_key_scope` exists in request context
+- `internal/apikeys/scope_middleware.go` rejects repo API tokens and enforces scope when `api_key_scope` exists in request context
 - `internal/api/server.go` now sets constrained role + `api_key_scope` for direct API key auth
 - `internal/auth/session.go` now stores `source_api_key_hash` and `api_key_scope` on derived sessions
 - `internal/middleware/permissions.go` enforces API key scope in central library permission paths
