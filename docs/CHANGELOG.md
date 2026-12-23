@@ -8,6 +8,14 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-23 — Custom share permissions grant only their own flags (PR #348)
+
+A custom permission with both upload and download enabled also granted create, modify,
+copy, delete, preview and external links, whatever its other options said. Members now get
+only the options selected. Standard permissions are unchanged. The sync protocol still
+ignores these options (`ISSUE-SYNC-IGNORES-CUSTOM-PERMISSION-FLAGS-01`, open). Closes
+`ISSUE-CUSTOM-SHARE-PERMISSION-GRANTS-ALL-FLAGS-01`.
+
 ## 2026-12-22 — Enforce credential limits on content writes and share links (PR #345)
 
 A `read` API key could create, rename and delete folders, delete, copy, move and

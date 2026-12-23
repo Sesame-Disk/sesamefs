@@ -451,10 +451,12 @@ func (m *PermissionMiddleware) GetLibraryPermissionWithFlags(orgID, userID, repo
 		}
 
 		if matched {
-			// For standard rw/admin (all flags), we can exit early
-			if (perm == PermissionRW || perm == PermissionAdmin) && flags.Upload && flags.Download {
+			// No other share can add to a grant that already has every flag. A
+			// custom permission resolves to rw with only some of them, so the
+			// level alone is not enough to stop here.
+			if (perm == PermissionRW || perm == PermissionAdmin) && *flags == *allPermFlags() {
 				shareIter.Close()
-				return perm, allPermFlags(), nil
+				return perm, flags, nil
 			}
 			if m.hasRequiredLibraryPermission(perm, highestPermission) {
 				highestPermission = perm

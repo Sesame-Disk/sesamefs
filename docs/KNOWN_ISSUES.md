@@ -12821,6 +12821,36 @@ library received its recipients' emails and permissions.
 library access, in the library's organization. Add non-member and
 cross-organization tests.
 
+### ISSUE-CUSTOM-SHARE-PERMISSION-GRANTS-ALL-FLAGS-01: A custom permission with upload and download granted everything
+
+**Status**: ✅ Resolved 2026-12-23 in PR #348 — found by the second #345 audit round; pre-existing
+**Severity**: High (P1 — access beyond the granted permission)
+**Affected**: `GetLibraryPermissionWithFlags` (`internal/middleware/permissions.go`), every check of a permission flag
+
+The search over a user's shares stopped early for full access, but recognised it by the
+`rw` level plus the upload and download flags. A custom permission with those two flags
+met that test and received all eight. On the real stack, such a member deleted a file and
+created a public link with both options disabled.
+
+**Resolution:** the search stops early only when the share has every flag. Otherwise flags
+from the user's shares are combined, as for the other custom permissions.
+`TestCustomSharePermissionGrantsOnlyItsFlags` failed before and passes after.
+
+### ISSUE-SYNC-IGNORES-CUSTOM-PERMISSION-FLAGS-01: The sync protocol ignores custom permission flags
+
+**Status**: 🔴 Open — registered 2026-12-23 while testing #348; pre-existing
+**Severity**: High (P1 — access beyond the granted permission)
+**Affected**: `checkSyncPermission` (`internal/api/sync.go`), sync-token issuance in `GetDownloadInfo` (`internal/api/v2/files.go`)
+
+Sync checks only the coarse level, and a custom permission with upload, modify or delete
+counts as `rw`. On the real stack, a member with only upload and download obtained a sync
+token through `download-info` and published a commit that emptied the library.
+
+**Fix direction:** a commit replaces the whole tree, so single flags cannot be enforced
+cheaply on it. Allow sync writes only when every content flag is set, and give other
+custom permissions with download a read-only sync. Decide how desktop clients should
+show it, and test with a real client.
+
 ### ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01: Custom share permission is readable by ID
 
 **Status**: 🔴 Open — registered 2026-12-22 from the #342 re-audit; pre-existing
