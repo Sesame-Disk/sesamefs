@@ -19,7 +19,7 @@ create route applies the v2.1 checks; public share links stop serving while thei
 could not create them; upload-link tokens do not serve content, and only they accept
 uploads. Repo API tokens open only their own library. Open findings from the
 audits are in the [open-work index](docs/OPEN-WORK-INDEX.md); the P1 ones, in
-OnlyOffice and in key revocation, come first. Compatibility: `read` keys and out-of-scope repo tokens
+public upload links, OnlyOffice and key revocation, come first. Compatibility: `read` keys and out-of-scope repo tokens
 that wrote before now receive `403`, and links whose creator lost access return `404`. No
 gate closes; PRE-GC/A1 OPEN, GC OFF.
 

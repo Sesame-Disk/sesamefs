@@ -411,11 +411,21 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
   189.7 ms against a 200 ms budget. It then passed 30/30 on its own, on `main` too.
 - `TestMultiInstanceSameRepoMovePreservesAllEntries` runs nine concurrent moves. In one full
   run one of them returned `409 library was modified concurrently; retry the move`; it then
-  passed 20/20 on both #345 and its previous commit. Exhausted retries under load are likely,
+  passed 20/20 on both #345 and its previous commit. A later audit repeated it and saw it
+  fail 1 of 50 times on `main` and 1 of 70 on #345. Exhausted retries under load are likely,
   not demonstrated.
 
 No product regression is known. Find the cause before raising the limits: a longer wait can
 hide a projection that never settles.
+
+### ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01: The sync test can compare an error response as the file
+
+**Status:** OPEN (2026-12-23), from the #345 audit. **Severity:** P3 / test hygiene.
+
+`verify_api_download_integrity` in `scripts/test-sync.sh` downloads with `curl -s`, which
+succeeds on an HTTP error. If the file is not published yet, the error body is saved, the
+retry loop ends and the comparison fails. An audit saw one 10/11 run, then 11/11. Use
+`curl -fsS` so that an HTTP error is retried.
 
 ### ISSUE-MOBILE-E2E-LOCKED-BY-ME-TYPE-01: The mobile type check fails
 
@@ -12641,8 +12651,30 @@ If a link's creator loses only the external-sharing permission, the link returns
 but a download URL it had already issued works until it expires (1 hour by default). It
 cannot be renewed. Losing read access does stop it.
 
-**Fix direction:** for tokens with `source = "link"`, also require the creator's
-`download_external_link` flag.
+An upload URL issued by a share link that accepts uploads behaves the same way
+(`HandleUpload`); losing the upload permission does stop it. Both were reproduced on the
+real stack. Upload links are not affected: creating one requires only the upload flag.
+
+**Fix direction:** for tokens issued by a share link, also require the creator's
+`download_external_link` flag. Upload links also use `source = "link"`, so the token must
+tell the two apart.
+
+### ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01: A public link that accepts uploads is not confined to its folder
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: High (P1 — anonymous write outside the shared folder); before the pilot
+**Affected**: `HandleUpload` (`internal/api/seafhttp.go`), for upload links and share links that accept uploads
+
+The handler takes the destination folder from the request and does not compare it with the
+folder the link was created for. Whoever holds the link can add files to any folder of the
+same library, and create folders in it. Reproduced on the real stack with both kinds of
+link. It stays inside the library, does not overwrite files (a repeated name is renamed)
+and does not read content.
+
+**Fix direction:** for tokens with `source = "link"`, resolve the final destination from
+every field that contributes to it and return `403` unless it is the token's folder or one
+below it. Check before quota, staging and storage work. Folder uploads inside the shared
+folder must keep working.
 
 ### ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01: A read-only member could copy inside the library
 
