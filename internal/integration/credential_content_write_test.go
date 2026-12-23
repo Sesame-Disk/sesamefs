@@ -744,3 +744,69 @@ func TestMoveAndCopyCannotTargetAnotherLibraryThroughTheBody(t *testing.T) {
 		"src_repo_id": memberID, "dst_repo_id": memberID, "src_path": "/keep.txt", "dst_dir": "/folder",
 	}), http.StatusOK)
 }
+
+// The plan's link limit also answers 403, so the reason has to be checked.
+func assertForbiddenBecause(t *testing.T, label string, resp *http.Response, reason string) {
+	t.Helper()
+	body := responseBody(t, resp)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, reason) {
+		t.Errorf("%s: status=%d body=%s, want 403 because %q", label, resp.StatusCode, body, reason)
+	}
+}
+
+func TestShareLinkMutationsRequireReadWriteScope(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "share-link-scope")
+	stamp := time.Now().UnixNano()
+	repoID := createContentFixture(t, tenant.client, fmt.Sprintf("inttest-share-scope-%d", stamp))
+	readKey, rawKey := mintScopedKeyClient(t, newScopeKeyManager(t), mustUUID(t, tenant.orgID), mustUUID(t, tenant.userID),
+		fmt.Sprintf("share-scope-read-%d", stamp), apikeys.ScopeRead)
+	repoToken := createRepoTokenClient(t, tenant.adminClient, repoID, fmt.Sprintf("share-scope-%d", stamp))
+	_, token, body := createShareLinkViaAPI(t, tenant.client, repoID)
+	if token == "" {
+		t.Fatalf("read-write key create: %s", body)
+	}
+
+	link := map[string]interface{}{"repo_id": repoID, "path": "/keep.txt", "permissions": "preview_download"}
+	writable := map[string]interface{}{"repo_id": repoID, "path": "/", "permissions": `{"can_edit":false,"can_download":true,"can_upload":true}`}
+	batch := map[string]interface{}{"RepoID": repoID, "Path": "/keep.txt", "Number": 2}
+	const scopeReason, tokenReason = "insufficient api key scope", "repo API tokens cannot manage links"
+	for _, cred := range []struct {
+		name   string
+		client *testClient
+		reason string
+	}{
+		{"read key", readKey, scopeReason},
+		{"derived session", derivedClientFor(t, tenant.email, rawKey), scopeReason},
+		{"repo token", repoToken, tokenReason},
+	} {
+		for _, prefix := range []string{"/api/v2.1/share-links/", "/api/v2.1/multi-share-links/"} {
+			label := cred.name + " " + prefix
+			assertForbiddenBecause(t, label+" create", cred.client.PostJSON(t, prefix, link), cred.reason)
+			assertForbiddenBecause(t, label+" create accepting uploads", cred.client.PostJSON(t, prefix, writable), cred.reason)
+			assertStatus(t, label+" update", cred.client.PutJSON(t, prefix+token+"/", map[string]string{"permissions": "preview_only"}), http.StatusForbidden)
+			assertStatus(t, label+" delete", cred.client.Delete(t, prefix+token+"/"), http.StatusForbidden)
+		}
+		assertForbiddenBecause(t, cred.name+" batch create", cred.client.PostJSON(t, "/api/v2.1/multi-share-links/batch/", batch), cred.reason)
+		assertStatus(t, cred.name+" batch delete", cred.client.DeleteJSON(t, "/api/v2.1/share-links/", map[string][]string{"tokens": {token}}), http.StatusForbidden)
+		assertStatus(t, cred.name+" legacy delete", cred.client.Delete(t, "/api/v2/share-links/"+token), http.StatusForbidden)
+	}
+	if got := countLibraryLinks(t, tenant.orgID, repoID); got != 1 {
+		t.Errorf("library has %d share links after refused mutations, want 1", got)
+	}
+	assertStatus(t, "read key list", readKey.Get(t, "/api/v2.1/share-links/?repo_id="+repoID), http.StatusOK)
+
+	// Preview-only access may not hand out external links, in batches either.
+	memberEmail, member := createMemberKeyClient(t, tenant, fmt.Sprintf("share-scope-%d", stamp))
+	status, permID, body := createCustomSharePermissionViaAPI(t, tenant.adminClient, repoID, "batch-preview", `{"preview":true}`)
+	if status != http.StatusOK {
+		t.Fatalf("create custom permission: status=%d body=%s", status, body)
+	}
+	if status, body := createFileShareWithPermissionViaAPI(t, tenant.adminClient, repoID, memberEmail, permID); status != http.StatusOK {
+		t.Fatalf("share with custom permission: status=%d body=%s", status, body)
+	}
+	assertForbiddenBecause(t, "preview-only batch create", member.PostJSON(t, "/api/v2.1/multi-share-links/batch/", batch), "not allowed by your permission")
+
+	assertStatus(t, "read-write key batch create", tenant.client.PostJSON(t, "/api/v2.1/multi-share-links/batch/", batch), http.StatusOK)
+	assertStatus(t, "read-write key update", tenant.client.PutJSON(t, "/api/v2.1/share-links/"+token+"/", map[string]string{"permissions": "preview_only"}), http.StatusOK)
+	assertStatus(t, "read-write key delete", tenant.client.Delete(t, "/api/v2.1/share-links/"+token+"/"), http.StatusOK)
+}

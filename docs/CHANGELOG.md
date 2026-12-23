@@ -36,15 +36,18 @@ listings kept serving content. Upload-link tokens no longer open the share-link
 routes, where they listed and served the folder, and only upload links accept
 uploads: an anonymous visitor could add files through a read-only share link.
 Listings no longer give upload-capable links to credentials that cannot write, and
-a repo API token can no longer read other libraries or list their links. When upgrading an existing
+a repo API token can no longer read other libraries or list their links. Creating,
+changing or deleting share links requires `read-write` and refuses repo API tokens,
+because a link can accept uploads. When upgrading an existing
 deployment, follow the token step in `ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`. Closes
 `ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`,
 `ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01`, `ISSUE-UPLOADLINK-SERVES-CONTENT-01`,
 `ISSUE-PUBLIC-LINK-ACCEPTS-UPLOADS-01`, `ISSUE-REPO-TOKEN-READS-OTHER-LIBRARIES-01`,
 `ISSUE-FILE-MOVE-COPY-BODY-REPO-01`,
-`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` and
+`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`,
+`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` and
 `ISSUE-SHARELINK-OUTLIVES-CREATOR-ACCESS-01`. The audits also registered, without
-fixing, ten pre-existing findings in OnlyOffice, links, key revocation and tests;
+fixing, ten pre-existing findings in OnlyOffice, links, credentials and tests;
 see the [open-work index](./OPEN-WORK-INDEX.md).
 
 ## 2026-12-22 — Require admin authority on the department admin routes (PR #343)

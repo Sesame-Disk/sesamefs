@@ -263,6 +263,10 @@ func (h *ShareHandler) GetShareLink(c *gin.Context) {
 
 // DeleteShareLink deletes a share link
 func (h *ShareHandler) DeleteShareLink(c *gin.Context) {
+	if !requireShareLinkMutationCredential(c) {
+		return
+	}
+
 	token := c.Param("token")
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")

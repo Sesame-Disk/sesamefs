@@ -12442,10 +12442,7 @@ are tracked separately rather than widened into this fix:
   `ShareHandler.CreateShareLink` (`/api/v2/share-links`) checks only live
   library existence in the org; it does not verify user authority or API-key
   scope.
-- `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): `ShareLinkHandler`
-  share-link create/batch-create/update/delete/batch-delete, including
-  `/multi-share-links/batch`, and the legacy share-link delete still lack an
-  API-key scope ceiling for share-link records themselves.
+- `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): resolved 2026-12-23 in PR #345.
 - `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01` (P2): `LeaveShareRepo` removes a
   received share without applying the credential scope ceiling.
 - `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` (P2): `FileHandler.GetSmartLink`
@@ -12622,20 +12619,17 @@ temporary limitation, not part of the intended contract.
 **Fix direction:** return only the token's library from the lists and search. Decide
 whether starred items should refuse repo tokens, since they belong to a user.
 
-### ISSUE-SMART-LINK-NO-AUTHORITY-01: Smart links do not check library access
+### ISSUE-ACCOUNT-INFO-UPDATE-NO-SCOPE-01: Limited credentials can rename their user
 
 **Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
-**Severity**: Medium (P2 — metadata disclosure, no content)
-**Affected**: `GetSmartLink`, `ResolveSmartLink` (`internal/api/v2/files.go`)
+**Severity**: Low (P3 — changes only the user's display name)
+**Affected**: `handleUpdateAccountInfo` (`internal/api/server.go`), `PUT`/`PATCH /api2/account/info/`
 
-A member can create a smart link for a library of the organization that they cannot
-open, and a repo API token can create one outside its library. Creation was reproduced on
-the real stack. By code review, opening the link checks only the organization, and its
-redirect reveals the library's name and whether the path is a folder. The link does not
-serve content.
+A `read` API key and any repo API token can change the display name of the user they run
+as. Reproduced on the real stack. The route accepts no other field.
 
-**Fix direction:** require read access with `HasLibraryAccessCtx` both when creating and
-when opening the link.
+**Fix direction:** require `read-write` scope with `RequireScope`, which also refuses repo
+API tokens. Do the same on `/api/v2.1/monitored-repos/`, which has the same gap.
 
 ### ISSUE-ISSUED-DOWNLOAD-SURVIVES-LINK-LOSS-01: An issued download outlives the right to share externally
 
@@ -12752,26 +12746,27 @@ so any member could create a public link to a library they could not open.
 **Resolution:** both single-link creation routes share
 `authorizeShareLinkCreation`: library read access, the `download_external_link`
 flag, and the plan's feature flag, link limit and expiry cap. The legacy route
-also requires `read-write` scope and refuses repo API tokens; the v2.1 routes do
-not yet (`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`). No caller of the legacy
+also requires `read-write` scope and refuses repo API tokens, as do the v2.1 routes
+(`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`). No caller of the legacy
 route was found in the frontends or scripts.
 `TestLegacyShareLinkCreationRequiresLibraryAuthority` failed before and passes after.
 
 ### ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01: Share-link mutations lack API key scope ceiling
 
-**Status**: 🔴 Open — registered 2026-12-17 from the #342 review; pre-existing
-**Severity**: High (P1 — authorization / least-privilege bypass)
-**Affected**: `ShareLinkHandler.CreateShareLink`, `BatchCreateShareLinks` (`/multi-share-links/batch`), `UpdateShareLink`, `DeleteShareLink`, `BatchDeleteShareLinks`; legacy `ShareHandler.DeleteShareLink` (type checks from #342 do not replace scope checks)
+**Status**: ✅ Resolved 2026-12-23 in PR #345 — registered 2026-12-17 from the #342 review; pre-existing
+**Severity**: High (P1 — a read credential could write content)
+**Affected**: `ShareLinkHandler` create, batch create, update, delete and batch delete, with their `/multi-share-links` aliases; legacy `ShareHandler.DeleteShareLink`
 
-Upload-link handlers and custom share permissions now enforce the credential
-ceiling, but share-link mutations themselves still rely on bare library access
-or creator checks. A `read` API key can therefore create, batch-create, update
-or delete share links owned by its user (the #342 type check stops
-cross-mutation of upload links, not share-link mutation). Decide whether
-share-link creation requires `read-write` or `admin` and apply it consistently
-to create/batch-create/update/delete/batch-delete, keeping library authority
-and creator ownership checks. Add direct-key and derived-session tests,
-including the `/multi-share-links/batch` alias.
+A `read` API key could create, change and delete its user's public share links,
+and a repo API token could do the same as the user who generated it. A link created
+with `can_upload` accepts uploads, so both could write content this way, the repo token
+also in other libraries. Batch create also skipped the `download_external_link` flag
+that single create enforces.
+
+**Resolution:** by maintainer decision these mutations require `read-write`, like
+upload links, and refuse repo API tokens. Batch create checks the flag. Listing
+links still works with `read`. `TestShareLinkMutationsRequireReadWriteScope`
+failed before and passes after.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 
@@ -12788,8 +12783,8 @@ and cover direct and derived credentials in tests.
 ### ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01: GetSmartLink creates internal links without scope or library authority
 
 **Status**: 🔴 Open — registered 2026-12-17 from the #342 re-audit; pre-existing
-**Severity**: Medium (P2 — state mutation outside read scope)
-**Affected**: `FileHandler.GetSmartLink` (`internal/api/v2/files.go`), route `GET /api/v2.1/smart-link/`
+**Severity**: Medium (P2 — state mutation outside read scope, metadata disclosure)
+**Affected**: `FileHandler.GetSmartLink`, `ResolveSmartLink` (`internal/api/v2/files.go`), route `GET /api/v2.1/smart-link/`
 
 `GetSmartLink` generates a token and inserts a `share_links` row with
 `link_type = "internal"` when no matching link exists. It does not apply the
@@ -12798,9 +12793,15 @@ does not check library authority before creating the row; `ResolveSmartLink`
 checks `internal` type and caller organization, but that does not protect the
 creation path.
 
+The #345 audit (2026-12-23) confirmed on the real stack that a member without access and
+a repo API token of another library can create one. By code review, opening it reveals the
+library's name and whether the path is a folder, without a library access check. The link
+serves no content.
+
 **Fix direction:** require the appropriate write credential ceiling (at least
 `read-write` for API keys) and verify library authority/org ownership before
 creating the internal link; keep the existing-idempotency and resolution checks.
+Require read access when opening the link too.
 Add direct-key, derived-session and unauthorized-library tests.
 
 ### ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01: Legacy GetShareLink reads any link by token

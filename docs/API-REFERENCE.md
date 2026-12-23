@@ -122,7 +122,7 @@ Object data starts with a type byte:
   authority. API callers must always send an explicit valid `scope`.
 - `admin` is never a UI default. An authorized user or platform operator must
   select it explicitly for trusted administration tooling.
-- Upload-link list, create, update and delete require `read-write` or `admin`. User/group
+- Share-link and upload-link create, update and delete, and upload-link lists, require `read-write` or `admin`. User/group
   share and custom share-permission create, update and delete require `admin`, even
   for the library owner. A `read-write` key, or a session obtained with it through
   `/api2/auth-token/`, receives `403` on those share mutations. Only admin-capable

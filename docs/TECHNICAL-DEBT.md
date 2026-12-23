@@ -1289,16 +1289,14 @@ tokens. The adjacent route-surface audit remains open.
   require organization-admin authority and `admin` scope
   (`ISSUE-DEPARTMENT-ADMIN-ROUTES-NO-AUTHORITY-01`). Content and library writes
   honour the credential's scope and library
-  (`ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`). Open follow-ups from the
+  (`ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`), as do share-link mutations
+  (`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`). Open follow-ups from the
   reviews: `ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01`,
   `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01`,
   `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`,
-  `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (including `BatchCreateShareLinks`
-  and `/multi-share-links/batch`), `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`,
+  `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`,
   `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` and
-  `ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01`. `ShareLinkHandler` and the
-  legacy `shares.go` handlers show the same pattern of bare authority/creator
-  checks and need their own follow-up decision. The unified `share_links`
+  `ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01`. The unified `share_links`
   mutation handlers now validate `link_type` so they cannot cross-mutate
   upload-links and share-links; custom share-permission mutations now require
   `admin` scope. The legacy read-only `GetShareLink` is not covered by that type
