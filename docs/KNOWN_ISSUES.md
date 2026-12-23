@@ -395,6 +395,46 @@ without mutating shared state.
 **Status:** OPEN (2026-11-06). **Severity:** P3 / hygiene. `bin/sesamefs`, 49 MB, last
 changed 2026-03-05, is tracked. It is not used by the images, which build from source.
 
+### ISSUE-TEST-TIMING-FLAKES-01: Timing-sensitive Go tests fail intermittently
+
+**Status:** OPEN (2026-12-22), seen in the #345 audits. **Severity:** P3 / test hygiene.
+
+- `TestLibraryProjectionRegression_ReconcilePendingStorageCountersAfterSoftDelete`
+  exceeded its 5 s wait for an asynchronous projection in one full run, then passed 6/6
+  on both #345 and `main`. The same failure is recorded in
+  [E1-15D](./E1-15D-POST-D-CONTRACT-DECISION.md).
+- `internal/api` failed in 2 of 4 first runs and then passed 6/6 on both versions. The one
+  failure identified was `TestSyncBlockDownloadAdmissionIdleTimeoutBoundsStalledReaderOpen`,
+  which depends on an 80 ms idle timeout. The cause of the other was not recorded. It also
+  failed on `main` in 1 of 3 runs of the whole package, and in 0 of 30 runs on its own.
+- `TestSyncBlockInflightGatesShareOneWaitDeadline` failed once in a full run: it measured
+  189.7 ms against a 200 ms budget. It then passed 30/30 on its own, on `main` too.
+- `TestMultiInstanceSameRepoMovePreservesAllEntries` runs nine concurrent moves. In one full
+  run one of them returned `409 library was modified concurrently; retry the move`; it then
+  passed 20/20 on both #345 and its previous commit. A later audit repeated it and saw it
+  fail 1 of 50 times on `main` and 1 of 70 on #345. Exhausted retries under load are likely,
+  not demonstrated.
+
+No product regression is known. Find the cause before raising the limits: a longer wait can
+hide a projection that never settles.
+
+### ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01: The sync test can compare an error response as the file
+
+**Status:** OPEN (2026-12-23), from the #345 audit. **Severity:** P3 / test hygiene.
+
+`verify_api_download_integrity` in `scripts/test-sync.sh` downloads with `curl -s`, which
+succeeds on an HTTP error. If the file is not published yet, the error body is saved, the
+retry loop ends and the comparison fails. An audit saw one 10/11 run, then 11/11. Use
+`curl -fsS` so that an HTTP error is retried.
+
+### ISSUE-MOBILE-E2E-LOCKED-BY-ME-TYPE-01: The mobile type check fails
+
+**Status:** OPEN (2026-12-22), reproduced. **Severity:** P3 / test hygiene.
+
+`npm run check` in `mobile-frontend` reports two errors: `sesamefs-locks.spec.ts:81` and
+`:85` read `locked_by_me`, which the `Dirent` type does not declare. `mobile-test` runs the
+check first, so its smoke tests never start. Declare the field if the API returns it.
+
 ## Deferred dependency advisories (2026-10-21)
 
 **OPEN — deferred, not closed.** [PR #322](https://github.com/Sesame-Disk/sesamefs/pull/322)
@@ -633,6 +673,7 @@ certify. Neither closes `ISSUE-LIB-DELETED-FENCE-01`, a productive consumer, PC-
 | **Chunked upload chunk state is node-local** | 🔴 Open — multi-instance only | `chunkManager` is process-local; non-sticky routing silently drops files. See ISSUE-UPLOAD-CHUNK-MULTINODE-01 (readiness B1). |
 | **Library mutations have no permission gate** | ✅ Fixed 2026-08-22 | `UpdateLibrary`, `POST /:repo_id?op=rename` and `ChangeStorageClass` ran behind `authMiddleware` only and never consulted the caller's authority. All three now distinguish the canonical owner from organization-role overrides: owner API keys require `read-write`, organization owner/admin/superadmin overrides require `admin`, repo API tokens and content shares remain insufficient. Negative tests cover all three handlers. See ISSUE-LIBRARY-MUTATION-NO-PERMISSION-CHECK-01, and ISSUE-LIBRARY-CLASS-CHANGE-RESIDENCY-01 for the remaining runtime-placement and historical-content residency scope. |
 | **API-key read scope bypasses upload-link and file-share mutations** | ✅ Fixed 2026-12-17 | Six authenticated mutation handlers now apply the current credential's ceiling before mutation: upload-link create/update/delete require `read-write` (or `admin`), file-share and custom-share-permission mutations require `admin`, and repo API tokens are refused on these paths. Unified `share_links` handlers validate `link_type` so alternate share-link routes cannot mutate upload links (and vice versa). Library authority and creator ownership checks remain additive. Unit and real-stack matrices cover the six handlers, alternate routes, and custom permissions. See ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01 and the registered follow-ups. |
+| **Content writes ignore the credential's scope** | ✅ Fixed 2026-12-22 | `read` API keys, and repo API tokens outside their library, could write and delete content. See ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01. |
 | **Desktop SSO pending-token store** | 🔴 Open — multi-instance only | In-memory per process; poll and callback on different instances never deliver the token. See ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01. |
 | OIDC Authentication | ✅ Complete (Phase 1) | `docs/OIDC.md` |
 | Garbage Collection | 🔴 **Destructive GC disabled; PRE-GC/A1 OPEN** | X1 (`ISSUE-GC-UPLOAD-FENCE-REMATERIALIZATION-01`) is CLOSED for the stated physical-life scope: the maintainer merged [the E1 decision](./E1-FINAL-DISPOSITION.md#final-acceptance-decision-2026-10-16) in #312 on 2026-10-17. Its [criterion disposition](#issue-gc-upload-fence-rematerialization-01-physical-delete-aba-can-remove-re-uploaded-bytes) separates exact identity, ownership, recovery and publication from remaining convergence. X2 is closed under its stable-topology contract. GC stays OFF fleet-wide until the complete [PRE-GC/A1 gate](./X1-CRITICAL-PATH.md#6-pre-gc-list-a1-prerequisites) also closes; this is not production readiness. |
@@ -12411,10 +12452,7 @@ are tracked separately rather than widened into this fix:
   `ShareHandler.CreateShareLink` (`/api/v2/share-links`) checks only live
   library existence in the org; it does not verify user authority or API-key
   scope.
-- `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): `ShareLinkHandler`
-  share-link create/batch-create/update/delete/batch-delete, including
-  `/multi-share-links/batch`, and the legacy share-link delete still lack an
-  API-key scope ceiling for share-link records themselves.
+- `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): resolved 2026-12-23 in PR #345.
 - `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01` (P2): `LeaveShareRepo` removes a
   received share without applying the credential scope ceiling.
 - `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` (P2): `FileHandler.GetSmartLink`
@@ -12456,38 +12494,311 @@ reads its library, and that sessions and user keys keep working.
 
 Routes that do not use `RequireScope` are not covered; see the other follow-ups.
 
+### ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01: Content writes ignored the credential's scope and library
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — credential scope escape, including deletion)
+**Affected**: folder create/rename/delete/revert, batch delete, batch copy/move, direct upload, upload and update links, file lock, library create, group-library create/delete, trashed-library restore/purge, OnlyOffice edit mode, the sync protocol (`/seafhttp/repo/`)
+
+These handlers checked the user's organization role and library flags, neither of
+which describes the credential. On the real stack, a `read` API key, and a session
+derived from it, deleted folders and files, uploaded, created and deleted
+libraries. A repo API token issued for one library wrote and deleted in another
+library of the same user and could create libraries, and an `r` token could copy,
+lock and obtain an upload link.
+
+The sync protocol had the same defect. `syncAuthMiddleware` dropped the session's
+scope, and the sync tokens issued by `download-info` and `/api2/repo-tokens`
+recorded only the user, so a `read` session or an `r` repo token published a commit
+that emptied a library, and a repo token obtained sync tokens for other libraries.
+The file viewer's middleware dropped the scope too.
+
+**Resolution:** `contentWriteDenial` (`internal/api/v2/credential_scope.go`)
+requires `read-write` scope or, for a repo API token, `rw` on that same library.
+It runs in `requireWritePermission` and in each handler that did not use it.
+Library create/delete/restore/purge use `requireLibraryOwnerCredential`, which
+refuses repo API tokens. A `read` key opens OnlyOffice in view mode. The user's
+own permission checks are unchanged. The sync and viewer middlewares now keep the
+session's scope, and a sync token stores its limit in `access_tokens.source_id`,
+which sync tokens did not use, so there is no schema change. A limited credential
+sees `"permission": "r"` in `download-info`. Tags,
+stars, groups and other metadata are outside this change. `TestReadAPIKeyCannot*`,
+`TestRepoAPITokenWritesOnlyItsOwnLibrary` and `TestSyncProtocolKeepsCredentialLimits`
+failed before and pass after.
+
+Two more paths were closed after the second audit round. Listings returned links that
+accept uploads to credentials that cannot write: upload-link lists now require
+`read-write`, and share-link lists omit those links for limited credentials
+(`TestLimitedCredentialsCannotListWritableLinks`). A `read` key could also stage
+blocks in an open web upload session of the same user, without publishing a file
+(`TestReadAPIKeyCannotStageBlocks`).
+
+**Upgrading an existing deployment:** sync tokens issued before the upgrade carry no
+limit, and a holder can renew one before it expires, so waiting for the expiry is not
+enough. Once every node runs the new version, run `TRUNCATE access_tokens`. This also
+cancels download and upload URLs already issued. A new deployment needs nothing.
+
+### ISSUE-FILE-MOVE-COPY-BODY-REPO-01: Move and copy authorized one library and changed another
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — authorization bypass)
+**Affected**: `FileHandler.MoveFile`, `FileHandler.CopyFile` (`internal/api/v2/files.go`)
+
+Permissions, lock and encryption checks used the library in the URL, while a batch
+copy and a single move used `src_repo_id`/`dst_repo_id` from the body. A user with
+write access to any library could therefore rearrange and duplicate items inside
+another library of the organization that they could not open. They could not read
+its content this way.
+
+**Resolution:** the body may name only the library in the URL; a pair that differs
+from it returns `400`. A mismatched source and destination still returns `501`.
+`TestMoveAndCopyCannotTargetAnotherLibraryThroughTheBody` failed before and passes after.
+
+### ISSUE-SHARELINK-OUTLIVES-CREATOR-ACCESS-01: Public links kept serving after their creator lost access
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — content disclosure)
+**Affected**: every public share-link route resolved by `resolveShareLink` (`internal/api/v2/sharelink_view.go`)
+
+`?dl=1` was refused once the link's creator could not read the library, but
+`?raw=1`, the file preview and the folder listing still returned content to
+anonymous visitors. This also kept links created through
+`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` readable.
+
+**Resolution:** `resolveShareLink` treats a link as unavailable (`404`) when its
+creator has no access or lacks the `download_external_link` flag that creating it
+requires, for example after being reduced to a preview-only permission. The row is
+kept, so the link works again if access is restored.
+`TestShareLinkStopsServingWhenCreatorLosesAccess` covers raw, download, preview and
+listing. The check adds Cassandra reads to every visit: the median folder listing
+went from 12 to 17 ms on one node (42 samples each); between regions it is unmeasured.
+
+### ISSUE-UPLOADLINK-SERVES-CONTENT-01: An upload link could read the folder it uploads to
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — content disclosure)
+**Affected**: every public share-link route resolved by `resolveShareLink` (`internal/api/v2/sharelink_view.go`)
+
+Share, upload and internal links share one table, and the public share-link routes
+did not check the type. The token of an upload link without a password, given to
+someone who should only send files, listed the folder and served its contents.
+
+**Resolution:** `resolveShareLink` serves only `link_type = "share"` and answers
+`404` otherwise. `TestUploadLinkTokenDoesNotServeContent` failed before and passes after.
+
+### ISSUE-PUBLIC-LINK-ACCEPTS-UPLOADS-01: A read-only public link could upload files
+
+**Status**: ✅ Resolved 2026-12-23 in PR #345 — found by two audits of the PR; pre-existing
+**Severity**: High (P1 — anonymous write)
+**Affected**: public upload-link routes resolved by `resolveUploadLink` (`internal/api/v2/sharelink_view.go`)
+
+This is the inverse of the issue above. The upload-link routes accepted any token of the
+shared table, so an anonymous visitor with a folder's read-only share link, without a
+password, could add files to it as the link's creator. A `read` API key could do the
+same with a smart link. Existing files were not overwritten.
+
+**Resolution:** `resolveUploadLink` accepts only `link_type = "upload"` and answers `404`
+otherwise. `TestOnlyUploadLinksAcceptUploads` failed before and passes after.
+
+### ISSUE-REPO-TOKEN-READS-OTHER-LIBRARIES-01: A repo API token could read other libraries
+
+**Status**: ✅ Resolved 2026-12-23 in PR #345 — found by the second audit round; pre-existing
+**Severity**: High (P1 — a library credential reads outside its library)
+**Affected**: `GetDownloadLink`, `CreateZipTask` (`internal/api/v2/files.go`), `GetEditorConfig` (`internal/api/v2/onlyoffice.go`)
+
+The token runs as the user who generated it. These handlers checked only that user, so
+even an `r` token downloaded files and ZIPs from the user's other libraries.
+
+**Resolution:** `authMiddleware` refuses a repo API token with `403` when the route names
+another library. Routes that take the library in the body keep their own checks. The
+general share-link lists omit links of other libraries, whose token would open them.
+`TestRepoAPITokenReadsOnlyItsOwnLibrary` and `TestRepoAPITokenListsOnlyItsOwnLinks`
+failed before and pass after. Metadata of other libraries is still visible:
+`ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01`.
+
+### ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01: A repo API token sees metadata of other libraries
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: Medium (P2 — metadata disclosure, no content)
+**Affected**: library lists (`/api2/repos/`, `/api/v2.1/repos/`), search (`internal/api/v2/search.go`), starred items (`internal/api/v2/starred.go`)
+
+These routes answer for the user who generated the token, so it also sees names and
+paths from that user's other libraries. Reproduced on the real stack. This is a
+temporary limitation, not part of the intended contract.
+
+**Fix direction:** return only the token's library from the lists and search. Decide
+whether starred items should refuse repo tokens, since they belong to a user.
+
+### ISSUE-ACCOUNT-INFO-UPDATE-NO-SCOPE-01: Limited credentials can rename their user
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: Low (P3 — changes only the user's display name)
+**Affected**: `handleUpdateAccountInfo` (`internal/api/server.go`), `PUT`/`PATCH /api2/account/info/`
+
+A `read` API key and any repo API token can change the display name of the user they run
+as. Reproduced on the real stack. The route accepts no other field.
+
+**Fix direction:** require `read-write` scope with `RequireScope`, which also refuses repo
+API tokens. Do the same on `/api/v2.1/monitored-repos/`, which has the same gap.
+
+### ISSUE-ISSUED-DOWNLOAD-SURVIVES-LINK-LOSS-01: An issued download outlives the right to share externally
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: Low (P3 — bounded by the token's expiry)
+**Affected**: `authorizeSeafHTTPDownload` (`internal/api/seafhttp.go`)
+
+If a link's creator loses only the external-sharing permission, the link returns `404`,
+but a download URL it had already issued works until it expires (1 hour by default). It
+cannot be renewed. Losing read access does stop it.
+
+An upload URL issued by a share link that accepts uploads behaves the same way
+(`HandleUpload`); losing the upload permission does stop it. Both were reproduced on the
+real stack. Upload links are not affected: creating one requires only the upload flag.
+
+**Fix direction:** for tokens issued by a share link, also require the creator's
+`download_external_link` flag. Upload links also use `source = "link"`, so the token must
+tell the two apart.
+
+### ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01: A public link that accepts uploads is not confined to its folder
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: High (P1 — anonymous write outside the shared folder); before the pilot
+**Affected**: `HandleUpload` (`internal/api/seafhttp.go`), for upload links and share links that accept uploads
+
+The handler takes the destination folder from the request and does not compare it with the
+folder the link was created for. Whoever holds the link can add files to any folder of the
+same library, and create folders in it. Reproduced on the real stack with both kinds of
+link. It stays inside the library, does not overwrite files (a repeated name is renamed)
+and does not read content.
+
+**Fix direction:** for tokens with `source = "link"`, resolve the final destination from
+every field that contributes to it and return `403` unless it is the token's folder or one
+below it. Check before quota, staging and storage work. Folder uploads inside the shared
+folder must keep working.
+
+### ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01: A read-only member could copy inside the library
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — write beyond the granted permission)
+**Affected**: `handleBatchOperation` (`internal/api/v2/batch_operations.go`), sync and async batch copy
+
+Write permission on the destination was checked only when it differed from the
+source. The `copy` flag that remained is granted to `r` members, so they could
+duplicate items inside a library shared with them as read-only.
+
+**Resolution:** the destination always requires write permission. Copying from a
+read-only library to one's own still works.
+`TestReadOnlyMemberCannotCopyWithinLibrary` failed before and passes after.
+
+### ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01: Sync tokens survive the revocation of their API key
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: High (P1 — access continues after revocation)
+**Affected**: `CreateSyncToken` (`internal/db/tokens.go`), `syncAuthMiddleware` (`internal/api/server.go`), `SyncHandler.GetDownloadInfo` (`internal/api/sync.go`)
+
+Revoking an API key stops the key and its derived sessions, but sync tokens do not
+record which key they came from. On the real stack, a token obtained before the
+revocation kept working and obtained a new one from `download-info`. Renewing before
+each expiry therefore keeps access to that library with no fixed end. Deactivating
+the user does stop it.
+
+**Fix direction:** store the source key on the sync token, refuse it once that key is
+revoked, and carry it over on renewal. Decide the same for sync tokens obtained from a
+session that is later closed, considering desktop clients that rely on them.
+
+### ISSUE-ONLYOFFICE-SAVE-BOUND-TO-LAST-OPENER-01: Opening a document can make another user's save fail
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: High (P1 — edits can be lost)
+**Affected**: `saveDocKeyMapping`, `EditorCallback` (`internal/api/v2/onlyoffice.go`)
+
+Everyone who opens the same version of a document shares one `doc_key`, and
+`onlyoffice_doc_keys` keeps a single user for it: the last one to open it. The save
+callback checks that user's write permission. On the real stack, once a read-only
+member opened a document after its editor, the save callback was refused; with the
+editor as last opener it passed the check. The callback was simulated with a signed
+request, not a running editor.
+
+**Fix direction:** do not let a viewer replace the mapping. Record it only for users
+who can write, or take the saving user from the signed callback and check that one.
+Test with two users and a real document server.
+
+### ISSUE-ONLYOFFICE-CONFIG-NO-AUTHORITY-01: The editor configuration does not check library access
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: High (P1 — it enables the lost save above)
+**Affected**: `OnlyOfficeHandler.GetEditorConfig` (`internal/api/v2/onlyoffice.go`)
+
+The handler does not check the user's access. A user
+without access gets a configuration whose download is refused, but replaces the
+`doc_key` user (`ISSUE-ONLYOFFICE-SAVE-BOUND-TO-LAST-OPENER-01`) and learns whether
+the file exists. Reproduced on the real stack. #345 closed the part that let a repo API
+token open documents in other libraries.
+
+**Fix direction:** require `HasLibraryAccessCtx` with read permission before
+resolving the file, and add a no-access test.
+
+### ISSUE-ONLYOFFICE-EDIT-MODE-FOR-READERS-01: Read-only members get the editor in edit mode
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: Medium (P2 — the user can type changes that will not be saved)
+**Affected**: `GetEditorConfig` (`internal/api/v2/onlyoffice.go`), `serveOnlyOfficeEditor` (`internal/api/v2/fileview.go`)
+
+The mode depends on the file extension and, since #345, on the credential, but not on
+the user's library permission. A member with `r` receives `"mode": "edit"`, and the
+callback then refuses the save.
+
+**Fix direction:** use `edit` only when the user can write to the library. Fix it
+together with the two issues above.
+
+### ISSUE-LINK-EXPIRY-PLAN-CAP-BYPASS-01: Link creation can exceed the plan's maximum expiry
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: Low (P3 — plan limit not enforced)
+**Affected**: `authorizeShareLinkCreation` (`internal/api/v2/share_links.go`), `CreateUploadLink` (`internal/api/v2/upload_links.go`); `BatchCreateShareLinks` applies no expiry cap
+
+The cap handles only `expire_days` of zero or above the maximum. On the real stack,
+`expire_days: -1` created share and upload links without expiry, and an
+`expiration_time` beyond the maximum was accepted. An `expiration_time` in 2099
+returned `500` instead of a validation error.
+
+**Fix direction:** resolve both fields to one expiry in a shared helper, reject
+negative or unparseable values with `400`, and cap the result. Decide whether an
+excessive `expiration_time` is capped or refused.
+
 ### ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01: Legacy share-link creation lacks authority and scope
 
-**Status**: 🔴 Open — registered 2026-12-17 from the #342 review; pre-existing
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — registered 2026-12-17 from the #342 review; pre-existing
 **Severity**: High (P1 — authorization / scope bypass)
 **Affected**: `ShareHandler.CreateShareLink` (`internal/api/v2/shares.go`), route `/api/v2/share-links`
 
-The legacy create path validates request JSON and checks that the library exists
-in the organization, but never checks that the caller has authority over that
-library or that the current API-key scope allows the mutation. Any authenticated
-organization member, including a read-scoped API key or a low-privilege user,
-can create a share link for an otherwise inaccessible live library in the org.
+The legacy create path only checked that the library existed in the organization,
+so any member could create a public link to a library they could not open.
 
-**Fix direction:** either remove/deprecate the legacy `/api/v2/share-links`
-create route or apply the same library-authority and credential-scope checks as
-the supported v2.1 share-link handler. Add handler and real-stack tests for a
-non-member, a low-privilege member and a read-scoped key.
+**Resolution:** both single-link creation routes share
+`authorizeShareLinkCreation`: library read access, the `download_external_link`
+flag, and the plan's feature flag, link limit and expiry cap. The legacy route
+also requires `read-write` scope and refuses repo API tokens, as do the v2.1 routes
+(`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`). No caller of the legacy
+route was found in the frontends or scripts.
+`TestLegacyShareLinkCreationRequiresLibraryAuthority` failed before and passes after.
 
 ### ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01: Share-link mutations lack API key scope ceiling
 
-**Status**: 🔴 Open — registered 2026-12-17 from the #342 review; pre-existing
-**Severity**: High (P1 — authorization / least-privilege bypass)
-**Affected**: `ShareLinkHandler.CreateShareLink`, `BatchCreateShareLinks` (`/multi-share-links/batch`), `UpdateShareLink`, `DeleteShareLink`, `BatchDeleteShareLinks`; legacy `ShareHandler.DeleteShareLink` (type checks from #342 do not replace scope checks)
+**Status**: ✅ Resolved 2026-12-23 in PR #345 — registered 2026-12-17 from the #342 review; pre-existing
+**Severity**: High (P1 — a read credential could write content)
+**Affected**: `ShareLinkHandler` create, batch create, update, delete and batch delete, with their `/multi-share-links` aliases; legacy `ShareHandler.DeleteShareLink`
 
-Upload-link handlers and custom share permissions now enforce the credential
-ceiling, but share-link mutations themselves still rely on bare library access
-or creator checks. A `read` API key can therefore create, batch-create, update
-or delete share links owned by its user (the #342 type check stops
-cross-mutation of upload links, not share-link mutation). Decide whether
-share-link creation requires `read-write` or `admin` and apply it consistently
-to create/batch-create/update/delete/batch-delete, keeping library authority
-and creator ownership checks. Add direct-key and derived-session tests,
-including the `/multi-share-links/batch` alias.
+A `read` API key could create, change and delete its user's public share links,
+and a repo API token could do the same as the user who generated it. A link created
+with `can_upload` accepts uploads, so both could write content this way, the repo token
+also in other libraries. Batch create also skipped the `download_external_link` flag
+that single create enforces.
+
+**Resolution:** by maintainer decision these mutations require `read-write`, like
+upload links, and refuse repo API tokens. Batch create checks the flag. Listing
+links still works with `read`. `TestShareLinkMutationsRequireReadWriteScope`
+failed before and passes after.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 
@@ -12504,8 +12815,8 @@ and cover direct and derived credentials in tests.
 ### ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01: GetSmartLink creates internal links without scope or library authority
 
 **Status**: 🔴 Open — registered 2026-12-17 from the #342 re-audit; pre-existing
-**Severity**: Medium (P2 — state mutation outside read scope)
-**Affected**: `FileHandler.GetSmartLink` (`internal/api/v2/files.go`), route `GET /api/v2.1/smart-link/`
+**Severity**: Medium (P2 — state mutation outside read scope, metadata disclosure)
+**Affected**: `FileHandler.GetSmartLink`, `ResolveSmartLink` (`internal/api/v2/files.go`), route `GET /api/v2.1/smart-link/`
 
 `GetSmartLink` generates a token and inserts a `share_links` row with
 `link_type = "internal"` when no matching link exists. It does not apply the
@@ -12514,9 +12825,15 @@ does not check library authority before creating the row; `ResolveSmartLink`
 checks `internal` type and caller organization, but that does not protect the
 creation path.
 
+The #345 audit (2026-12-23) confirmed on the real stack that a member without access and
+a repo API token of another library can create one. By code review, opening it reveals the
+library's name and whether the path is a folder, without a library access check. The link
+serves no content.
+
 **Fix direction:** require the appropriate write credential ceiling (at least
 `read-write` for API keys) and verify library authority/org ownership before
 creating the internal link; keep the existing-idempotency and resolution checks.
+Require read access when opening the link too.
 Add direct-key, derived-session and unauthorized-library tests.
 
 ### ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01: Legacy GetShareLink reads any link by token

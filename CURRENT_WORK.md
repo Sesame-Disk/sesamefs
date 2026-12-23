@@ -10,6 +10,19 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
+## In review: credential limits on content writes and share links (2026-12-22, PR #345)
+
+Content and library writes, including the sync protocol, honour the API key scope and the
+repo API token's library and permission; single move/copy cannot act on a library other than
+the URL's; batch copy requires write permission on its destination; the legacy share-link
+create route applies the v2.1 checks; public share links stop serving while their creator
+could not create them; upload-link tokens do not serve content, and only they accept
+uploads. Repo API tokens open only their own library. Open findings from the
+audits are in the [open-work index](docs/OPEN-WORK-INDEX.md); the P1 ones, in
+public upload links, OnlyOffice and key revocation, come first. Compatibility: `read` keys and out-of-scope repo tokens
+that wrote before now receive `403`, and links whose creator lost access return `404`. No
+gate closes; PRE-GC/A1 OPEN, GC OFF.
+
 ## Previous merged slice: API key scope and admin route authority (2026-12-22, PRs #342, #343)
 
 Upload-link mutations require `read-write` scope, and user/group share and custom

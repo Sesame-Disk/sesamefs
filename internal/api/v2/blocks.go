@@ -659,6 +659,10 @@ func (h *BlockHandler) resolveUploadSession(c *gin.Context) (db.BlockUploadSessi
 	if session.Committed {
 		return db.BlockUploadSession{}, uploadSessionCommitted
 	}
+	// Outside the cache below, which is keyed by session and not by credential.
+	if contentWriteDenial(c, session.RepoID) != "" {
+		return db.BlockUploadSession{}, uploadSessionPermissionDenied
+	}
 	if h.permMiddleware != nil {
 		allowed := h.sessionPermCache.allow(session.SessionID, func() bool {
 			return h.permMiddleware.RequirePermFlagForRepo(c, session.RepoID, "upload")

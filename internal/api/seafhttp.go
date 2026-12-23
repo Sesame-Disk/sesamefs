@@ -80,8 +80,10 @@ type AccessToken struct {
 	// "" exactly, so a new value is refused there until it is admitted on
 	// purpose. (An earlier version of this comment listed "web" as an
 	// equivalent regular-user value; nothing has ever minted it.)
-	Source    string
-	SourceID  string // Stable non-secret identity for the originating public link
+	Source string
+	// SourceID is the stable non-secret identity of the originating public link.
+	// On a sync token it is instead the API key scope that limits it, or "".
+	SourceID  string
 	AuthToken string // User's auth token (for one-time login tokens)
 	ExpiresAt time.Time
 	CreatedAt time.Time
@@ -92,7 +94,7 @@ type TokenStore interface {
 	CreateUploadToken(orgID, repoID, path, userID string) (string, error)
 	CreateUpdateToken(orgID, repoID, path, userID string) (string, error)
 	CreateDownloadToken(orgID, repoID, path, userID string) (string, error)
-	CreateSyncToken(orgID, repoID, userID string) (string, error)
+	CreateSyncToken(orgID, repoID, userID, scope string) (string, error)
 	CreateLinkUploadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 	CreateLinkDownloadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 	GetToken(tokenStr string, expectedType TokenType) (*AccessToken, bool)
@@ -216,9 +218,10 @@ func (tm *TokenManager) CreateDownloadToken(orgID, repoID, path, userID string) 
 // leaving the caller unable to pass anything else is the point. The previous
 // design minted these through CreateDownloadToken with a literal "/" argument,
 // which meant a file-scoped download token and a sync credential differed only
-// by the value one caller happened to pass.
-func (tm *TokenManager) CreateSyncToken(orgID, repoID, userID string) (string, error) {
-	token, err := tm.createToken(TokenTypeSync, orgID, repoID, "/", userID, "", "", false, tm.tokenTTL)
+// by the value one caller happened to pass. scope is described on
+// db.TokenStore.CreateSyncToken.
+func (tm *TokenManager) CreateSyncToken(orgID, repoID, userID, scope string) (string, error) {
+	token, err := tm.createToken(TokenTypeSync, orgID, repoID, "/", userID, "", scope, false, tm.tokenTTL)
 	if err != nil {
 		return "", err
 	}

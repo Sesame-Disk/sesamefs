@@ -28,7 +28,7 @@ import (
 // CreateSyncToken alone would break the zip task.
 type LibraryTokenCreator interface {
 	CreateDownloadToken(orgID, repoID, path, userID string) (string, error)
-	CreateSyncToken(orgID, repoID, userID string) (string, error)
+	CreateSyncToken(orgID, repoID, userID, scope string) (string, error)
 }
 
 // apiPermission converts internal permission levels to Seafile-compatible API values.
@@ -482,6 +482,10 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 
 	log.Printf("[CreateLibrary] Creating library: name=%q, encrypted=%v, orgID=%q, userID=%q", req.Name, req.Encrypted, orgID, userID)
 
+	if !requireLibraryOwnerCredential(c, apikeys.ScopeReadWrite) {
+		return
+	}
+
 	// ========================================================================
 	// PERMISSION CHECK: Require at least "user" role to create libraries
 	// ========================================================================
@@ -711,7 +715,7 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 	// Generate sync token if token creator is available
 	syncToken := ""
 	if h.tokenCreator != nil {
-		token, err := h.tokenCreator.CreateSyncToken(orgID, newLibID.String(), userID)
+		token, err := h.tokenCreator.CreateSyncToken(orgID, newLibID.String(), userID, "")
 		if err == nil {
 			syncToken = token
 		}
