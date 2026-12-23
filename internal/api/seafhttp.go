@@ -2122,6 +2122,17 @@ func checkSeafHTTPUploadFinalizeContext(ctx context.Context, repoID, phase strin
 	return fmt.Errorf("upload finalize lost exclusivity for repo %s during %s: %w", repoID, phase, ctx.Err())
 }
 
+// linkUploadStaysInFolder reports whether an upload made through a public link lands
+// in the link's folder or below it. parentDir must be absolute and clean.
+func linkUploadStaysInFolder(linkPath, parentDir, filename string) bool {
+	// "." and ".." would move the destination after parentDir was checked.
+	if path.Base(path.Join(parentDir, filename)) != filename {
+		return false
+	}
+	folder := path.Clean("/" + linkPath)
+	return folder == "/" || parentDir == folder || strings.HasPrefix(parentDir, folder+"/")
+}
+
 // HandleUpload handles file uploads via the upload token.
 // Supports both single-shot uploads and chunked/resumable uploads (via Content-Range header).
 // Large files are split into blocks and streamed to S3 — never fully loaded into RAM.
@@ -2290,6 +2301,13 @@ func (h *SeafHTTPHandler) HandleUpload(c *gin.Context) {
 		parentDir = "/" + parentDir
 	}
 	parentDir = path.Clean(parentDir)
+
+	// parent_dir and relative_path come from the request. Whoever holds a public link
+	// may write only to the folder it was created for.
+	if token.Source == "link" && !linkUploadStaysInFolder(token.Path, parentDir, filename) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "upload is outside the folder of this link"})
+		return
+	}
 
 	log.Printf("[HandleUpload] relativePath=%s, parentDir=%s, filename=%s", relativePath, parentDir, filename)
 

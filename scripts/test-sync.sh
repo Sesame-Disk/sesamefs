@@ -552,7 +552,7 @@ verify_api_download_integrity() {
 
     if [ -n "$download_link" ] && [ "$download_link" != "null" ] && [[ "$download_link" == http* ]]; then
       # Download to temp file
-      if curl -s "$download_link" -H "Authorization: Token ${DEV_API_TOKEN}" -o "$temp_download" 2>/dev/null; then
+      if curl -fsS "$download_link" -H "Authorization: Token ${DEV_API_TOKEN}" -o "$temp_download" 2>/dev/null; then
         if [ -f "$temp_download" ] && [ -s "$temp_download" ]; then
           break
         fi

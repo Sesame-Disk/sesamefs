@@ -418,14 +418,13 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
 No product regression is known. Find the cause before raising the limits: a longer wait can
 hide a projection that never settles.
 
-### ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01: The sync test can compare an error response as the file
+### ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01: The sync test could compare an error response as the file
 
-**Status:** OPEN (2026-12-23), from the #345 audit. **Severity:** P3 / test hygiene.
+**Status:** ✅ Resolved 2026-12-23. **Severity:** P3 / test hygiene.
 
-`verify_api_download_integrity` in `scripts/test-sync.sh` downloads with `curl -s`, which
-succeeds on an HTTP error. If the file is not published yet, the error body is saved, the
-retry loop ends and the comparison fails. An audit saw one 10/11 run, then 11/11. Use
-`curl -fsS` so that an HTTP error is retried.
+`verify_api_download_integrity` in `scripts/test-sync.sh` downloaded with `curl -s`, which
+succeeds on an HTTP error, so an error body ended the retry loop and failed the comparison.
+It now uses `curl -fsS` and retries.
 
 ### ISSUE-MOBILE-E2E-LOCKED-BY-ME-TYPE-01: The mobile type check fails
 
@@ -12659,22 +12658,33 @@ real stack. Upload links are not affected: creating one requires only the upload
 `download_external_link` flag. Upload links also use `source = "link"`, so the token must
 tell the two apart.
 
-### ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01: A public link that accepts uploads is not confined to its folder
+### ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01: A public link that accepts uploads was not confined to its folder
 
-**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
-**Severity**: High (P1 — anonymous write outside the shared folder); before the pilot
+**Status**: ✅ Resolved 2026-12-23 — found by the #345 audit; pre-existing
+**Severity**: High (P1 — anonymous write outside the shared folder)
 **Affected**: `HandleUpload` (`internal/api/seafhttp.go`), for upload links and share links that accept uploads
 
-The handler takes the destination folder from the request and does not compare it with the
-folder the link was created for. Whoever holds the link can add files to any folder of the
-same library, and create folders in it. Reproduced on the real stack with both kinds of
-link. It stays inside the library, does not overwrite files (a repeated name is renamed)
-and does not read content.
+The handler took the destination folder from the request and did not compare it with the
+folder the link was created for. Whoever held the link could add files to any folder of
+the same library, and create folders in it. It stayed inside the library, did not
+overwrite files and did not read content.
 
-**Fix direction:** for tokens with `source = "link"`, resolve the final destination from
-every field that contributes to it and return `403` unless it is the token's folder or one
-below it. Check before quota, staging and storage work. Folder uploads inside the shared
-folder must keep working.
+**Resolution:** for tokens issued by a public link, the final destination must be the
+link's folder or one below it; otherwise the answer is `403`, before quota, staging and
+storage work. `TestPublicLinkUploadsStayInTheirFolder` failed before and passes after.
+Existing links need no change; files already added elsewhere are not detected.
+
+### ISSUE-UPLOAD-ACCEPTS-DOT-NAMES-01: An upload can create an entry named `..`
+
+**Status**: 🔴 Open — registered 2026-12-23; pre-existing
+**Severity**: Low (P3 — needs write access to the library)
+**Affected**: `HandleUpload` (`internal/api/seafhttp.go`)
+
+The file name can come from `relative_path`, and `.` or `..` is accepted as a name. Seen on
+the real stack through a public link, which now refuses it. Signed-in uploads use the same
+code without that check. The effect on desktop clients is unmeasured.
+
+**Fix direction:** refuse `.` and `..` as a file name for every upload with `400`.
 
 ### ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01: A read-only member could copy inside the library
 
