@@ -540,7 +540,9 @@ verify_api_download_integrity() {
   local max_retries="${4:-5}"
   local retry_delay="${5:-3}"
 
-  local temp_download="/tmp/sync-test-download-verify.tmp"
+  # A fresh file and an explicit flag: a leftover must never pass for a download.
+  local temp_download downloaded=false
+  temp_download=$(mktemp)
 
   # Retry loop to wait for file to appear on server
   local retry=0
@@ -552,8 +554,9 @@ verify_api_download_integrity() {
 
     if [ -n "$download_link" ] && [ "$download_link" != "null" ] && [[ "$download_link" == http* ]]; then
       # Download to temp file
-      if curl -s "$download_link" -H "Authorization: Token ${DEV_API_TOKEN}" -o "$temp_download" 2>/dev/null; then
-        if [ -f "$temp_download" ] && [ -s "$temp_download" ]; then
+      if curl -fsS "$download_link" -H "Authorization: Token ${DEV_API_TOKEN}" -o "$temp_download" 2>/dev/null; then
+        if [ -s "$temp_download" ]; then
+          downloaded=true
           break
         fi
       fi
@@ -564,7 +567,7 @@ verify_api_download_integrity() {
     sleep "$retry_delay"
   done
 
-  if [ ! -f "$temp_download" ] || [ ! -s "$temp_download" ]; then
+  if [ "$downloaded" != true ]; then
     log_verbose "Could not download file after ${max_retries} retries"
     rm -f "$temp_download"
     return 1

@@ -10,7 +10,16 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: credential limits on content writes and share links (2026-12-22, PR #345)
+## In review: public links upload only to their own folder (2026-12-23, PR #349)
+
+Uploads through a public link must land in the link's folder or below it; otherwise they get
+`403`. Uploads through `/seafhttp/upload-api/` cannot replace a file with a folder or
+the reverse; they get `400`. The v2 upload routes still can
+(`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`).
+Compatibility: the web pages already send the link's folder. No gate closes; PRE-GC/A1 OPEN,
+GC OFF.
+
+## Previous merged slice: credential limits on content writes and share links (2026-12-22, PR #345)
 
 Content and library writes, including the sync protocol, honour the API key scope and the
 repo API token's library and permission; single move/copy cannot act on a library other than
@@ -19,7 +28,7 @@ create route applies the v2.1 checks; public share links stop serving while thei
 could not create them; upload-link tokens do not serve content, and only they accept
 uploads. Repo API tokens open only their own library. Open findings from the
 audits are in the [open-work index](docs/OPEN-WORK-INDEX.md); the P1 ones, in
-public upload links, OnlyOffice and key revocation, come first. Compatibility: `read` keys and out-of-scope repo tokens
+OnlyOffice and key revocation, come first. Compatibility: `read` keys and out-of-scope repo tokens
 that wrote before now receive `403`, and links whose creator lost access return `404`. No
 gate closes; PRE-GC/A1 OPEN, GC OFF.
 

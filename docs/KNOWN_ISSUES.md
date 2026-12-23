@@ -418,14 +418,13 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
 No product regression is known. Find the cause before raising the limits: a longer wait can
 hide a projection that never settles.
 
-### ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01: The sync test can compare an error response as the file
+### ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01: The sync test could compare an error response as the file
 
-**Status:** OPEN (2026-12-23), from the #345 audit. **Severity:** P3 / test hygiene.
+**Status:** ✅ Resolved 2026-12-23. **Severity:** P3 / test hygiene.
 
-`verify_api_download_integrity` in `scripts/test-sync.sh` downloads with `curl -s`, which
-succeeds on an HTTP error. If the file is not published yet, the error body is saved, the
-retry loop ends and the comparison fails. An audit saw one 10/11 run, then 11/11. Use
-`curl -fsS` so that an HTTP error is retried.
+`verify_api_download_integrity` in `scripts/test-sync.sh` downloaded with `curl -s`, which
+succeeds on an HTTP error, so an error body ended the retry loop and failed the comparison.
+It now uses `curl -fsS`, retries, and compares only a completed download in a new file.
 
 ### ISSUE-MOBILE-E2E-LOCKED-BY-ME-TYPE-01: The mobile type check fails
 
@@ -12659,22 +12658,71 @@ real stack. Upload links are not affected: creating one requires only the upload
 `download_external_link` flag. Upload links also use `source = "link"`, so the token must
 tell the two apart.
 
-### ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01: A public link that accepts uploads is not confined to its folder
+### ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01: A public link that accepts uploads was not confined to its folder
 
-**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
-**Severity**: High (P1 — anonymous write outside the shared folder); before the pilot
+**Status**: ✅ Resolved 2026-12-23 — found by the #345 audit; pre-existing
+**Severity**: High (P1 — anonymous write outside the shared folder)
 **Affected**: `HandleUpload` (`internal/api/seafhttp.go`), for upload links and share links that accept uploads
 
-The handler takes the destination folder from the request and does not compare it with the
-folder the link was created for. Whoever holds the link can add files to any folder of the
-same library, and create folders in it. Reproduced on the real stack with both kinds of
-link. It stays inside the library, does not overwrite files (a repeated name is renamed)
-and does not read content.
+The handler took the destination folder from the request and did not compare it with the
+folder the link was created for. Whoever held the link could add files to any folder of
+the same library, and create folders in it. It stayed inside the library, did not
+overwrite files and did not read content.
 
-**Fix direction:** for tokens with `source = "link"`, resolve the final destination from
-every field that contributes to it and return `403` unless it is the token's folder or one
-below it. Check before quota, staging and storage work. Folder uploads inside the shared
-folder must keep working.
+**Resolution:** for tokens issued by a public link, the final destination must be the
+link's folder or one below it; otherwise the answer is `403`, before the storage
+quota check, staging and publication. `TestPublicLinkUploadsStayInTheirFolder` failed before and passes after.
+Existing links need no change; files already added elsewhere are not detected.
+
+### ISSUE-UPLOAD-REPLACES-ENTRY-TYPE-01: An upload could replace a file with a folder
+
+**Status**: ✅ Resolved 2026-12-23 in PR #349 — found by its audit; pre-existing
+**Severity**: High (P1 — an anonymous visitor could drop a file from the library)
+**Affected**: `traverseAndAddFile` and the upload publication path (`internal/api/seafhttp.go`)
+
+When a component of the destination path was a file, the upload treated it as an empty
+folder and put a folder in its place, even without permission to overwrite. Through a
+public link this removed files from the shared folder, and also a file above it if the
+folder had been replaced by a file after the link was created. A signed-in upload with
+replace could also turn a folder into a file, dropping its contents. The previous version
+stayed in the library history.
+
+**Resolution:** the upload fails with `400` if a path component is a file, or if it would
+replace a folder with a file. It is checked before storing anything and again on the exact
+root of every publication attempt. `TestUploadsKeepTheTypeOfExistingEntries` failed before
+and passes after. This covers `HandleUpload` only; for the other write routes see
+`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`.
+
+### ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01: Other write routes can damage an existing file or folder
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #349 audit; pre-existing
+**Severity**: Medium (P2 — loses a file's current version; needs a session with write access)
+**Affected**: `CreateDirectory`, `CreateFile` (`internal/api/v2/files.go`) batch copy (`internal/api/v2/batch_operations.go`), and `finalizeStoredUploadMetadataOnce`, used by the v2 `/upload` and `/file-from-blocks` routes; move and restore are not checked yet
+
+`TraverseToPathFromRoot` rejects a file in the middle of a path but not at the end, and
+these handlers do not check the type of the destination. If it is a file, they answer
+`200` or `201` and point the file's entry at a new folder object: the file is still
+listed, but its download answers `503`. Reproduced on the real stack for the first three.
+The web client does not offer this, and the previous version stays in the library history.
+
+`finalizeStoredUploadMetadataOnce` has the same gap and, with replace, also removes a
+folder that has the uploaded file's name. Both confirmed in the code, not yet reproduced.
+
+**Fix direction:** one shared helper that resolves a destination folder and returns `400`
+if it is a file, used by every route that adds entries, including v2 uploads,
+file-from-blocks, move and restore. Replace must also refuse to overwrite a folder.
+
+### ISSUE-UPLOAD-ACCEPTS-DOT-NAMES-01: An upload can create an entry named `..`
+
+**Status**: 🔴 Open — registered 2026-12-23; pre-existing
+**Severity**: Low (P3 — needs write access to the library)
+**Affected**: `HandleUpload` (`internal/api/seafhttp.go`)
+
+The file name can come from `relative_path`, and `.` or `..` is accepted as a name. Seen on
+the real stack through a public link, which now refuses it. Signed-in uploads use the same
+code without that check. The effect on desktop clients is unmeasured.
+
+**Fix direction:** refuse `.` and `..` as a file name for every upload with `400`.
 
 ### ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01: A read-only member could copy inside the library
 
