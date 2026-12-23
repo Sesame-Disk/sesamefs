@@ -133,10 +133,12 @@ Object data starts with a type byte:
   same limit: sync tokens issued to a limited credential keep it, and `download-info`
   reports `"permission": "r"`.
 - Share-link lists omit links that accept uploads when the credential cannot write to
-  that library.
+  that library, and omit links of other libraries for a repo API token.
 - A repo API token opens only the library it was issued for; routes that name another
-  one return `403`. It writes files and folders only with `rw`, and cannot create or delete libraries. It gets sync tokens only
-  for that library.
+  one return `403`. Library lists, search and starred items still show metadata of the
+  user's other libraries (`ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01`, to be
+  fixed). It writes files and folders only with `rw`, cannot create or delete
+  libraries, and gets sync tokens only for that library.
 - Repo API tokens receive `403` on all of the link and share mutations above, on API-key management and
   on the organization and platform administration routes that require `admin` scope.
 - Raw API keys are only returned on creation and are never persisted in plaintext

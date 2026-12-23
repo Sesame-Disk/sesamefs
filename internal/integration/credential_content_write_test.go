@@ -381,6 +381,24 @@ func TestShareLinkStopsServingWhenCreatorLosesAccess(t *testing.T) {
 		t.Fatalf("share with custom permission: status=%d body=%s", status, body)
 	}
 	expect("preview-only creator", memberLinks, http.StatusNotFound)
+
+	// Losing only the external-link option is enough.
+	for name, want := range map[string]int{
+		`{"upload":true,"download":true,"download_external_link":true}`:  http.StatusOK,
+		`{"upload":true,"download":true,"download_external_link":false}`: http.StatusNotFound,
+	} {
+		if status, body := deleteFileShareViaAPI(t, tenant.adminClient, repoID, memberEmail); status != http.StatusOK {
+			t.Fatalf("unshare library: status=%d body=%s", status, body)
+		}
+		status, permID, body := createCustomSharePermissionViaAPI(t, tenant.adminClient, repoID, "link-external", name)
+		if status != http.StatusOK {
+			t.Fatalf("create custom permission: status=%d body=%s", status, body)
+		}
+		if status, body := createFileShareWithPermissionViaAPI(t, tenant.adminClient, repoID, memberEmail, permID); status != http.StatusOK {
+			t.Fatalf("share with custom permission: status=%d body=%s", status, body)
+		}
+		expect(name, memberLinks, want)
+	}
 }
 
 func TestUploadLinkTokenDoesNotServeContent(t *testing.T) {
@@ -521,6 +539,37 @@ func TestRepoAPITokenReadsOnlyItsOwnLibrary(t *testing.T) {
 		for name, read := range reads {
 			assertStatus(t, permission+" token, own library: "+name, read(token, ownID), http.StatusOK)
 			assertStatus(t, permission+" token, other library: "+name, read(token, otherID), http.StatusForbidden)
+		}
+	}
+}
+
+// Listings are not tied to one library, and a public link opens its library to
+// whoever holds the token.
+func TestRepoAPITokenListsOnlyItsOwnLinks(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "repo-token-links")
+	stamp := time.Now().UnixNano()
+	ownID := createContentFixture(t, tenant.client, fmt.Sprintf("inttest-token-links-own-%d", stamp))
+	otherID := createContentFixture(t, tenant.client, fmt.Sprintf("inttest-token-links-other-%d", stamp))
+	// A repo token lists the links of the user who generated it.
+	own := newPublicLink(t, tenant.adminClient, "share-links", ownID, "preview_download")
+	other := newPublicLink(t, tenant.adminClient, "share-links", otherID, "preview_download")
+	paths := []string{"/api/v2.1/share-links/", "/api/v2.1/multi-share-links/", "/api/v2/share-links"}
+
+	for _, permission := range []string{"r", "rw"} {
+		token := createRepoTokenWithPermission(t, tenant.adminClient, ownID, fmt.Sprintf("links-%s-%d", permission, stamp), permission)
+		for _, path := range paths {
+			body := responseBody(t, token.Get(t, path))
+			if strings.Contains(body, other) {
+				t.Errorf("%s token: %s returned another library's link", permission, path)
+			}
+			if !strings.Contains(body, own) {
+				t.Errorf("%s token: %s omitted its own library's link: %s", permission, path, body)
+			}
+		}
+	}
+	for _, path := range paths {
+		if body := responseBody(t, tenant.adminClient.Get(t, path)); !strings.Contains(body, own) || !strings.Contains(body, other) {
+			t.Errorf("API key: %s omitted one of the user's links", path)
 		}
 	}
 }

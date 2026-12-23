@@ -12603,8 +12603,39 @@ The token runs as the user who generated it. These handlers checked only that us
 even an `r` token downloaded files and ZIPs from the user's other libraries.
 
 **Resolution:** `authMiddleware` refuses a repo API token with `403` when the route names
-another library. Routes that take the library in the body keep their own checks.
-`TestRepoAPITokenReadsOnlyItsOwnLibrary` failed before and passes after.
+another library. Routes that take the library in the body keep their own checks. The
+general share-link lists omit links of other libraries, whose token would open them.
+`TestRepoAPITokenReadsOnlyItsOwnLibrary` and `TestRepoAPITokenListsOnlyItsOwnLinks`
+failed before and pass after. Metadata of other libraries is still visible:
+`ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01`.
+
+### ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01: A repo API token sees metadata of other libraries
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: Medium (P2 — metadata disclosure, no content)
+**Affected**: library lists (`/api2/repos/`, `/api/v2.1/repos/`), search (`internal/api/v2/search.go`), starred items (`internal/api/v2/starred.go`)
+
+These routes answer for the user who generated the token, so it also sees names and
+paths from that user's other libraries. Reproduced on the real stack. This is a
+temporary limitation, not part of the intended contract.
+
+**Fix direction:** return only the token's library from the lists and search. Decide
+whether starred items should refuse repo tokens, since they belong to a user.
+
+### ISSUE-SMART-LINK-NO-AUTHORITY-01: Smart links do not check library access
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: Medium (P2 — metadata disclosure, no content)
+**Affected**: `GetSmartLink`, `ResolveSmartLink` (`internal/api/v2/files.go`)
+
+A member can create a smart link for a library of the organization that they cannot
+open, and a repo API token can create one outside its library. Creation was reproduced on
+the real stack. By code review, opening the link checks only the organization, and its
+redirect reveals the library's name and whether the path is a folder. The link does not
+serve content.
+
+**Fix direction:** require read access with `HasLibraryAccessCtx` both when creating and
+when opening the link.
 
 ### ISSUE-ISSUED-DOWNLOAD-SURVIVES-LINK-LOSS-01: An issued download outlives the right to share externally
 
