@@ -405,7 +405,10 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
   [E1-15D](./E1-15D-POST-D-CONTRACT-DECISION.md).
 - `internal/api` failed in 2 of 4 first runs and then passed 6/6 on both versions. The one
   failure identified was `TestSyncBlockDownloadAdmissionIdleTimeoutBoundsStalledReaderOpen`,
-  which depends on an 80 ms idle timeout. The cause of the other was not recorded.
+  which depends on an 80 ms idle timeout. The cause of the other was not recorded. It also
+  failed on `main` in 1 of 3 runs of the whole package, and in 0 of 30 runs on its own.
+- `TestSyncBlockInflightGatesShareOneWaitDeadline` failed once in a full run: it measured
+  189.7 ms against a 200 ms budget. It then passed 30/30 on its own, on `main` too.
 - `TestMultiInstanceSameRepoMovePreservesAllEntries` runs nine concurrent moves. In one full
   run one of them returned `409 library was modified concurrently; retry the move`; it then
   passed 20/20 on both #345 and its previous commit. Exhausted retries under load are likely,
