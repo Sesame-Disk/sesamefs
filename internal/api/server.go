@@ -1022,6 +1022,9 @@ func (s *Server) smartLinkAuthMiddleware() gin.HandlerFunc {
 					c.Set("org_id", session.OrgID)
 					c.Set("email", session.Email)
 					c.Set("role", session.Role)
+					if session.APIKeyScope != "" {
+						c.Set("api_key_scope", session.APIKeyScope)
+					}
 					c.Next()
 					return
 				}
@@ -1172,6 +1175,9 @@ func (s *Server) syncAuthMiddleware() gin.HandlerFunc {
 			}
 			c.Set("user_id", accessToken.UserID)
 			c.Set("org_id", accessToken.OrgID)
+			if accessToken.SourceID != "" {
+				c.Set("api_key_scope", accessToken.SourceID)
+			}
 			c.Next()
 			return
 		}
@@ -1186,6 +1192,9 @@ func (s *Server) syncAuthMiddleware() gin.HandlerFunc {
 					c.Set("org_id", session.OrgID)
 					c.Set("email", session.Email)
 					c.Set("role", session.Role)
+					if session.APIKeyScope != "" {
+						c.Set("api_key_scope", session.APIKeyScope)
+					}
 					c.Next()
 					return
 				}
@@ -2001,7 +2010,11 @@ func (s *Server) handleRepoTokens(c *gin.Context) {
 		}
 
 		// Generate a sync token for this repo
-		token, err := s.tokenStore.CreateSyncToken(orgID, repoID, userID)
+		scope, ok := v2.SyncTokenScope(c, repoID)
+		if !ok {
+			continue
+		}
+		token, err := s.tokenStore.CreateSyncToken(orgID, repoID, userID, scope)
 		if err != nil {
 			continue
 		}

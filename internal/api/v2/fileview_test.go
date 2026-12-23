@@ -122,7 +122,7 @@ func (m *mockTokenCreator) CreateDownloadToken(orgID, repoID, path, userID strin
 	return "mock-download-token-" + repoID, nil
 }
 
-func (m *mockTokenCreator) CreateSyncToken(orgID, repoID, userID string) (string, error) {
+func (m *mockTokenCreator) CreateSyncToken(orgID, repoID, userID, scope string) (string, error) {
 	return "mock-sync-token-" + repoID, nil
 }
 

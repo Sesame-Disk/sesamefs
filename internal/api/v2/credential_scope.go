@@ -64,6 +64,19 @@ func requireContentWriteCredential(c *gin.Context, repoID string) bool {
 	return true
 }
 
+// SyncTokenScope returns the scope that a repository sync token minted for this
+// request must keep. ok is false when the credential may not open the library.
+// Without it the token would carry the user's authority instead of the credential's.
+func SyncTokenScope(c *gin.Context, repoID string) (scope string, ok bool) {
+	if isRepoToken, _ := c.Get("repo_api_token"); isRepoToken == true && c.GetString("repo_api_token_repo_id") != repoID {
+		return "", false
+	}
+	if contentWriteDenial(c, repoID) != "" {
+		return apikeys.ScopeRead, true
+	}
+	return "", true
+}
+
 func requireShareLinkMutationCredential(c *gin.Context) bool {
 	return requireLinkShareMutationCredential(c, apikeys.ScopeReadWrite)
 }
