@@ -627,15 +627,20 @@ func (h *ShareLinkViewHandler) loadShareLink(token string) (*shareLinkData, erro
 
 func (h *ShareLinkViewHandler) resolveUploadLink(token string) (*uploadLinkData, error) {
 	data := &uploadLinkData{}
+	var linkType string
 	err := h.db.Session().Query(`
-		SELECT org_id, library_id, file_path, created_by, password_hash, expires_at, active, single_use, created_at
+		SELECT org_id, library_id, file_path, created_by, password_hash, expires_at, active, single_use, created_at, link_type
 		FROM share_links WHERE link_token = ?
 	`, token).Scan(
 		&data.orgID, &data.libraryID, &data.filePath, &data.createdBy,
-		&data.passwordHash, &data.expiresAt, &data.active, &data.singleUse, &data.createdAt,
+		&data.passwordHash, &data.expiresAt, &data.active, &data.singleUse, &data.createdAt, &linkType,
 	)
 	if err != nil {
 		return nil, err
+	}
+	// Share and internal links share this table and must not accept uploads here.
+	if linkType != "upload" {
+		return nil, fmt.Errorf("upload link not found")
 	}
 	return data, nil
 }

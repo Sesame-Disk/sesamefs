@@ -366,6 +366,9 @@ func (h *ShareLinkHandler) ListShareLinks(c *gin.Context) {
 		if linkType != "share" {
 			continue
 		}
+		if hidesShareLink(c, libID, permission) {
+			continue
+		}
 
 		// Client-side filtering by repo_id and path (if specified)
 		if repoIDFilter != "" && libID != repoIDFilter {

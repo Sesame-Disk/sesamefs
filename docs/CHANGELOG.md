@@ -25,13 +25,18 @@ library they cannot open; it now applies the v2.1 checks and requires
 `read-write`. Public share links stop working when their creator can no longer
 share the library externally. Previously only downloads did; `?raw=1`, previews and
 listings kept serving content. Upload-link tokens no longer open the share-link
-routes, where they listed and served the folder. Closes
+routes, where they listed and served the folder, and only upload links accept
+uploads: an anonymous visitor could add files through a read-only share link.
+Listings no longer give upload-capable links to credentials that cannot write, and
+a repo API token can no longer read other libraries. When upgrading an existing
+deployment, follow the token step in `ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`. Closes
 `ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`,
 `ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01`, `ISSUE-UPLOADLINK-SERVES-CONTENT-01`,
+`ISSUE-PUBLIC-LINK-ACCEPTS-UPLOADS-01`, `ISSUE-REPO-TOKEN-READS-OTHER-LIBRARIES-01`,
 `ISSUE-FILE-MOVE-COPY-BODY-REPO-01`,
 `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` and
 `ISSUE-SHARELINK-OUTLIVES-CREATOR-ACCESS-01`. The audits also registered, without
-fixing, seven pre-existing findings in OnlyOffice, link expiry, key revocation and tests;
+fixing, eight pre-existing findings in OnlyOffice, links, key revocation and tests;
 see the [open-work index](./OPEN-WORK-INDEX.md).
 
 ## 2026-12-22 — Require admin authority on the department admin routes (PR #343)

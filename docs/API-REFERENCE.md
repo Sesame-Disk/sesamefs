@@ -122,7 +122,7 @@ Object data starts with a type byte:
   authority. API callers must always send an explicit valid `scope`.
 - `admin` is never a UI default. An authorized user or platform operator must
   select it explicitly for trusted administration tooling.
-- Upload-link create, update and delete require `read-write` or `admin`. User/group
+- Upload-link list, create, update and delete require `read-write` or `admin`. User/group
   share and custom share-permission create, update and delete require `admin`, even
   for the library owner. A `read-write` key, or a session obtained with it through
   `/api2/auth-token/`, receives `403` on those share mutations. Only admin-capable
@@ -132,8 +132,10 @@ Object data starts with a type byte:
   `read` key opens OnlyOffice documents in view mode. The sync protocol applies the
   same limit: sync tokens issued to a limited credential keep it, and `download-info`
   reports `"permission": "r"`.
-- A repo API token writes files and folders only in the library it was issued for,
-  only with `rw`, and cannot create or delete libraries. It gets sync tokens only
+- Share-link lists omit links that accept uploads when the credential cannot write to
+  that library.
+- A repo API token opens only the library it was issued for; routes that name another
+  one return `403`. It writes files and folders only with `rw`, and cannot create or delete libraries. It gets sync tokens only
   for that library.
 - Repo API tokens receive `403` on all of the link and share mutations above, on API-key management and
   on the organization and platform administration routes that require `admin` scope.

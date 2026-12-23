@@ -403,6 +403,143 @@ func TestUploadLinkTokenDoesNotServeContent(t *testing.T) {
 	assertStatus(t, "upload page", visitPublicLink(t, "/api/v2.1/upload-links/"+token+"/bootstrap/"), http.StatusOK)
 }
 
+func newPublicLink(t *testing.T, c *testClient, route, repoID string, permissions interface{}) string {
+	t.Helper()
+	resp := c.PostJSON(t, "/api/v2.1/"+route+"/", map[string]interface{}{"repo_id": repoID, "path": "/", "permissions": permissions})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("create %s: status=%d body=%s", route, resp.StatusCode, responseBody(t, resp))
+	}
+	token, _ := responseJSON(t, resp)["token"].(string)
+	if token == "" {
+		t.Fatalf("create %s: response has no token", route)
+	}
+	return token
+}
+
+// Share, upload and internal links share one table. Only an upload link may hand
+// out an upload URL: the visitor would write as the link's creator.
+func TestOnlyUploadLinksAcceptUploads(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "link-uploads")
+	stamp := time.Now().UnixNano()
+	repoID := createContentFixture(t, tenant.client, fmt.Sprintf("inttest-link-uploads-%d", stamp))
+	readClient, _ := mintScopedKeyClient(t, newScopeKeyManager(t), mustUUID(t, tenant.orgID), mustUUID(t, tenant.userID),
+		fmt.Sprintf("link-uploads-%d", stamp), apikeys.ScopeRead)
+
+	smart, _ := responseJSON(t, readClient.Get(t, "/api/v2.1/smart-link/?repo_id="+repoID+"&path=/&is_dir=true"))["smart_link"].(string)
+	if smart == "" {
+		t.Fatal("no smart link")
+	}
+	for name, token := range map[string]string{
+		"smart link":           smart[strings.LastIndex(smart, "/")+1:],
+		"read-only share link": newPublicLink(t, tenant.client, "share-links", repoID, "preview_download"),
+	} {
+		assertStatus(t, name+" upload URL", visitPublicLink(t, "/api/v2.1/upload-links/"+token+"/upload/"), http.StatusNotFound)
+		assertStatus(t, name+" upload page", visitPublicLink(t, "/api/v2.1/upload-links/"+token+"/bootstrap/"), http.StatusNotFound)
+	}
+
+	token := newPublicLink(t, tenant.client, "upload-links", repoID, nil)
+	resp := visitPublicLink(t, "/api/v2.1/upload-links/"+token+"/upload/")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("upload link: status=%d body=%s", resp.StatusCode, responseBody(t, resp))
+	}
+	link, _ := responseJSON(t, resp)["upload_link"].(string)
+	if !strings.Contains(link, "/seafhttp/upload-api/") {
+		t.Errorf("upload link returned %q", link)
+	}
+}
+
+// A link that accepts uploads is a write credential for whoever holds its token.
+func TestLimitedCredentialsCannotListWritableLinks(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "link-listing")
+	stamp := time.Now().UnixNano()
+	repoID := createContentFixture(t, tenant.client, fmt.Sprintf("inttest-link-listing-%d", stamp))
+	readClient, rawKey := mintScopedKeyClient(t, newScopeKeyManager(t), mustUUID(t, tenant.orgID), mustUUID(t, tenant.userID),
+		fmt.Sprintf("link-listing-%d", stamp), apikeys.ScopeRead)
+	limited := map[string]*testClient{
+		"read key":     readClient,
+		"read session": derivedClientFor(t, tenant.email, rawKey),
+		"r repo token": createRepoTokenWithPermission(t, tenant.adminClient, repoID, fmt.Sprintf("link-listing-%d", stamp), "r"),
+	}
+
+	uploadToken := newPublicLink(t, tenant.adminClient, "upload-links", repoID, nil)
+	readable := newPublicLink(t, tenant.adminClient, "share-links", repoID, "preview_download")
+	writable := newPublicLink(t, tenant.adminClient, "share-links", repoID, `{"can_edit":false,"can_download":true,"can_upload":true}`)
+
+	uploadLists := []string{"/api/v2.1/upload-links/", "/api/v2.1/repos/" + repoID + "/upload-links/"}
+	shareLists := []string{"/api/v2.1/share-links/", "/api/v2.1/repos/" + repoID + "/share-links/", "/api/v2/share-links"}
+	for name, c := range limited {
+		for _, path := range uploadLists {
+			assertStatus(t, name+" "+path, c.Get(t, path), http.StatusForbidden)
+		}
+		for _, path := range shareLists {
+			body := responseBody(t, c.Get(t, path))
+			if strings.Contains(body, writable) {
+				t.Errorf("%s: %s returned a link that accepts uploads", name, path)
+			}
+			if !strings.Contains(body, readable) {
+				t.Errorf("%s: %s omitted a read-only link: %s", name, path, body)
+			}
+		}
+	}
+	for _, path := range uploadLists {
+		if !strings.Contains(responseBody(t, tenant.adminClient.Get(t, path)), uploadToken) {
+			t.Errorf("full credential: %s omitted the upload link", path)
+		}
+	}
+	for _, path := range shareLists {
+		if !strings.Contains(responseBody(t, tenant.adminClient.Get(t, path)), writable) {
+			t.Errorf("full credential: %s omitted the link that accepts uploads", path)
+		}
+	}
+}
+
+// The token runs as the user who generated it, who can read the other library.
+func TestRepoAPITokenReadsOnlyItsOwnLibrary(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "repo-token-reads")
+	stamp := time.Now().UnixNano()
+	ownID := createContentFixture(t, tenant.client, fmt.Sprintf("inttest-token-reads-own-%d", stamp))
+	otherID := createContentFixture(t, tenant.client, fmt.Sprintf("inttest-token-reads-other-%d", stamp))
+	for _, repoID := range []string{ownID, otherID} {
+		uploadTestFile(t, tenant.client, repoID, "/", "report.docx", "office fixture")
+	}
+	reads := map[string]func(c *testClient, repoID string) *http.Response{
+		"download link": func(c *testClient, repoID string) *http.Response {
+			return c.Get(t, "/api2/repos/"+repoID+"/file/download-link?p=/keep.txt")
+		},
+		"zip": func(c *testClient, repoID string) *http.Response {
+			return c.PostForm(t, "/api/v2.1/repos/"+repoID+"/zip-task/", url.Values{})
+		},
+		"OnlyOffice config": func(c *testClient, repoID string) *http.Response {
+			return c.Get(t, "/api/v2.1/repos/"+repoID+"/onlyoffice/?p=/report.docx")
+		},
+		"list directory": func(c *testClient, repoID string) *http.Response {
+			return c.Get(t, "/api2/repos/"+repoID+"/dir/?p=/")
+		},
+	}
+	for _, permission := range []string{"r", "rw"} {
+		token := createRepoTokenWithPermission(t, tenant.adminClient, ownID, fmt.Sprintf("reads-%s-%d", permission, stamp), permission)
+		for name, read := range reads {
+			assertStatus(t, permission+" token, own library: "+name, read(token, ownID), http.StatusOK)
+			assertStatus(t, permission+" token, other library: "+name, read(token, otherID), http.StatusForbidden)
+		}
+	}
+}
+
+// A web upload session belongs to the user, so a read key of that user could
+// stage blocks in one that a full credential had opened.
+func TestReadAPIKeyCannotStageBlocks(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "read-key-blocks")
+	stamp := time.Now().UnixNano()
+	repoID := createTestLibrary(t, tenant.client, fmt.Sprintf("inttest-read-key-blocks-%d", stamp))
+	readClient, _ := mintScopedKeyClient(t, newScopeKeyManager(t), mustUUID(t, tenant.orgID), mustUUID(t, tenant.userID),
+		fmt.Sprintf("read-key-blocks-%d", stamp), apikeys.ScopeRead)
+	data := []byte(fmt.Sprintf("staged block %d", stamp))
+	session := webCreateBlockSession(t, tenant.client, repoID, "/", int64(len(data)))
+	assertStatus(t, "full credential", webUploadBlock(t, tenant.client, session, data), http.StatusCreated)
+	// The session's permission is now cached; the credential check must not be.
+	assertStatus(t, "read key", webUploadBlock(t, readClient, session, data), http.StatusForbidden)
+}
+
 func TestReadOnlyMemberCannotCopyWithinLibrary(t *testing.T) {
 	tenant := provisionIsolatedTenant(t, "member-copy")
 	stamp := time.Now().UnixNano()

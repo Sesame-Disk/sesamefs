@@ -66,6 +66,9 @@ func (h *ShareHandler) ListShareLinks(c *gin.Context) {
 		if linkType != "share" {
 			continue
 		}
+		if hidesShareLink(c, libID, permission) {
+			continue
+		}
 		libUUID, _ := uuid.Parse(libID)
 		links = append(links, models.ShareLink{
 			Token:         token,

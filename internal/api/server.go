@@ -965,6 +965,13 @@ func (s *Server) authMiddleware() gin.HandlerFunc {
 					if err := s.enforceAccountStatus(c, generatedBy, orgID); err != nil {
 						return
 					}
+					// The token runs as its generator, so handlers that check only
+					// the user would open the generator's other libraries.
+					if target := c.Param("repo_id"); target != "" && target != repoID {
+						c.JSON(http.StatusForbidden, gin.H{"error": "API token does not have access to this library"})
+						c.Abort()
+						return
+					}
 					c.Set("user_id", generatedBy)
 					c.Set("org_id", orgID)
 					c.Set("repo_api_token", true)

@@ -395,7 +395,7 @@ without mutating shared state.
 **Status:** OPEN (2026-11-06). **Severity:** P3 / hygiene. `bin/sesamefs`, 49 MB, last
 changed 2026-03-05, is tracked. It is not used by the images, which build from source.
 
-### ISSUE-TEST-TIMING-FLAKES-01: Two timing-sensitive Go tests fail intermittently
+### ISSUE-TEST-TIMING-FLAKES-01: Timing-sensitive Go tests fail intermittently
 
 **Status:** OPEN (2026-12-22), seen in the #345 audits. **Severity:** P3 / test hygiene.
 
@@ -406,6 +406,10 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
 - `internal/api` failed in 2 of 4 first runs and then passed 6/6 on both versions. The one
   failure identified was `TestSyncBlockDownloadAdmissionIdleTimeoutBoundsStalledReaderOpen`,
   which depends on an 80 ms idle timeout. The cause of the other was not recorded.
+- `TestMultiInstanceSameRepoMovePreservesAllEntries` runs nine concurrent moves. In one full
+  run one of them returned `409 library was modified concurrently; retry the move`; it then
+  passed 20/20 on both #345 and its previous commit. Exhausted retries under load are likely,
+  not demonstrated.
 
 No product regression is known. Find the cause before raising the limits: a longer wait can
 hide a projection that never settles.
@@ -12507,11 +12511,22 @@ refuses repo API tokens. A `read` key opens OnlyOffice in view mode. The user's
 own permission checks are unchanged. The sync and viewer middlewares now keep the
 session's scope, and a sync token stores its limit in `access_tokens.source_id`,
 which sync tokens did not use, so there is no schema change. A limited credential
-sees `"permission": "r"` in `download-info`. Sync tokens issued before the upgrade
-stay unlimited until they expire (`seafhttp.token_ttl`, 1 hour by default). Tags,
+sees `"permission": "r"` in `download-info`. Tags,
 stars, groups and other metadata are outside this change. `TestReadAPIKeyCannot*`,
 `TestRepoAPITokenWritesOnlyItsOwnLibrary` and `TestSyncProtocolKeepsCredentialLimits`
 failed before and pass after.
+
+Two more paths were closed after the second audit round. Listings returned links that
+accept uploads to credentials that cannot write: upload-link lists now require
+`read-write`, and share-link lists omit those links for limited credentials
+(`TestLimitedCredentialsCannotListWritableLinks`). A `read` key could also stage
+blocks in an open web upload session of the same user, without publishing a file
+(`TestReadAPIKeyCannotStageBlocks`).
+
+**Upgrading an existing deployment:** sync tokens issued before the upgrade carry no
+limit, and a holder can renew one before it expires, so waiting for the expiry is not
+enough. Once every node runs the new version, run `TRUNCATE access_tokens`. This also
+cancels download and upload URLs already issued. A new deployment needs nothing.
 
 ### ISSUE-FILE-MOVE-COPY-BODY-REPO-01: Move and copy authorized one library and changed another
 
@@ -12560,6 +12575,46 @@ someone who should only send files, listed the folder and served its contents.
 
 **Resolution:** `resolveShareLink` serves only `link_type = "share"` and answers
 `404` otherwise. `TestUploadLinkTokenDoesNotServeContent` failed before and passes after.
+
+### ISSUE-PUBLIC-LINK-ACCEPTS-UPLOADS-01: A read-only public link could upload files
+
+**Status**: ✅ Resolved 2026-12-23 in PR #345 — found by two audits of the PR; pre-existing
+**Severity**: High (P1 — anonymous write)
+**Affected**: public upload-link routes resolved by `resolveUploadLink` (`internal/api/v2/sharelink_view.go`)
+
+This is the inverse of the issue above. The upload-link routes accepted any token of the
+shared table, so an anonymous visitor with a folder's read-only share link, without a
+password, could add files to it as the link's creator. A `read` API key could do the
+same with a smart link. Existing files were not overwritten.
+
+**Resolution:** `resolveUploadLink` accepts only `link_type = "upload"` and answers `404`
+otherwise. `TestOnlyUploadLinksAcceptUploads` failed before and passes after.
+
+### ISSUE-REPO-TOKEN-READS-OTHER-LIBRARIES-01: A repo API token could read other libraries
+
+**Status**: ✅ Resolved 2026-12-23 in PR #345 — found by the second audit round; pre-existing
+**Severity**: High (P1 — a library credential reads outside its library)
+**Affected**: `GetDownloadLink`, `CreateZipTask` (`internal/api/v2/files.go`), `GetEditorConfig` (`internal/api/v2/onlyoffice.go`)
+
+The token runs as the user who generated it. These handlers checked only that user, so
+even an `r` token downloaded files and ZIPs from the user's other libraries.
+
+**Resolution:** `authMiddleware` refuses a repo API token with `403` when the route names
+another library. Routes that take the library in the body keep their own checks.
+`TestRepoAPITokenReadsOnlyItsOwnLibrary` failed before and passes after.
+
+### ISSUE-ISSUED-DOWNLOAD-SURVIVES-LINK-LOSS-01: An issued download outlives the right to share externally
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: Low (P3 — bounded by the token's expiry)
+**Affected**: `authorizeSeafHTTPDownload` (`internal/api/seafhttp.go`)
+
+If a link's creator loses only the external-sharing permission, the link returns `404`,
+but a download URL it had already issued works until it expires (1 hour by default). It
+cannot be renewed. Losing read access does stop it.
+
+**Fix direction:** for tokens with `source = "link"`, also require the creator's
+`download_external_link` flag.
 
 ### ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01: A read-only member could copy inside the library
 
@@ -12611,17 +12666,17 @@ Test with two users and a real document server.
 ### ISSUE-ONLYOFFICE-CONFIG-NO-AUTHORITY-01: The editor configuration does not check library access
 
 **Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
-**Severity**: High (P1 — a library credential reads outside its library)
+**Severity**: High (P1 — it enables the lost save above)
 **Affected**: `OnlyOfficeHandler.GetEditorConfig` (`internal/api/v2/onlyoffice.go`)
 
-The handler checks neither the user's access nor a repo API token's library. A user
+The handler does not check the user's access. A user
 without access gets a configuration whose download is refused, but replaces the
 `doc_key` user (`ISSUE-ONLYOFFICE-SAVE-BOUND-TO-LAST-OPENER-01`) and learns whether
-the file exists. A repo API token gets a working download for a document in another
-library its generator can read. Both were reproduced on the real stack.
+the file exists. Reproduced on the real stack. #345 closed the part that let a repo API
+token open documents in other libraries.
 
 **Fix direction:** require `HasLibraryAccessCtx` with read permission before
-resolving the file, and add no-access and other-library token tests.
+resolving the file, and add a no-access test.
 
 ### ISSUE-ONLYOFFICE-EDIT-MODE-FOR-READERS-01: Read-only members get the editor in edit mode
 

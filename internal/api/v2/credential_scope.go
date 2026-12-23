@@ -77,6 +77,13 @@ func SyncTokenScope(c *gin.Context, repoID string) (scope string, ok bool) {
 	return "", true
 }
 
+// hidesShareLink reports whether a listing must omit a share link: the token of
+// one that accepts uploads would let a limited credential write to repoID.
+func hidesShareLink(c *gin.Context, repoID, permission string) bool {
+	_, _, canUpload := parseShareLinkPermission(permission)
+	return canUpload && contentWriteDenial(c, repoID) != ""
+}
+
 func requireShareLinkMutationCredential(c *gin.Context) bool {
 	return requireLinkShareMutationCredential(c, apikeys.ScopeReadWrite)
 }
