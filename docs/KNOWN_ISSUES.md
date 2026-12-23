@@ -12690,23 +12690,27 @@ stayed in the library history.
 **Resolution:** the upload fails with `400` if a path component is a file, or if it would
 replace a folder with a file. It is checked before storing anything and again on the exact
 root of every publication attempt. `TestUploadsKeepTheTypeOfExistingEntries` failed before
-and passes after.
+and passes after. This covers `HandleUpload` only; for the other write routes see
+`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`.
 
-### ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01: Creating or copying inside a file damages it
+### ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01: Other write routes can damage an existing file or folder
 
 **Status**: 🔴 Open — registered 2026-12-23 from the #349 audit; pre-existing
 **Severity**: Medium (P2 — loses a file's current version; needs a session with write access)
-**Affected**: `CreateDirectory`, `CreateFile` (`internal/api/v2/files.go`) and batch copy (`internal/api/v2/batch_operations.go`); other users of `TraverseToPathFromSnapshot` for a destination folder are not checked yet
+**Affected**: `CreateDirectory`, `CreateFile` (`internal/api/v2/files.go`) batch copy (`internal/api/v2/batch_operations.go`), and `finalizeStoredUploadMetadataOnce`, used by the v2 `/upload` and `/file-from-blocks` routes; move and restore are not checked yet
 
 `TraverseToPathFromRoot` rejects a file in the middle of a path but not at the end, and
 these handlers do not check the type of the destination. If it is a file, they answer
 `200` or `201` and point the file's entry at a new folder object: the file is still
-listed, but its download answers `503`. Reproduced on the real stack. The web client does
-not offer this, and the previous version stays in the library history.
+listed, but its download answers `503`. Reproduced on the real stack for the first three.
+The web client does not offer this, and the previous version stays in the library history.
+
+`finalizeStoredUploadMetadataOnce` has the same gap and, with replace, also removes a
+folder that has the uploaded file's name. Both confirmed in the code, not yet reproduced.
 
 **Fix direction:** one shared helper that resolves a destination folder and returns `400`
 if it is a file, used by every route that adds entries, including v2 uploads,
-file-from-blocks, move and restore.
+file-from-blocks, move and restore. Replace must also refuse to overwrite a folder.
 
 ### ISSUE-UPLOAD-ACCEPTS-DOT-NAMES-01: An upload can create an entry named `..`
 

@@ -13,7 +13,9 @@ No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 ## In review: public links upload only to their own folder (2026-12-23, PR #349)
 
 Uploads through a public link must land in the link's folder or below it; otherwise they get
-`403`. No upload can replace a file with a folder or the reverse; it gets `400`.
+`403`. Uploads through `/seafhttp/upload-api/` cannot replace a file with a folder or
+the reverse; they get `400`. The v2 upload routes still can
+(`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`).
 Compatibility: the web pages already send the link's folder. No gate closes; PRE-GC/A1 OPEN,
 GC OFF.
 
