@@ -395,6 +395,29 @@ without mutating shared state.
 **Status:** OPEN (2026-11-06). **Severity:** P3 / hygiene. `bin/sesamefs`, 49 MB, last
 changed 2026-03-05, is tracked. It is not used by the images, which build from source.
 
+### ISSUE-TEST-TIMING-FLAKES-01: Two timing-sensitive Go tests fail intermittently
+
+**Status:** OPEN (2026-12-22), seen in the #345 audits. **Severity:** P3 / test hygiene.
+
+- `TestLibraryProjectionRegression_ReconcilePendingStorageCountersAfterSoftDelete`
+  exceeded its 5 s wait for an asynchronous projection in one full run, then passed 6/6
+  on both #345 and `main`. The same failure is recorded in
+  [E1-15D](./E1-15D-POST-D-CONTRACT-DECISION.md).
+- `internal/api` failed in 2 of 4 first runs and then passed 6/6 on both versions. The one
+  failure identified was `TestSyncBlockDownloadAdmissionIdleTimeoutBoundsStalledReaderOpen`,
+  which depends on an 80 ms idle timeout. The cause of the other was not recorded.
+
+No product regression is known. Find the cause before raising the limits: a longer wait can
+hide a projection that never settles.
+
+### ISSUE-MOBILE-E2E-LOCKED-BY-ME-TYPE-01: The mobile type check fails
+
+**Status:** OPEN (2026-12-22), reproduced. **Severity:** P3 / test hygiene.
+
+`npm run check` in `mobile-frontend` reports two errors: `sesamefs-locks.spec.ts:81` and
+`:85` read `locked_by_me`, which the `Dirent` type does not declare. `mobile-test` runs the
+check first, so its smoke tests never start. Declare the field if the API returns it.
+
 ## Deferred dependency advisories (2026-10-21)
 
 **OPEN — deferred, not closed.** [PR #322](https://github.com/Sesame-Disk/sesamefs/pull/322)
@@ -12461,7 +12484,7 @@ Routes that do not use `RequireScope` are not covered; see the other follow-ups.
 
 **Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
 **Severity**: High (P1 — credential scope escape, including deletion)
-**Affected**: folder create/rename/delete/revert, batch delete, batch copy/move, direct upload, upload and update links, file lock, library create, group-library create/delete, trashed-library restore/purge, OnlyOffice edit mode
+**Affected**: folder create/rename/delete/revert, batch delete, batch copy/move, direct upload, upload and update links, file lock, library create, group-library create/delete, trashed-library restore/purge, OnlyOffice edit mode, the sync protocol (`/seafhttp/repo/`)
 
 These handlers checked the user's organization role and library flags, neither of
 which describes the credential. On the real stack, a `read` API key, and a session
@@ -12470,14 +12493,25 @@ libraries. A repo API token issued for one library wrote and deleted in another
 library of the same user and could create libraries, and an `r` token could copy,
 lock and obtain an upload link.
 
+The sync protocol had the same defect. `syncAuthMiddleware` dropped the session's
+scope, and the sync tokens issued by `download-info` and `/api2/repo-tokens`
+recorded only the user, so a `read` session or an `r` repo token published a commit
+that emptied a library, and a repo token obtained sync tokens for other libraries.
+The file viewer's middleware dropped the scope too.
+
 **Resolution:** `contentWriteDenial` (`internal/api/v2/credential_scope.go`)
 requires `read-write` scope or, for a repo API token, `rw` on that same library.
 It runs in `requireWritePermission` and in each handler that did not use it.
 Library create/delete/restore/purge use `requireLibraryOwnerCredential`, which
 refuses repo API tokens. A `read` key opens OnlyOffice in view mode. The user's
-own permission checks are unchanged. Tags, stars, groups and other metadata are
-outside this change. `TestReadAPIKeyCannot*` and
-`TestRepoAPITokenWritesOnlyItsOwnLibrary` failed before and pass after.
+own permission checks are unchanged. The sync and viewer middlewares now keep the
+session's scope, and a sync token stores its limit in `access_tokens.source_id`,
+which sync tokens did not use, so there is no schema change. A limited credential
+sees `"permission": "r"` in `download-info`. Sync tokens issued before the upgrade
+stay unlimited until they expire (`seafhttp.token_ttl`, 1 hour by default). Tags,
+stars, groups and other metadata are outside this change. `TestReadAPIKeyCannot*`,
+`TestRepoAPITokenWritesOnlyItsOwnLibrary` and `TestSyncProtocolKeepsCredentialLimits`
+failed before and pass after.
 
 ### ISSUE-FILE-MOVE-COPY-BODY-REPO-01: Move and copy authorized one library and changed another
 
@@ -12507,9 +12541,115 @@ anonymous visitors. This also kept links created through
 `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` readable.
 
 **Resolution:** `resolveShareLink` treats a link as unavailable (`404`) when its
-creator has no read access. The row is kept, so the link works again if access is
-restored. `TestShareLinkStopsServingWhenCreatorLosesAccess` covers raw, download,
-preview and listing.
+creator has no access or lacks the `download_external_link` flag that creating it
+requires, for example after being reduced to a preview-only permission. The row is
+kept, so the link works again if access is restored.
+`TestShareLinkStopsServingWhenCreatorLosesAccess` covers raw, download, preview and
+listing. The check adds Cassandra reads to every visit: the median folder listing
+went from 12 to 17 ms on one node (42 samples each); between regions it is unmeasured.
+
+### ISSUE-UPLOADLINK-SERVES-CONTENT-01: An upload link could read the folder it uploads to
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — content disclosure)
+**Affected**: every public share-link route resolved by `resolveShareLink` (`internal/api/v2/sharelink_view.go`)
+
+Share, upload and internal links share one table, and the public share-link routes
+did not check the type. The token of an upload link without a password, given to
+someone who should only send files, listed the folder and served its contents.
+
+**Resolution:** `resolveShareLink` serves only `link_type = "share"` and answers
+`404` otherwise. `TestUploadLinkTokenDoesNotServeContent` failed before and passes after.
+
+### ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01: A read-only member could copy inside the library
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — write beyond the granted permission)
+**Affected**: `handleBatchOperation` (`internal/api/v2/batch_operations.go`), sync and async batch copy
+
+Write permission on the destination was checked only when it differed from the
+source. The `copy` flag that remained is granted to `r` members, so they could
+duplicate items inside a library shared with them as read-only.
+
+**Resolution:** the destination always requires write permission. Copying from a
+read-only library to one's own still works.
+`TestReadOnlyMemberCannotCopyWithinLibrary` failed before and passes after.
+
+### ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01: Sync tokens survive the revocation of their API key
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: High (P1 — access continues after revocation)
+**Affected**: `CreateSyncToken` (`internal/db/tokens.go`), `syncAuthMiddleware` (`internal/api/server.go`), `SyncHandler.GetDownloadInfo` (`internal/api/sync.go`)
+
+Revoking an API key stops the key and its derived sessions, but sync tokens do not
+record which key they came from. On the real stack, a token obtained before the
+revocation kept working and obtained a new one from `download-info`. Renewing before
+each expiry therefore keeps access to that library with no fixed end. Deactivating
+the user does stop it.
+
+**Fix direction:** store the source key on the sync token, refuse it once that key is
+revoked, and carry it over on renewal. Decide the same for sync tokens obtained from a
+session that is later closed, considering desktop clients that rely on them.
+
+### ISSUE-ONLYOFFICE-SAVE-BOUND-TO-LAST-OPENER-01: Opening a document can make another user's save fail
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: High (P1 — edits can be lost)
+**Affected**: `saveDocKeyMapping`, `EditorCallback` (`internal/api/v2/onlyoffice.go`)
+
+Everyone who opens the same version of a document shares one `doc_key`, and
+`onlyoffice_doc_keys` keeps a single user for it: the last one to open it. The save
+callback checks that user's write permission. On the real stack, once a read-only
+member opened a document after its editor, the save callback was refused; with the
+editor as last opener it passed the check. The callback was simulated with a signed
+request, not a running editor.
+
+**Fix direction:** do not let a viewer replace the mapping. Record it only for users
+who can write, or take the saving user from the signed callback and check that one.
+Test with two users and a real document server.
+
+### ISSUE-ONLYOFFICE-CONFIG-NO-AUTHORITY-01: The editor configuration does not check library access
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: High (P1 — a library credential reads outside its library)
+**Affected**: `OnlyOfficeHandler.GetEditorConfig` (`internal/api/v2/onlyoffice.go`)
+
+The handler checks neither the user's access nor a repo API token's library. A user
+without access gets a configuration whose download is refused, but replaces the
+`doc_key` user (`ISSUE-ONLYOFFICE-SAVE-BOUND-TO-LAST-OPENER-01`) and learns whether
+the file exists. A repo API token gets a working download for a document in another
+library its generator can read. Both were reproduced on the real stack.
+
+**Fix direction:** require `HasLibraryAccessCtx` with read permission before
+resolving the file, and add no-access and other-library token tests.
+
+### ISSUE-ONLYOFFICE-EDIT-MODE-FOR-READERS-01: Read-only members get the editor in edit mode
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: Medium (P2 — the user can type changes that will not be saved)
+**Affected**: `GetEditorConfig` (`internal/api/v2/onlyoffice.go`), `serveOnlyOfficeEditor` (`internal/api/v2/fileview.go`)
+
+The mode depends on the file extension and, since #345, on the credential, but not on
+the user's library permission. A member with `r` receives `"mode": "edit"`, and the
+callback then refuses the save.
+
+**Fix direction:** use `edit` only when the user can write to the library. Fix it
+together with the two issues above.
+
+### ISSUE-LINK-EXPIRY-PLAN-CAP-BYPASS-01: Link creation can exceed the plan's maximum expiry
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: Low (P3 — plan limit not enforced)
+**Affected**: `authorizeShareLinkCreation` (`internal/api/v2/share_links.go`), `CreateUploadLink` (`internal/api/v2/upload_links.go`); `BatchCreateShareLinks` applies no expiry cap
+
+The cap handles only `expire_days` of zero or above the maximum. On the real stack,
+`expire_days: -1` created share and upload links without expiry, and an
+`expiration_time` beyond the maximum was accepted. An `expiration_time` in 2099
+returned `500` instead of a validation error.
+
+**Fix direction:** resolve both fields to one expiry in a shared helper, reject
+negative or unparseable values with `400`, and cap the result. Decide whether an
+excessive `expiration_time` is capped or refused.
 
 ### ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01: Legacy share-link creation lacks authority and scope
 

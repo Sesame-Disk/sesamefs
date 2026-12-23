@@ -129,13 +129,17 @@ Object data starts with a type byte:
   users can create `admin` keys; other users share through a web or SSO session.
 - Every content write (folders, files, uploads and upload links, locks, trash) and
   library create, delete, restore or purge requires `read-write` or `admin`; a
-  `read` key opens OnlyOffice documents in view mode.
+  `read` key opens OnlyOffice documents in view mode. The sync protocol applies the
+  same limit: sync tokens issued to a limited credential keep it, and `download-info`
+  reports `"permission": "r"`.
 - A repo API token writes files and folders only in the library it was issued for,
-  only with `rw`, and cannot create or delete libraries.
+  only with `rw`, and cannot create or delete libraries. It gets sync tokens only
+  for that library.
 - Repo API tokens receive `403` on all of the link and share mutations above, on API-key management and
   on the organization and platform administration routes that require `admin` scope.
 - Raw API keys are only returned on creation and are never persisted in plaintext
-- Revoking an API key also invalidates sync/API-token sessions minted from that key
+- Revoking an API key also invalidates sessions minted from that key. Repository sync
+  tokens are not revoked yet (`ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01`)
 - If an API key has an expiry, the `/api2/auth-token/` session created from it cannot outlive that key
 
 ### Admin User API Keys - ✅ Complete
