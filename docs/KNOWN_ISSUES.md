@@ -424,7 +424,7 @@ hide a projection that never settles.
 
 `verify_api_download_integrity` in `scripts/test-sync.sh` downloaded with `curl -s`, which
 succeeds on an HTTP error, so an error body ended the retry loop and failed the comparison.
-It now uses `curl -fsS` and retries.
+It now uses `curl -fsS`, retries, and compares only a completed download in a new file.
 
 ### ISSUE-MOBILE-E2E-LOCKED-BY-ME-TYPE-01: The mobile type check fails
 
@@ -12670,9 +12670,43 @@ the same library, and create folders in it. It stayed inside the library, did no
 overwrite files and did not read content.
 
 **Resolution:** for tokens issued by a public link, the final destination must be the
-link's folder or one below it; otherwise the answer is `403`, before quota, staging and
-storage work. `TestPublicLinkUploadsStayInTheirFolder` failed before and passes after.
+link's folder or one below it; otherwise the answer is `403`, before the storage
+quota check, staging and publication. `TestPublicLinkUploadsStayInTheirFolder` failed before and passes after.
 Existing links need no change; files already added elsewhere are not detected.
+
+### ISSUE-UPLOAD-REPLACES-ENTRY-TYPE-01: An upload could replace a file with a folder
+
+**Status**: ✅ Resolved 2026-12-23 in PR #349 — found by its audit; pre-existing
+**Severity**: High (P1 — an anonymous visitor could drop a file from the library)
+**Affected**: `traverseAndAddFile` and the upload publication path (`internal/api/seafhttp.go`)
+
+When a component of the destination path was a file, the upload treated it as an empty
+folder and put a folder in its place, even without permission to overwrite. Through a
+public link this removed files from the shared folder, and also a file above it if the
+folder had been replaced by a file after the link was created. A signed-in upload with
+replace could also turn a folder into a file, dropping its contents. The previous version
+stayed in the library history.
+
+**Resolution:** the upload fails with `400` if a path component is a file, or if it would
+replace a folder with a file. It is checked before storing anything and again on the exact
+root of every publication attempt. `TestUploadsKeepTheTypeOfExistingEntries` failed before
+and passes after.
+
+### ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01: Creating or copying inside a file damages it
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #349 audit; pre-existing
+**Severity**: Medium (P2 — loses a file's current version; needs a session with write access)
+**Affected**: `CreateDirectory`, `CreateFile` (`internal/api/v2/files.go`) and batch copy (`internal/api/v2/batch_operations.go`); other users of `TraverseToPathFromSnapshot` for a destination folder are not checked yet
+
+`TraverseToPathFromRoot` rejects a file in the middle of a path but not at the end, and
+these handlers do not check the type of the destination. If it is a file, they answer
+`200` or `201` and point the file's entry at a new folder object: the file is still
+listed, but its download answers `503`. Reproduced on the real stack. The web client does
+not offer this, and the previous version stays in the library history.
+
+**Fix direction:** one shared helper that resolves a destination folder and returns `400`
+if it is a file, used by every route that adds entries, including v2 uploads,
+file-from-blocks, move and restore.
 
 ### ISSUE-UPLOAD-ACCEPTS-DOT-NAMES-01: An upload can create an entry named `..`
 

@@ -10,11 +10,12 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: public links upload only to their own folder (2026-12-23)
+## In review: public links upload only to their own folder (2026-12-23, PR #349)
 
 Uploads through a public link must land in the link's folder or below it; otherwise they get
-`403`. Compatibility: the web pages already send that folder. No gate closes; PRE-GC/A1
-OPEN, GC OFF.
+`403`. No upload can replace a file with a folder or the reverse; it gets `400`.
+Compatibility: the web pages already send the link's folder. No gate closes; PRE-GC/A1 OPEN,
+GC OFF.
 
 ## Previous merged slice: credential limits on content writes and share links (2026-12-22, PR #345)
 

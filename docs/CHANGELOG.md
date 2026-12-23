@@ -8,12 +8,14 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
-## 2026-12-23 — Public links upload only to their own folder
+## 2026-12-23 — Public links upload only to their own folder (PR #349)
 
 An upload link, or a share link that accepts uploads, let whoever held it add files to any
 folder of the same library, because the destination came from the request. Uploads outside
 the link's folder now get `403`; uploads to it and its subfolders are unchanged. Closes
-`ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01`. `test-sync.sh` no longer takes an HTTP error for the
+`ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01`. No upload, public or signed-in, can replace a file
+with a folder or a folder with a file any more; it gets `400`
+(`ISSUE-UPLOAD-REPLACES-ENTRY-TYPE-01`). `test-sync.sh` no longer takes an HTTP error for the
 downloaded file (`ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01`).
 
 ## 2026-12-23 — Custom share permissions grant only their own flags (PR #348)
