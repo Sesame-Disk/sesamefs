@@ -52,14 +52,14 @@ func (fx tagFixture) expectReads(t *testing.T, label string, client *testClient,
 
 // expectWritesRefused leaves the fixture intact when the server refuses; the
 // removals run last so that every other attempt has something to act on.
-func (fx tagFixture) expectWritesRefused(t *testing.T, label string, client *testClient) {
+func (fx tagFixture) expectWritesRefused(t *testing.T, label string, client *testClient, want int) {
 	t.Helper()
 	tag := fmt.Sprintf("%s%d/", fx.repoTags, fx.tagID)
-	assertStatus(t, label+" create tag", client.PostJSON(t, fx.repoTags, map[string]string{"name": "denied"}), http.StatusForbidden)
-	assertStatus(t, label+" update tag", client.PutJSON(t, tag, map[string]string{"name": "denied", "color": "#000000"}), http.StatusForbidden)
-	assertStatus(t, label+" tag file", client.PostJSON(t, fx.fileTags, map[string]interface{}{"file_path": "/folder", "repo_tag_id": fx.tagID}), http.StatusForbidden)
-	assertStatus(t, label+" untag file", client.Delete(t, fmt.Sprintf("%s%d/", fx.fileTags, fx.fileTagID)), http.StatusForbidden)
-	assertStatus(t, label+" delete tag", client.Delete(t, tag), http.StatusForbidden)
+	assertStatus(t, label+" create tag", client.PostJSON(t, fx.repoTags, map[string]string{"name": "denied"}), want)
+	assertStatus(t, label+" update tag", client.PutJSON(t, tag, map[string]string{"name": "denied", "color": "#000000"}), want)
+	assertStatus(t, label+" tag file", client.PostJSON(t, fx.fileTags, map[string]interface{}{"file_path": "/folder", "repo_tag_id": fx.tagID}), want)
+	assertStatus(t, label+" untag file", client.Delete(t, fmt.Sprintf("%s%d/", fx.fileTags, fx.fileTagID)), want)
+	assertStatus(t, label+" delete tag", client.Delete(t, tag), want)
 }
 
 func (fx tagFixture) assertIntact(t *testing.T, owner *testClient) {
@@ -86,13 +86,34 @@ func TestTagRoutesRequireLibraryAccess(t *testing.T) {
 	otherToken := createRepoTokenWithPermission(t, tenant.adminClient, otherRepoID, fmt.Sprintf("tags-other-%d", stamp), "rw")
 
 	for _, outsider := range []scopeTestCredential{
-		{"another organization", userClient},
 		{"member without access", member},
 		{"repo token for another library", otherToken},
 	} {
 		fx.expectReads(t, outsider.name, outsider.client, http.StatusForbidden)
-		fx.expectWritesRefused(t, outsider.name, outsider.client)
+		fx.expectWritesRefused(t, outsider.name, outsider.client, http.StatusForbidden)
 	}
+	// Another organization's library must look like one that does not exist.
+	missing := fx
+	missing.repoID = "00000000-0000-4000-8000-000000000346"
+	missing.repoTags = "/api/v2.1/repos/" + missing.repoID + "/repo-tags/"
+	missing.fileTags = "/api/v2.1/repos/" + missing.repoID + "/file-tags/"
+	for _, target := range []tagFixture{fx, missing} {
+		label := "another organization " + target.repoID
+		target.expectReads(t, label, userClient, http.StatusNotFound)
+		target.expectWritesRefused(t, label, userClient, http.StatusNotFound)
+	}
+
+	// Upload and download without "modify" can see tags, not change them.
+	customEmail, customMember := createMemberKeyClient(t, tenant, fmt.Sprintf("tags-custom-%d", stamp))
+	status, permID, body := createCustomSharePermissionViaAPI(t, tenant.adminClient, fx.repoID, "tags-updown", `{"upload":true,"download":true}`)
+	if status != http.StatusOK {
+		t.Fatalf("create custom permission: status=%d body=%s", status, body)
+	}
+	if status, body := createFileShareWithPermissionViaAPI(t, tenant.adminClient, fx.repoID, customEmail, permID); status != http.StatusOK {
+		t.Fatalf("share with custom permission: status=%d body=%s", status, body)
+	}
+	fx.expectReads(t, "custom permission", customMember, http.StatusOK)
+	fx.expectWritesRefused(t, "custom permission", customMember, http.StatusForbidden)
 
 	if status, body := createFileShareViaAPI(t, tenant.adminClient, fx.repoID, memberEmail); status != http.StatusOK {
 		t.Fatalf("share library read-only: status=%d body=%s", status, body)
@@ -103,7 +124,7 @@ func TestTagRoutesRequireLibraryAccess(t *testing.T) {
 		{"read-only repo token", readToken},
 	} {
 		fx.expectReads(t, reader.name, reader.client, http.StatusOK)
-		fx.expectWritesRefused(t, reader.name, reader.client)
+		fx.expectWritesRefused(t, reader.name, reader.client, http.StatusForbidden)
 	}
 	fx.assertIntact(t, tenant.client)
 

@@ -444,7 +444,8 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
 - `TestLibraryProjectionRegression_ReconcilePendingStorageCountersAfterSoftDelete`
   exceeded its 5 s wait for an asynchronous projection in one full run, then passed 6/6
   on both #345 and `main`. The same failure is recorded in
-  [E1-15D](./E1-15D-POST-D-CONTRACT-DECISION.md).
+  [E1-15D](./E1-15D-POST-D-CONTRACT-DECISION.md). It failed again on 2026-12-24 in one of
+  two full runs of #346, with other suites running on the same host.
 - `internal/api` failed in 2 of 4 first runs and then passed 6/6 on both versions. The one
   failure identified was `TestSyncBlockDownloadAdmissionIdleTimeoutBoundsStalledReaderOpen`,
   which depends on an 80 ms idle timeout. The cause of the other was not recorded. It also
@@ -12923,8 +12924,72 @@ tagged files, and create, change or delete tags. File contents were not exposed.
 
 **Resolution:** `requireTagAccess` runs on every tag route. Reads need read access
 to the library; writes need write access and the `modify` flag. It also applies the
-API key scope and the repo API token's library and permission.
-`TestTagRoutesRequireLibraryAccess` failed before and passes after.
+API key scope and the repo API token's library and permission. A library of another
+organization answers `404`, like one that does not exist. The web UI hides the
+controls that change tags from users who cannot use them.
+`TestTagRoutesRequireLibraryAccess` and `tag-controls-permission.test.js` failed
+before and pass after.
+
+### ISSUE-TAG-ID-ALLOCATION-RACE-01: Tags created at the same time overwrite each other
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — loses tags that were confirmed as created; file contents are not affected)
+**Affected**: `createRepoTag` (`internal/api/v2/write_helpers.go`)
+
+It reads `next_tag_id`, writes it back plus one and inserts the tag, without a
+compare-and-set. Ten simultaneous creations in one library all answered `200` and left
+two tags. Files tagged with an overwritten tag show the other one's name.
+
+Any read error is also treated as "no counter yet": the counter goes back to 2 and the
+new tag takes ID 1, over the library's first tag. Read in the code, not reproduced.
+
+**Fix direction:** reserve the ID with a conditional write, as `reserveNextFileTagID`
+already does, and return an error when the read fails for any reason other than not found.
+
+### ISSUE-TAG-REPEAT-ADD-COUNTER-01: Adding the same tag twice to a file counts it twice
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — wrong counts and a leftover row; file contents are not affected)
+**Affected**: `AddFileTag`, `addFileTag` (`internal/api/v2/tags.go`, `write_helpers.go`)
+
+The second request gets a new `file_tag_id`, replaces the row in `file_tags` and adds
+one to the counter, but the first row stays in `file_tags_by_id`. The tag shows two
+files instead of one. Removing the first ID then removes the tag from the file and
+leaves the second row behind.
+
+**Fix direction:** return the existing association instead of creating another one.
+
+### ISSUE-TAG-UPDATE-CREATES-ROW-01: Updating a tag that does not exist creates it
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — a later tag can take the same ID and overwrite it)
+**Affected**: `UpdateRepoTag`, `updateRepoTag` (`internal/api/v2/tags.go`, `write_helpers.go`)
+
+A Cassandra `UPDATE` inserts the row when it is missing. The route answers `200`, the tag
+appears in the list, and the ID counter does not know about it. The same happens when
+one user edits a tag that another has just deleted.
+
+**Fix direction:** update only an existing row and answer `404` otherwise.
+
+### ISSUE-TAG-MISSING-PATH-01: A path that does not exist can be tagged
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Low (P3 — wrong count; the web UI does not send such a request)
+**Affected**: `AddFileTag` (`internal/api/v2/tags.go`)
+
+The route does not check the path. The tag's count goes up while its file list, which
+skips missing files, stays the same. **Fix direction:** answer `404` when the path is not
+in the current version of the library.
+
+### ISSUE-TAG-IMPORT-NO-ROUTE-01: "Import tags" calls a route the server does not have
+
+**Status**: 🔴 Open — found 2026-12-24 reading the code; pre-existing
+**Severity**: Low (P3 — the action always fails, with a visible error)
+**Affected**: `tag-list-footer.js` in the web UI; `RegisterTagRoutes` (`internal/api/v2/tags.go`)
+
+The web client sends `PUT /repos/:repo_id/repo-tags/` with a list of tags. The server only
+registers `GET` and `POST` there. **Fix direction:** add the route after
+`ISSUE-TAG-ID-ALLOCATION-RACE-01`, or hide the option.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 

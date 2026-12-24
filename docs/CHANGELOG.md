@@ -13,7 +13,8 @@ Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mecha
 Tag routes only required authentication, so a user of another organization with a
 library's ID could read its tags and tagged file names and change its tags. Reads
 now need read access to the library and writes need write access, with the API key's
-scope and the repo API token's library applied to both. Closes
+scope and the repo API token's library applied to both. The web UI no longer offers
+to change tags to users who cannot. Closes
 `ISSUE-TAG-ROUTES-NO-AUTHORITY-01`.
 
 ## 2026-12-23 — Public links upload only to their own folder (PR #349)

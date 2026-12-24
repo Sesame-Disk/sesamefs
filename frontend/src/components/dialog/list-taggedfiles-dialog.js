@@ -14,6 +14,7 @@ const propTypes = {
   onClose: PropTypes.func.isRequired,
   updateUsedRepoTags: PropTypes.func,
   onFileTagChanged: PropTypes.func,
+  canModifyTags: PropTypes.bool,
   shareLinkToken: PropTypes.string,
   enableFileDownload: PropTypes.bool
 };
@@ -102,6 +103,7 @@ class ListTaggedFilesDialog extends React.Component {
                         repoID={this.props.repoID}
                         taggedFile={taggedFile}
                         onDeleteTaggedFile={this.onDeleteTaggedFile}
+                        canModifyTags={this.props.canModifyTags}
                         shareLinkToken={this.props.shareLinkToken}
                         enableFileDownload={this.props.enableFileDownload}
                       />
@@ -128,6 +130,7 @@ const TaggedFilePropTypes = {
   repoID: PropTypes.string.isRequired,
   taggedFile: PropTypes.object,
   onDeleteTaggedFile: PropTypes.func.isRequired,
+  canModifyTags: PropTypes.bool,
   shareLinkToken: PropTypes.string,
   enableFileDownload: PropTypes.bool
 };
@@ -159,7 +162,7 @@ class TaggedFile extends React.Component {
   };
 
   render() {
-    const { taggedFile, shareLinkToken, enableFileDownload } = this.props;
+    const { taggedFile, canModifyTags, shareLinkToken, enableFileDownload } = this.props;
 
     let path = taggedFile.parent_path ? Utils.joinPath(taggedFile.parent_path, taggedFile.filename) : '';
     let href = shareLinkToken ?
@@ -182,7 +185,7 @@ class TaggedFile extends React.Component {
           </Fragment>
         }
         <td>
-          {!shareLinkToken &&
+          {(!shareLinkToken && canModifyTags) &&
             <a href="#" role="button" aria-label={gettext('Delete')} title={gettext('Delete')} className={`action-icon sf2-icon-x3${this.state.active ? '' : ' invisible'}`} onClick={this.deleteFile}></a>
           }
           {(shareLinkToken && enableFileDownload) &&

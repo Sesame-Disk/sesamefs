@@ -63,6 +63,7 @@ class DirListView extends React.Component {
         {this.props.isRepoInfoBarShow && (
           <RepoInfoBar
             repoID={this.props.repoID}
+            userPerm={this.props.userPerm}
             currentPath={this.props.path}
             usedRepoTags={this.props.usedRepoTags}
             updateUsedRepoTags={this.props.updateUsedRepoTags}

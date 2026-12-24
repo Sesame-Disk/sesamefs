@@ -22,7 +22,8 @@ No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 ## In review: library access on tags (2026-12-24, PR #346)
 
 Tag routes require library read or write access instead of only a login. Compatibility:
-members with read-only access can no longer change tags. First half of
+members with read-only access can no longer change tags, and the web UI hides those
+controls from them. Five older tag defects found by the audit are registered as open. First half of
 [pilot phase 1, item 8](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
 No gate closes; PRE-GC/A1 OPEN, GC OFF.
 

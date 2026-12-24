@@ -461,7 +461,7 @@ class MarkdownEditor extends React.Component {
               mathJaxSource={mediaUrl + 'js/mathjax/tex-svg.js'}
               isSupportInsertSeafileImage={true}
             >
-              <DetailListView fileInfo={fileInfo} fileTagList={fileTagList} onFileTagChanged={this.onFileTagChanged} />
+              <DetailListView fileInfo={fileInfo} fileTagList={fileTagList} onFileTagChanged={this.onFileTagChanged} canModifyTags={!this.state.readOnly} />
             </SeafileMarkdownEditor>
           )}
           {isLocked && (

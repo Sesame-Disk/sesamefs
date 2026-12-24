@@ -68,11 +68,8 @@ func (h *TagHandler) requireTagAccess(required middleware.LibraryPermission) gin
 			return
 		}
 		repoID := repoUUID.String()
-		if required == middleware.PermissionRW && !h.ensureLiveLibraryByID(c, repoID) {
-			c.Abort()
-			return
-		}
-		allowed, err := h.permMiddleware.HasLibraryAccessCtx(c, c.GetString("org_id"), c.GetString("user_id"), repoID, required)
+		orgID := c.GetString("org_id")
+		allowed, err := h.permMiddleware.HasLibraryAccessCtx(c, orgID, c.GetString("user_id"), repoID, required)
 		if err != nil {
 			log.Printf("[tags] Failed to check permissions for library %s: %v", repoID, err)
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
@@ -82,6 +79,12 @@ func (h *TagHandler) requireTagAccess(required middleware.LibraryPermission) gin
 			allowed = h.permMiddleware.RequirePermFlagForRepo(c, repoID, "modify")
 		}
 		if !allowed {
+			// Scoped to the caller's organization, so another organization's
+			// library looks the same as one that does not exist.
+			if respondIfLibraryMissing(c, h.db.Session(), orgID, repoID) {
+				c.Abort()
+				return
+			}
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "you do not have permission to access tags in this library"})
 			return
 		}

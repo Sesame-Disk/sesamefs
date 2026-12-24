@@ -213,7 +213,9 @@ unless an ordinary user can lose data. Otherwise phase 1 keeps waiting.
 
 ## Fix along the way
 
-`ISSUE-TAG-CLEANUP-COUNTER-BATCH-01`, `ISSUE-DEFAULT-REPO-01` (a new user sees no library),
+`ISSUE-TAG-CLEANUP-COUNTER-BATCH-01`, the other open tag issues in
+[KNOWN_ISSUES](./KNOWN_ISSUES.md#issue-tag-id-allocation-race-01-tags-created-at-the-same-time-overwrite-each-other)
+(one PR; `ISSUE-TAG-ID-ALLOCATION-RACE-01` first), `ISSUE-DEFAULT-REPO-01` (a new user sees no library),
 `ISSUE-FRONTEND-SECURITY-HEADERS-01`, `ISSUE-DEPLOY-CENTRAL-NGINX-REFERENCE-01`,
 `ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01`, `ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01`, six
 reachable `excelize` advisories without a tagged fix.
