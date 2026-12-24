@@ -55,6 +55,7 @@ class LibContentView extends React.Component {
       isUploadDecryptDialogShow: false,
       isGroupOwnedRepo: false,
       userPerm: '',
+      canModifyTags: false,
       selectedDirentList: [],
       fileTags: [],
       repoTags: [],
@@ -395,13 +396,14 @@ class LibContentView extends React.Component {
     let repoID = this.props.repoID;
     if (path === '/') {
       seafileAPI.listDir(repoID, '/').then(res => {
-        const { dirent_list, user_perm } = res.data;
+        const { dirent_list, user_perm, can_modify_tags } = res.data;
         let tree = this.state.treeData;
         this.addResponseListToNode(dirent_list, tree.root);
         this.setState({
           isTreeDataLoading: false,
           treeData: tree,
           userPerm: user_perm,
+          canModifyTags: can_modify_tags,
         });
       }).catch(() => {
         this.setState({ isTreeDataLoading: false });
@@ -508,6 +510,7 @@ class LibContentView extends React.Component {
       this.setState({
         pathExist: true,
         userPerm: res.data.user_perm,
+        canModifyTags: res.data.can_modify_tags,
         isDirentListLoading: false,
         direntList: Utils.sortDirents(direntList, this.state.sortBy, this.state.sortOrder),
         dirID: res.data.dir_id,
@@ -1718,7 +1721,7 @@ class LibContentView extends React.Component {
       path = Utils.getDirName(path);
     }
     seafileAPI.listDir(repoID, path, { with_parents: true }).then(res => {
-      const { dirent_list: direntList, user_perm } = res.data;
+      const { dirent_list: direntList, user_perm, can_modify_tags } = res.data;
       let results = {};
       for (let i = 0; i < direntList.length; i++) {
         let object = direntList[i];
@@ -1739,6 +1742,7 @@ class LibContentView extends React.Component {
         isTreeDataLoading: false,
         treeData: tree,
         userPerm: user_perm,
+        canModifyTags: can_modify_tags,
       });
     }).catch(() => {
       this.setState({ isLoadFailed: true });
@@ -2246,6 +2250,7 @@ class LibContentView extends React.Component {
             repoID={this.props.repoID}
             enableDirPrivateShare={enableDirPrivateShare}
             userPerm={userPerm}
+            canModifyTags={this.state.canModifyTags}
             isGroupOwnedRepo={this.state.isGroupOwnedRepo}
             onTabNavClick={this.props.onTabNavClick}
             onMainNavBarClick={this.onMainNavBarClick}

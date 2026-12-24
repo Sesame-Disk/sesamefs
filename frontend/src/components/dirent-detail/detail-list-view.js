@@ -124,7 +124,7 @@ class DetailListView extends React.Component {
             <th>{gettext('Tags')}</th>
             <td>
               <FileTagList fileTagList={this.props.fileTagList} />
-              {Utils.canModifyTags(direntDetail.permission) &&
+              {direntDetail.can_modify_tags &&
                 <span onClick={this.onEditFileTagToggle} id={this.tagListTitleID}><Icon symbol='tag' /></span>
               }
             </td>

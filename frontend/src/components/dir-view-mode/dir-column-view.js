@@ -11,6 +11,7 @@ const propTypes = {
   currentRepoInfo: PropTypes.object.isRequired,
   enableDirPrivateShare: PropTypes.bool.isRequired,
   userPerm: PropTypes.string,
+  canModifyTags: PropTypes.bool,
   isGroupOwnedRepo: PropTypes.bool.isRequired,
   // tree
   isTreeDataLoading: PropTypes.bool.isRequired,
@@ -192,6 +193,7 @@ class DirColumnView extends React.Component {
               currentRepoInfo={this.props.currentRepoInfo}
               isGroupOwnedRepo={this.props.isGroupOwnedRepo}
               userPerm={this.props.userPerm}
+              canModifyTags={this.props.canModifyTags}
               enableDirPrivateShare={this.props.enableDirPrivateShare}
               isRepoInfoBarShow={this.props.isRepoInfoBarShow}
               usedRepoTags={this.props.usedRepoTags}

@@ -589,7 +589,7 @@ retained and the deferred-orphan retry lifecycle is not implemented.
 
 | Endpoint | Method | Status | Description |
 |----------|--------|--------|-------------|
-| `/api/v2.1/repos/:id/repo-tags/` | GET/POST | ✅ | Manage repo tags |
+| `/api/v2.1/repos/:id/repo-tags/` | GET/POST | ✅ | Manage repo tags. `can_modify_tags` in `GET /api/v2.1/repos/:id/dir/` and in `file/detail/` says whether the caller may change them |
 | `/api/v2.1/repos/:id/file-tags/` | GET/POST/DELETE | ✅ | Tag files |
 
 ### Batch Operations

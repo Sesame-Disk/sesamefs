@@ -5,6 +5,7 @@ package integration
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +75,21 @@ func (fx tagFixture) assertIntact(t *testing.T, owner *testClient) {
 	}
 }
 
+// expectCanModifyTags checks the flag that the web UI uses to offer tag changes.
+func (fx tagFixture) expectCanModifyTags(t *testing.T, label string, client *testClient, want bool) {
+	t.Helper()
+	for _, path := range []string{"/api/v2.1/repos/" + fx.repoID + "/dir/?p=/", "/api2/repos/" + fx.repoID + "/file/detail/?p=/keep.txt"} {
+		resp := client.Get(t, path)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s GET %s: status=%d body=%s", label, path, resp.StatusCode, responseBody(t, resp))
+			continue
+		}
+		if got := responseJSON(t, resp)["can_modify_tags"]; got != want {
+			t.Errorf("%s GET %s: can_modify_tags=%v, want %t", label, path, got, want)
+		}
+	}
+}
+
 func TestTagRoutesRequireLibraryAccess(t *testing.T) {
 	tenant := provisionIsolatedTenant(t, "tag-authority")
 	stamp := time.Now().UnixNano()
@@ -114,6 +130,7 @@ func TestTagRoutesRequireLibraryAccess(t *testing.T) {
 	}
 	fx.expectReads(t, "custom permission", customMember, http.StatusOK)
 	fx.expectWritesRefused(t, "custom permission", customMember, http.StatusForbidden)
+	fx.expectCanModifyTags(t, "custom permission", customMember, false)
 
 	if status, body := createFileShareViaAPI(t, tenant.adminClient, fx.repoID, memberEmail); status != http.StatusOK {
 		t.Fatalf("share library read-only: status=%d body=%s", status, body)
@@ -125,12 +142,25 @@ func TestTagRoutesRequireLibraryAccess(t *testing.T) {
 	} {
 		fx.expectReads(t, reader.name, reader.client, http.StatusOK)
 		fx.expectWritesRefused(t, reader.name, reader.client, http.StatusForbidden)
+		fx.expectCanModifyTags(t, reader.name, reader.client, false)
 	}
 	fx.assertIntact(t, tenant.client)
+
+	// A group share adds "modify" to the member's own custom permission.
+	updateAdminOrganization(t, tenant.orgID, map[string]interface{}{"plan": "pro", "quota_policy": "soft"})
+	groupID := createGroupForRegressionTest(t, tenant.adminClient, fmt.Sprintf("tags-group-%d", stamp))
+	assertStatus(t, "add group member", tenant.adminClient.PostForm(t, "/api/v2.1/groups/"+groupID+"/members/", url.Values{"email": {customEmail}}), http.StatusOK)
+	assertStatus(t, "share with group", tenant.adminClient.PutJSON(t, "/api2/repos/"+fx.repoID+"/dir/shared_items/?p=/", map[string]interface{}{
+		"share_type": "group", "group_id": []string{groupID}, "permission": "cloud-edit",
+	}), http.StatusOK)
+	fx.expectCanModifyTags(t, "custom permission plus group", customMember, true)
+	assertStatus(t, "custom permission plus group update", customMember.PutJSON(t, fmt.Sprintf("%s%d/", fx.repoTags, fx.tagID), map[string]string{"name": "grouped", "color": "#112233"}), http.StatusOK)
 
 	if status, body := updateFileShareViaAPI(t, tenant.adminClient, fx.repoID, memberEmail); status != http.StatusOK {
 		t.Fatalf("share library read-write: status=%d body=%s", status, body)
 	}
+	fx.expectCanModifyTags(t, "write member", member, true)
+	fx.expectCanModifyTags(t, "owner", tenant.client, true)
 	assertStatus(t, "write member update", member.PutJSON(t, fmt.Sprintf("%s%d/", fx.repoTags, fx.tagID), map[string]string{"name": "renamed", "color": "#445566"}), http.StatusOK)
 	assertStatus(t, "write member untag", member.Delete(t, fmt.Sprintf("%s%d/", fx.fileTags, fx.fileTagID)), http.StatusOK)
 	assertStatus(t, "owner delete tag", tenant.client.Delete(t, fmt.Sprintf("%s%d/", fx.repoTags, fx.tagID)), http.StatusOK)

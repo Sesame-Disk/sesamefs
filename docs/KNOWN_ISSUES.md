@@ -12925,8 +12925,9 @@ tagged files, and create, change or delete tags. File contents were not exposed.
 **Resolution:** `requireTagAccess` runs on every tag route. Reads need read access
 to the library; writes need write access and the `modify` flag. It also applies the
 API key scope and the repo API token's library and permission. A library of another
-organization answers `404`, like one that does not exist. The web UI hides the
-controls that change tags from users who cannot use them.
+organization, or one in the trash, answers `404`, like one that does not exist. The
+directory listing and the file details return `can_modify_tags`, computed by the same
+check, and the web UI shows the controls that change tags only when it is true.
 `TestTagRoutesRequireLibraryAccess` and `tag-controls-permission.test.js` failed
 before and pass after.
 
@@ -12990,6 +12991,32 @@ in the current version of the library.
 The web client sends `PUT /repos/:repo_id/repo-tags/` with a list of tags. The server only
 registers `GET` and `POST` there. **Fix direction:** add the route after
 `ISSUE-TAG-ID-ALLOCATION-RACE-01`, or hide the option.
+
+### ISSUE-UI-SINGLE-SHARE-PERMISSION-01: The web UI hides actions that a user's combined shares allow
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced for tags; pre-existing
+**Severity**: Medium (P2 — permitted actions missing from the web UI; no access is opened)
+**Affected**: `GetLibraryPermissionRaw` (`internal/middleware/permissions.go`) and the `permission` and `user_perm` fields it fills
+
+When a library reaches a user through more than one share, the server allows what any of
+them allows (`GetLibraryPermissionWithFlags`). The web UI receives only one: the highest
+level, or the first one read when two are equal. A custom permission to upload and
+download counts as high as `rw`, so it can hide a group's `cloud-edit` or `rw`, and the
+UI then leaves out actions such as rename or delete. The tag controls no longer depend
+on this: they use `can_modify_tags` (PR #346).
+
+**Fix direction:** send the combined flags to the UI, or return `rw` when together they
+grant everything. Until then, avoid giving one user two different shares of a library.
+
+### ISSUE-REPO-TOKEN-UPPERCASE-ID-01: A repo API token is refused when the library ID is in uppercase
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Low (P3 — refuses a valid request; no access is opened)
+**Affected**: the repo API token branches of the authentication middleware (`internal/api/server.go`)
+
+They compare the ID in the URL with the token's as text, so the token gets `403` with an
+uppercase ID and `200` with the same one in lowercase. User credentials accept both.
+SesameFS returns IDs in lowercase. **Fix direction:** parse both IDs before comparing.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 

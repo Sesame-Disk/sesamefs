@@ -21,6 +21,7 @@ const propTypes = {
   onRenameNode: PropTypes.func.isRequired,
   isGroupOwnedRepo: PropTypes.bool.isRequired,
   userPerm: PropTypes.string,
+  canModifyTags: PropTypes.bool,
   isRepoInfoBarShow: PropTypes.bool.isRequired,
   isDirentListLoading: PropTypes.bool.isRequired,
   isDirentDetailShow: PropTypes.bool.isRequired,
@@ -52,7 +53,7 @@ class DirGridView extends React.Component {
         {this.props.isRepoInfoBarShow && (
           <RepoInfoBar
             repoID={this.props.repoID}
-            userPerm={this.props.userPerm}
+            canModifyTags={this.props.canModifyTags}
             currentPath={this.props.path}
             usedRepoTags={this.props.usedRepoTags}
             updateUsedRepoTags={this.props.updateUsedRepoTags}

@@ -1695,14 +1695,6 @@ export const Utils = {
     return { isCustomPermission: false };
   },
 
-  // Mirrors the server: changing tags needs write access and the "modify" flag.
-  canModifyTags: function (userPerm) {
-    if (!userPerm) return false;
-    if (['rw', 'admin', 'cloud-edit'].includes(userPerm)) return true;
-    const { isCustomPermission, customPermission } = Utils.getUserPermission(userPerm);
-    return isCustomPermission && !!customPermission.permission.modify;
-  },
-
   // for a11y
   onKeyDown: function (e) {
     if (e.key === 'Enter' || e.key === 'Space') {

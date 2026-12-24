@@ -2,13 +2,12 @@ import React from 'react';
 import PropTypes from 'prop-types';
 import ModalPortal from './modal-portal';
 import ListTaggedFilesDialog from './dialog/list-taggedfiles-dialog';
-import { Utils } from '../utils/utils';
 
 import '../css/repo-info-bar.css';
 
 const propTypes = {
   repoID: PropTypes.string.isRequired,
-  userPerm: PropTypes.string,
+  canModifyTags: PropTypes.bool,
   usedRepoTags: PropTypes.array.isRequired,
   updateUsedRepoTags: PropTypes.func,
   onFileTagChanged: PropTypes.func,
@@ -69,7 +68,7 @@ class RepoInfoBar extends React.Component {
               toggleCancel={this.onListTaggedFiles}
               updateUsedRepoTags={this.props.updateUsedRepoTags}
               onFileTagChanged={this.props.onFileTagChanged}
-              canModifyTags={Utils.canModifyTags(this.props.userPerm)}
+              canModifyTags={this.props.canModifyTags}
               shareLinkToken={this.props.shareLinkToken}
               enableFileDownload={this.props.enableFileDownload}
             />
