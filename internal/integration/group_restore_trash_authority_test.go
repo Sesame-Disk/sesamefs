@@ -105,28 +105,37 @@ func TestGroupMutationsRequireReadWriteScope(t *testing.T) {
 	// The fixture cleanup deletes the group with the same read-write key.
 }
 
-// Anyone can create a group and administer it, so that role alone must not
-// reach libraries that have nothing to do with the group.
-func TestGroupAdminDeletesOnlyLibrariesOfTheGroup(t *testing.T) {
+// Anyone can create a group and administer it, and write access to a library is
+// not ownership, so neither lets a user trash someone else's library.
+func TestGroupLibraryDeleteRequiresLibraryOwner(t *testing.T) {
 	stamp := time.Now().UnixNano()
 	groupID := createGroupForRegressionTest(t, userClient, fmt.Sprintf("inttest-group-delete-%d", stamp))
 	repoID := createTestLibrary(t, adminClient, fmt.Sprintf("inttest-group-delete-%d", stamp))
-	groupLibrary := "/api/v2.1/groups/" + groupID + "/group-owned-libraries/" + repoID + "/"
+	groupLibraries := "/api/v2.1/groups/" + groupID + "/group-owned-libraries/"
 	sharedItems := "/api2/repos/" + repoID + "/dir/shared_items/?p=/"
+	refused := func(label string) {
+		t.Helper()
+		assertStatus(t, label, userClient.Delete(t, groupLibraries+repoID+"/"), http.StatusForbidden)
+		assertStatus(t, label+": library survives", adminClient.Get(t, "/api2/repos/"+repoID+"/"), http.StatusOK)
+	}
 
-	assertStatus(t, "unrelated library", userClient.Delete(t, groupLibrary), http.StatusForbidden)
-	assertStatus(t, "library survives", adminClient.Get(t, "/api2/repos/"+repoID+"/"), http.StatusOK)
-
-	assertStatus(t, "share read-only with the group", adminClient.PutJSON(t, sharedItems, map[string]interface{}{
-		"share_type": "group", "group_id": []string{groupID}, "permission": "r",
+	refused("unrelated library")
+	assertStatus(t, "share read-write with the user", adminClient.PutJSON(t, sharedItems, map[string]interface{}{
+		"share_type": "user", "username": []string{defaultUserEmail}, "permission": "rw",
 	}), http.StatusOK)
-	assertStatus(t, "library shared read-only", userClient.Delete(t, groupLibrary), http.StatusForbidden)
-	assertStatus(t, "read-only shared library survives", adminClient.Get(t, "/api2/repos/"+repoID+"/"), http.StatusOK)
+	refused("library shared read-write with the group admin")
+	assertStatus(t, "share read-write with the group", adminClient.PutJSON(t, sharedItems, map[string]interface{}{
+		"share_type": "group", "group_id": []string{groupID}, "permission": "rw",
+	}), http.StatusOK)
+	refused("library shared read-write with the group")
 
-	assertStatus(t, "share read-write with the group", adminClient.PostJSON(t,
-		sharedItems+"&share_type=group&group_id="+groupID, map[string]string{"permission": "rw"}), http.StatusOK)
-	assertStatus(t, "library of the group", userClient.Delete(t, groupLibrary), http.StatusOK)
-	assertStatus(t, "library is in the trash", adminClient.Get(t, "/api2/repos/"+repoID+"/"), http.StatusNotFound)
+	created := userClient.PostJSON(t, groupLibraries, map[string]string{"name": fmt.Sprintf("inttest-group-own-%d", stamp)})
+	if created.StatusCode != http.StatusOK {
+		t.Fatalf("create group library: status=%d body=%s", created.StatusCode, responseBody(t, created))
+	}
+	ownID, _ := responseJSON(t, created)["repo_id"].(string)
+	assertStatus(t, "owner deletes", userClient.Delete(t, groupLibraries+ownID+"/"), http.StatusOK)
+	assertStatus(t, "library is in the trash", userClient.Get(t, "/api2/repos/"+ownID+"/"), http.StatusNotFound)
 }
 
 func TestDeletedLibraryOfAnotherUserRequiresAdminScope(t *testing.T) {

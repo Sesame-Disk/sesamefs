@@ -1073,23 +1073,9 @@ func (h *GroupHandler) CreateGroupOwnedLibrary(c *gin.Context) {
 	})
 }
 
-// groupHasWritableLibrary reports whether the library is shared read-write with
-// the group. Group-owned libraries are created with exactly that share.
-func groupHasWritableLibrary(db interface{ Session() *gocql.Session }, orgID, groupID, libraryID string) (bool, error) {
-	iter := db.Session().Query(`
-		SELECT org_id, shared_to, shared_to_type, permission FROM shares WHERE library_id = ?
-	`, libraryID).Iter()
-	var shareOrgID, sharedTo, sharedToType, permission string
-	found := false
-	for iter.Scan(&shareOrgID, &sharedTo, &sharedToType, &permission) {
-		if shareOrgID == orgID && sharedToType == "group" && sharedTo == groupID && permission == "rw" {
-			found = true
-		}
-	}
-	return found, iter.Close()
-}
-
-// DeleteGroupOwnedLibrary soft-deletes a group-owned library.
+// DeleteGroupOwnedLibrary soft-deletes a library, for its owner only. A group
+// role is not enough: the schema does not tell a library created for the group
+// from one that its owner only shared with it.
 // DELETE /api/v2.1/groups/:group_id/group-owned-libraries/:library_id/
 func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 	groupID := c.Param("group_id")
@@ -1097,8 +1083,7 @@ func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 	userID := c.GetString("user_id")
 	orgID := c.GetString("org_id")
 
-	groupUUID, err := uuid.Parse(groupID)
-	if err != nil {
+	if _, err := uuid.Parse(groupID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid group_id"})
 		return
 	}
@@ -1110,25 +1095,6 @@ func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 
 	if !requireLibraryOwnerCredential(c, apikeys.ScopeReadWrite) {
 		return
-	}
-
-	// Check if caller is an owner or admin of the group
-	var role string
-	isGroupAdmin := false
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userID).Scan(&role); err == nil && (role == "owner" || role == "admin") {
-		isGroupAdmin = true
-	}
-	// Anyone can create a group and administer it, so the role only counts for
-	// libraries the group itself can write to.
-	if isGroupAdmin {
-		isGroupAdmin, err = groupHasWritableLibrary(h.db, orgID, groupUUID.String(), repoID)
-		if err != nil {
-			log.Printf("[DeleteGroupOwnedLibrary] Failed to read shares of library %s: %v", repoID, err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
-			return
-		}
 	}
 
 	// Check library exists and is not already deleted; also get owner_id
@@ -1145,9 +1111,8 @@ func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 		return
 	}
 
-	// Allow group owner/admin OR the library owner
-	if !isGroupAdmin && libOwnerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
+	if libOwnerID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only library owner can delete the library"})
 		return
 	}
 

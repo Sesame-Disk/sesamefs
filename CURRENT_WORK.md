@@ -21,7 +21,7 @@ No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
 ## In review: group, trash and restore-job limits (2026-12-24, PR #347)
 
-Group library delete only reaches libraries of that group; group changes require a
+Group library delete is limited to the library owner; group changes require a
 `read-write` key, another user's trash an `admin` key, and restore jobs library access.
 Second half of [pilot phase 1, item 8](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
 No gate closes; PRE-GC/A1 OPEN, GC OFF.

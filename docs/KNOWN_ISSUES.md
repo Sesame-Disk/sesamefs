@@ -13019,7 +13019,7 @@ They compare the ID in the URL with the token's as text, so the token gets `403`
 uppercase ID and `200` with the same one in lowercase. User credentials accept both.
 SesameFS returns IDs in lowercase. **Fix direction:** parse both IDs before comparing.
 
-### ISSUE-GROUP-LIBRARY-DELETE-NO-AUTHORITY-01: Group library delete reached unrelated libraries
+### ISSUE-GROUP-LIBRARY-DELETE-NO-AUTHORITY-01: Group library delete reached other people's libraries
 
 **Status**: ✅ Resolved 2026-12-24 in PR #347 — found 2026-12-22; pre-existing
 **Severity**: High (P1 — any user can trash any library of the organization)
@@ -13029,11 +13029,12 @@ The handler checked that the caller administers the group, not that the library 
 anything to do with it. Any user who can create a group could move any library of
 the organization to the trash, given its ID.
 
-**Resolution:** the group role counts only when the library is shared `rw` with that
-group, which is how group-owned libraries are created. The library owner can still
-delete it. The schema does not mark group-owned libraries, so a group admin can also
-delete a library that its owner shared `rw` with the group.
-`TestGroupAdminDeletesOnlyLibrariesOfTheGroup` failed before and passes after.
+**Resolution:** only the library's owner can delete it through this route, as in the
+normal delete. A first version also accepted group admins when the library was shared
+`rw` with the group; the #347 audit showed that this still reached libraries that their
+owner had only shared. The schema does not mark group-owned libraries, so a group admin
+cannot delete one that somebody else created: its creator or an organization admin can.
+`TestGroupLibraryDeleteRequiresLibraryOwner` failed before and passes after.
 
 ### ISSUE-APIKEY-GROUP-MUTATION-SCOPE-01: Group mutations ignored the credential
 
@@ -13078,6 +13079,57 @@ organization was affected. The jobs are placeholders that nothing processes yet.
 lookups need read access; the list shows only libraries the caller can read. Scope
 and repo-token limits apply. Unknown libraries get the same `403`.
 `TestRestoreJobRoutesRequireLibraryAccess` failed before and passes after.
+
+### ISSUE-GROUP-ADMIN-GRANTS-OWNER-ROLE-01: A group admin can add a member as owner
+
+**Status**: 🔴 Open — found 2026-12-24 in the #347 audit; reproduced; pre-existing
+**Severity**: High (P1 — a group admin grants more authority than they have)
+**Affected**: `GroupHandler.AddGroupMember` (`internal/api/v2/groups.go`)
+
+The route stores the `role` in the request without checking it. A group admin can add
+another user as `owner`, who can then transfer or delete the group. Changing the role of
+an existing member is reserved to the owner.
+
+**Fix direction:** accept only `member` and `admin`, and `admin` only from the owner.
+
+### ISSUE-GROUP-MEMBERS-LIST-NO-AUTHORITY-01: Group members can be listed from outside the group
+
+**Status**: 🔴 Open — found 2026-12-24 in the #347 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — metadata disclosure across organizations)
+**Affected**: `GroupHandler.ListGroupMembers` (`internal/api/v2/groups.go`)
+
+The route checks neither the caller's membership nor the group's organization. With the
+group's ID, a user of another organization gets its members' IDs, roles and dates, with
+empty names and emails. A user of the same organization gets those too (read in the code).
+
+**Fix direction:** require membership, or organization administration, and look the group
+up in the caller's organization.
+
+### ISSUE-GROUP-MEMBER-OTHER-ORG-01: Users of another organization can be added to a group
+
+**Status**: 🔴 Open — found 2026-12-24 in the #347 audit; reproduced for adding one member; pre-existing
+**Severity**: Medium (P2 — confirms that an account exists, and leaves a wrong member; no library access was obtained)
+**Affected**: `AddGroupMember`, `BulkAddGroupMembers`, `ImportGroupMembersViaFile` and the transfer in `UpdateGroup` (`internal/api/v2/groups.go`)
+
+They look the email up across all organizations. The added user appears in the group but
+does not see it and could not open its libraries. A transfer would leave the group
+with an owner who cannot manage it (read in the code).
+
+**Fix direction:** resolve the email within the caller's organization, and answer as for
+an unknown user otherwise.
+
+### ISSUE-GROUP-ROLE-CHANGE-UNCHECKED-01: Changing a role can add a member or remove the last owner
+
+**Status**: 🔴 Open — found 2026-12-24 in the #347 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — a group can be left without an owner)
+**Affected**: `GroupHandler.SetGroupAdmin` (`internal/api/v2/groups.go`)
+
+Only the owner can call it, but it does not read the target's current role. A user who is
+not a member becomes one, without a joining date. The owner can also change their own
+role and become a plain member, and then nobody can transfer or delete the group from it.
+
+**Fix direction:** answer `404` for a non-member and refuse to change the owner's role;
+ownership changes only through a transfer.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 

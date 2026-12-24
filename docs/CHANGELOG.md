@@ -11,7 +11,7 @@ Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mecha
 ## 2026-12-24 — Limit group, trash and restore-job routes (PR #347)
 
 Any group admin could move any library of the organization to the trash through the
-group library route; the library must now belong to that group. Group and member
+group library route; only the library owner can use it now. Group and member
 changes require a `read-write` key, restoring or purging another user's trashed
 library requires an `admin` key, and cold-storage restore jobs require access to the
 library. Closes `ISSUE-GROUP-LIBRARY-DELETE-NO-AUTHORITY-01`,
