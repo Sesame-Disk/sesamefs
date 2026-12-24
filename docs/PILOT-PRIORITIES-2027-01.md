@@ -1,20 +1,25 @@
 # Pilot Priorities — January 2027
 
-**Date:** 2026-12-22. **Code:** `main@102c7cbad`.
+**Updated:** 2026-12-23, `main@134c6fa3f`. **First written:** 2026-12-22 on `main@102c7cbad`;
+the [evidence](#evidence-2026-12-22) is from that commit unless a date says otherwise.
 **Question:** what must close before real users put real data on SesameFS?
 
-This page orders the work. Status per issue stays in [KNOWN_ISSUES](./KNOWN_ISSUES.md), where
-every `ISSUE-…` below is described. It closes no issue and no gate: PRE-GC/A1 stay OPEN and
-`GC_ENABLED=false` stays on every replica.
+This page orders the work and collects what we know, for the whole team. Status per issue
+stays in [KNOWN_ISSUES](./KNOWN_ISSUES.md): search there for any `ISSUE-…` below. This page
+closes no issue and no gate: PRE-GC/A1 stay OPEN and `GC_ENABLED=false` stays on every replica.
+Background reading is in [related documents](#related-documents).
 
 ## Verdict
 
-**Not ready today, for either phase.** The main path works: login, upload, download, sharing,
-trash and desktop sync across three regions. But with the decisions below, five defects can
-lose a file, block a user or leave the data without a way back:
+**Not ready today, for either phase, and none of the eight items of phase 1 is closed.** The
+pull requests merged since the first version fixed access control, which mostly serves
+phase 2: [what changed](#what-changed-since-the-first-version).
+
+The main path works: login, upload, download, sharing, trash and desktop sync across three
+regions. But five defects can lose a file, block a user or leave the data without a way back:
 
 1. On one geographic domain, a web upload whose chunks reach two regions answers
-   `200 {"success":true}` and **the file does not exist**.
+   `200 {"success":true}` and **the file does not exist**. Reproduced again on 2026-12-23.
 2. Two people saving the same file from the desktop client leave the second one stuck: that
    client **stops syncing the whole library**.
 3. No backup or restore procedure exists. A drill on this code shows that one is feasible.
@@ -24,9 +29,12 @@ lose a file, block a user or leave the data without a way back:
 
 Items 1–4 block the internal phase. Item 5 and the authorization items block invited users.
 
+**Next step:** decide [D1](#d1-in-detail), because everything after it assumes the keyspaces
+will not be recreated again.
+
 ## Premises
 
-Maintainer decisions, 2026-12-22. They replace the "disposable pilot" of
+Maintainer decisions, 2026-12-22, and the upload flow, 2026-12-23. They replace the "disposable pilot" of
 [2026-11-06](./PROD-READINESS-VERIFICATION-20261106.md#maintainer-decisions-2026-11-06).
 
 | Decision | Consequence |
@@ -34,18 +42,87 @@ Maintainer decisions, 2026-12-22. They replace the "disposable pilot" of
 | Pilot data must survive | Backup and restore become a prerequisite. The first real upload freezes `001` |
 | Internal users first, then invited customers | Two closing lists. Invited users do not start until the second one closes |
 | Web and Seafile desktop from the first day | Mobile, SeaDrive and OnlyOffice are out of this list |
+| Large web uploads use [web block upload](#web-uploads-two-mechanisms) | It is off in production today and has its own closing list |
 | Three regions, one geographic domain | State held per process becomes a defect in normal use, not only with several backends |
 
 ## Decisions needed first
 
+**All six are pending.** The maintainer decides; the recommendation is a proposal.
+
 | # | Decision | Recommendation and trade-off |
 |---|---|---|
 | D1 | Rekey `libraries` to `((org_id, library_id))` ([option B](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08)) | **Do it before real data.** Afterwards it needs a new table and a data copy. It touches the HEAD path, so X1 evidence must be re-run, and the study's evidence list is still owed. If refused, record that concurrent writers of one organization in different regions will see failures |
-| D2 | Chunked uploads on one domain | **Never answer success without a file, and make the upload link name a regional host.** The alternative, shared chunk storage, has no regional hostname but is a larger change |
+| D2 | Uploads that still travel in chunks | **Never answer success without a file, whatever else is chosen**, and make the upload link name a regional host. The alternative, shared chunk storage, has no regional hostname but is a larger change. Block upload does not remove this decision: folders, encrypted libraries and public links [stay on chunks](#web-uploads-two-mechanisms) |
 | D3 | Desktop conflict on the same file | **Keep both versions: publish the second as a conflict copy**, after confirming the naming and behaviour the official client expects. Leaving `503` protects the content but blocks the user |
 | D4 | Recovery targets: how much data may be lost and how long a restore may take | Needed to size backup frequency. Daily is a starting proposal, not a measured need |
 | D5 | May an `rw` recipient reshare a library? (`ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01`) | **No**, unless the product wants it. It changes behaviour for existing sharers |
 | D6 | Deletion for invited customers while GC is off | **Tell them in writing** that deleted content stays in storage. Erasure needs PRE-GC/A1 or a separate procedure |
+
+### D1 in detail
+
+- **Problem.** Publishing a change to a library updates one row of `libraries` with a Cassandra
+  transaction (Paxos), which is serialized per partition. The partition is the organization, so
+  all libraries of a company wait for each other in every region
+  (`ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`).
+- **Effect.** With about 80 ms between regions and 5 s timeouts, uploads from three regions into
+  *different* libraries succeeded 24 and 31 times out of 36 in November. The rest
+  returned an error.
+- **Change.** One partition per library: `PRIMARY KEY ((org_id, library_id))`. The transactions on
+  the HEAD keep their text. The 12 reads of a whole organization need another path.
+- **Why now.** Cassandra cannot change a primary key. Today it means recreating empty keyspaces;
+  with real data it means a new table, rewritten statements and a data copy.
+- **What it does not fix.** The time of a single upload, or two regions writing to the *same*
+  library. Its effect on the failure rate has not been measured: measuring it is part of the work.
+- **Cost.** It touches the path that publishes files, so the X1 three-region suites must run again.
+
+Design, options and required evidence:
+[option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08).
+
+## Web uploads: two mechanisms
+
+| | Chunked upload (resumable.js) | Web block upload |
+|---|---|---|
+| Production today | **On, used for everything** | **Off** (`web_uploads.enable_web_block_upload: false`) |
+| How it works | 8 MiB chunks kept in the memory and temporary disk of one backend | 8 MiB blocks identified by their hash and stored directly in S3; the session is in Cassandra |
+| Used for | Everything the other one does not take. Files up to 8 MiB travel in one request and are not exposed to the loss | Only single files of **64 MB or more**, in unencrypted libraries, uploaded from the signed-in web |
+| Never used for | – | Folder uploads, encrypted libraries, public share and upload links |
+| Region change in the middle | **File lost, answers success**: 2 of 2 | File complete or a visible error: see below |
+
+**Turning block upload on is necessary but not enough.** Files between 8 and 64 MB, folders,
+encrypted libraries and public links would keep using chunks and could still be lost. The 64 MB
+limit is a default in the web client (`blockUploadThresholdMB`) that the server never sends, so
+no configuration lowers it.
+
+### Checked on three regions (2026-12-23, `main@134c6fa3f`)
+
+70 MB files. The session was created in one region, the blocks alternated between the three,
+and the commit was sent to a second region and then repeated in the third:
+
+| Case | Result |
+|---|---|
+| Block upload, no added latency | 3 of 3 complete, identical from the three regions; repeating the commit creates no second file |
+| Block upload, about 80 ms RTT | 3 of 4 complete. The fourth failed **with an error** (`401`, then `409`): one region had not yet received the session, nor the new library |
+| Same, commit sent right after the last block | `409` with the list of missing blocks in 2 of those 3; it passed when sent again. The web client handles that answer by uploading them again |
+| Chunked upload, 20 MB, no added latency | 2 of 2 lost, every chunk `200` |
+
+No block upload answered success without a file. The sample is small, it was driven by HTTP
+requests and not by the browser, and the [clock limit](#limits) of this host applies.
+
+### Before turning it on
+
+Tracked as `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`; the full checklist is in
+[WEB-BLOCK-UPLOAD](./WEB-BLOCK-UPLOAD.md#known-issues--deferred-debts-tracked--gated-by-the-flag-being-off-in-prod).
+
+1. **Abandoned uploads block the user.** Each one holds one of 8 places for 48 hours, so after 8
+   cancelled or failed large uploads that user gets `429` on the next. Seen in this test.
+2. **It can damage an existing folder or file** (`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`):
+   a commit with `replace` and a folder's name removes that folder, and a commit whose
+   destination is a file leaves that file unreadable. Reproduced on 2026-12-23. The web client
+   does not offer either request and the previous version stays in the history.
+3. **Make the 64 MB limit configurable** and lower it so that every eligible file above one
+   chunk uses blocks.
+4. **Test it in a real browser**: large file, cancel, retry, closed tab, region change.
+5. Recheck the `block id mapping conflict` diagnosis (item 20 of that list).
 
 ## Phase 1: before internal users
 
@@ -56,7 +133,7 @@ In this order. D1 comes first because it recreates the keyspaces.
 | 1 | D1, then freeze `001` (`ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`) | Option B merged with its evidence, or refused in writing; later changes go in `002+` | Docker: with about 80 ms RTT, 28 of 36 uploads from three regions to different libraries succeeded, 8 returned 500; see [limits](#limits) |
 | 2 | Backup and restore (`ISSUE-BACKUP-RESTORE-MISSING-01`) | Scheduled Cassandra and bucket backup stored outside the three hosts, secrets included; a restore from it on a clean environment; an alert when it fails | Docker: [drill](#backup-and-restore-drill) recovered 283 of 283 files. No script or runbook exists |
 | 3 | Login and desktop SSO state in Cassandra (`ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01`, `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`) | Both flows pass when started in one region and finished in another | Docker: web login `401 state not found`; the desktop client waits forever while its browser shows success |
-| 4 | Chunked uploads (`ISSUE-UPLOAD-CHUNK-MULTINODE-01`) | D2 done; no path answers success without a file | Docker: lost in 2 of 2 attempts, all three chunks `200`. The web client uses 8 MiB chunks, so larger files are exposed |
+| 4 | Web uploads (`ISSUE-UPLOAD-CHUNK-MULTINODE-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`) | No path answers success without a file; block upload is on with its [list](#before-turning-it-on) closed; D2 done for what stays on chunks | Docker: chunks lost in 4 of 4 attempts over two days; block upload [survives a region change](#checked-on-three-regions-2026-12-23-main134c6fa3f) |
 | 5 | Desktop conflict (`ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, new) | Two real clients edit one file, both versions survive and both keep syncing | Docker, `seaf-cli`: stuck in 2 of 2 runs, across regions and inside one region |
 | 6 | Repair and lost-host runbook (`ISSUE-CASSANDRA-REPAIR-RUNBOOK-01`) | Repair scheduled within `gc_grace_seconds`; the replacement steps written and rehearsed on the real deployment | Docker: repair finished; replacing a lost node failed with one method and worked with [another](#losing-a-region) |
 | 7 | Monitoring and alerts | Alerts on `/ready`, external `/api2/ping` per region, disk, bucket size, backup age, clock offset and 5xx rate. Host clocks disciplined by NTP without steps | Read: metrics exist, no alert stack ships. `/ping` answers 200 with the backend down (`ISSUE-HEALTH-PING-FALSE-OK-01`) and upload failures log at `INFO` (`ISSUE-LOG-PRINTF-LEVEL-01`) |
@@ -67,20 +144,52 @@ took 3.3–11.9 s on the real regions in November (`ISSUE-HOTPATH-GLOBAL-PAXOS-0
 permanently delete a library while someone may be restoring it
 (`ISSUE-GC-HARD-DELETE-LEASE-NONFENCING-01`); deleted data keeps using storage.
 
+### Open P1 issues that this phase avoids instead of fixing
+
+They do not block internal users **only while these limits hold**. Lifting one brings its issue
+into phase 1.
+
+| Limit during phase 1 | Issue it avoids |
+|---|---|
+| Issue no API keys | Desktop sync tokens survive the revocation of their key (`ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01`) |
+| Do not use custom share permissions | Desktop sync ignores their flags, for example "no download" (`ISSUE-SYNC-IGNORES-CUSTOM-PERMISSION-FLAGS-01`) |
+| Keep OnlyOffice off | A second person opening a document can make the first one's save fail (`ISSUE-ONLYOFFICE-SAVE-BOUND-TO-LAST-OPENER-01`, `ISSUE-ONLYOFFICE-CONFIG-NO-AUTHORITY-01`) |
+| Tell users that a recipient with write access can share further | `ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01`, decision D5 |
+
 ## Phase 2: before invited customers
 
 | # | Close | Done when | Evidence today |
 |---|---|---|---|
-| 1 | Links to libraries the caller cannot open (`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`) | The legacy route is removed or checks access like v2.1. Small: worth doing in phase 1 | Docker: a user without access created a link (`201`); v2.1 refuses (`403`) |
+| 1 | Links to libraries the caller cannot open (`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`) | **Done**, [#345](https://github.com/Sesame-Disk/sesamefs/pull/345) | The legacy route applies the v2.1 checks |
 | 2 | `pack-fs` memory (`ISSUE-SYNC-FSID-WORK-AMPLIFICATION-01`, `ISSUE-SYNC-METADATA-CONCURRENCY-01`) | Work and memory bounded per request and per node, and stopped when the client leaves | Docker: 9 requests from a reader killed the backend at its 4 GiB limit (kernel OOM). They kept running after the clients had disconnected |
-| 3 | API-key scope on every mutating route ([debt §14](./TECHNICAL-DEBT.md#14-api-key-scope-hardening-follow-up-2026-04-04), `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`, `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`, `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01`) | A route-by-scope test matrix covers every mutation. Until then, issue no API keys to invited users | Docker: a `read` key created and deleted a public link |
-| 4 | Share authority (D5, `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01`, `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`, `ISSUE-BLOCK-CROSS-LIBRARY-READ-01`) | Each has a test for a user without access | Docker, except the last one, which was only read in the documents |
+| 3 | API-key scope on every mutating route ([debt §14](./TECHNICAL-DEBT.md#14-api-key-scope-hardening-follow-up-2026-04-04)). **Partly done**: content, library and share-link writes in #345. Open: `ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01`, `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`, `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01`, tags (#346), groups and trash (#347) | A route-by-scope test matrix covers every mutation. Until then, issue no API keys to invited users | Each fix has a test that fails without it |
+| 4 | Share authority (D5, `ISSUE-SYNC-IGNORES-CUSTOM-PERMISSION-FLAGS-01`, `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01`, `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`, `ISSUE-BLOCK-CROSS-LIBRARY-READ-01`) | Each has a test for a user without access | Docker, except the last one, which was only read in the documents |
 | 5 | Permanent delete against restore (`ISSUE-GC-HARD-DELETE-LEASE-NONFENCING-01`) | The final batch proves it still owns the lease | Documented; not reproduced |
 | 6 | Frontend dependencies | The 2 critical and the reachable high advisories fixed or shown unreachable. #324 cannot merge as it is: `seafile-js` 0.2.241 drops two calls the system-admin pages use | Scan: 2 critical, 21 high in production dependencies, among them stored XSS in `@seafile/sdoc-editor` |
 | 7 | CI on every PR | Unit, integration and frontend suites run without a person | Read: no workflow in the repository |
 | 8 | Customer onboarding (`ISSUE-ACCOUNTS-PROVISIONING-RUNBOOK-01`) | A written path creates an organization and its users; one organization per customer | Docker: unknown users are refused; a superadmin can create platform users |
 | 9 | Record of who granted access (`ISSUE-AUDIT-TRAIL-INCOMPLETE-01`) and D6 | Grants and link creation logged; the deletion statement delivered | Documented |
 | 10 | Screens that promise what does not happen (`ISSUE-TRASH-CLEAN-01`, `ISSUE-LIB-RETENTION-01`, `ISSUE-SHARELINK-DIR-TRAILING-SLASH-404-01`) | Hidden or fixed | Docker: "Clean trash" answers success and removes nothing with GC off; "Don't keep history" reads back as "keep all"; links to a shared folder return 404 |
+
+## What changed since the first version
+
+| Merged | What it fixed | Moves this plan |
+|---|---|---|
+| [#345](https://github.com/Sesame-Disk/sesamefs/pull/345) | Read-only keys and tokens of other libraries could write content; legacy links could be created without access | Phase 2, item 1 and part of 3 |
+| [#348](https://github.com/Sesame-Disk/sesamefs/pull/348) | Custom share permissions granted more than the selected flags | Phase 2, part of 4 |
+| [#349](https://github.com/Sesame-Disk/sesamefs/pull/349) | Public link uploads could land outside the link's folder, and an upload could replace a file with a folder | Data protection; not a listed item |
+
+## Open pull requests
+
+| PR | Recommendation |
+|---|---|
+| [#346](https://github.com/Sesame-Disk/sesamefs/pull/346) tags | Resolve its conflicts with `main`, drop what #345 already merged, then merge. Today any signed-in user with a library ID can read and change its tags |
+| [#347](https://github.com/Sesame-Disk/sesamefs/pull/347) groups and trash | Merge after #346, **before internal users**: any group admin can send any library of the organization to the trash, given its ID |
+| [#324](https://github.com/Sesame-Disk/sesamefs/pull/324), [#325](https://github.com/Sesame-Disk/sesamefs/pull/325) frontend dependencies | Phase 2, item 6. #324 cannot merge as it is |
+| [#320](https://github.com/Sesame-Disk/sesamefs/pull/320) GC retention report | Not needed for the pilot |
+
+**New authorization findings** go to KNOWN_ISSUES with their severity and wait for phase 2,
+unless an ordinary user can lose data. Otherwise phase 1 keeps waiting.
 
 ## Fix along the way
 
@@ -95,8 +204,8 @@ OnlyOffice, antivirus, cold storage, email notifications, new admin features.
 ## Acceptance on the real deployment
 
 1. Web and desktop login, started in one region and finished in another.
-2. A 100 MB web upload with a region change in the middle: the file is complete or the user
-   sees an error.
+2. Web uploads of 20 MB and 100 MB, a folder and an encrypted library, each with a region
+   change in the middle: the file is complete or the user sees an error.
 3. Two real desktop GUI clients in different regions, including both editing one file.
 4. Three regions writing in one organization at once; record the failure rate and times.
 5. One region stopped for an hour, then repaired.
@@ -152,3 +261,19 @@ links worked from all three regions, 18 of 18. Its data volume was then destroye
 - Two entries are out of date and are corrected with this page: starring a deleted library is
   refused (`ISSUE-LIB-DELETED-FENCE-01`), and tenant users cannot reach platform
   statistics (`ISSUE-ORG-STATS-SCOPE-01`).
+
+## Related documents
+
+| Topic | Document |
+|---|---|
+| Status and detail of every issue; open work by date | [KNOWN_ISSUES](./KNOWN_ISSUES.md), [OPEN-WORK-INDEX](./OPEN-WORK-INDEX.md), [CURRENT_WORK](../CURRENT_WORK.md) |
+| D1: why regions block each other, options, option B | [HOTPATH-PAXOS-CHARACTERIZATION](./HOTPATH-PAXOS-CHARACTERIZATION.md) |
+| Replicas per region and what each layout tolerates | [CASSANDRA-TOPOLOGY-OPTIONS](./CASSANDRA-TOPOLOGY-OPTIONS.md) |
+| Web block upload: design and enablement checklist | [WEB-BLOCK-UPLOAD](./WEB-BLOCK-UPLOAD.md) |
+| Desktop protocol, for D3 | [SEAFILE-SYNC-PROTOCOL](./SEAFILE-SYNC-PROTOCOL.md) |
+| Previous verification and three-region rehearsal | [PROD-READINESS-VERIFICATION-20261106](./PROD-READINESS-VERIFICATION-20261106.md), [how to repeat it](../scripts/rehearsal/prod-3dc/README.md) |
+| Deployment | [DEPLOY](./DEPLOY.md) |
+| Roles, plans and API-key debt | [ROLES-AND-PERMISSIONS](./ROLES-AND-PERMISSIONS.md), [PLANS-AND-PERMISSIONS](./PLANS-AND-PERMISSIONS.md), [debt §14](./TECHNICAL-DEBT.md#14-api-key-scope-hardening-follow-up-2026-04-04) |
+| Why deletion does not erase yet (D6) and GC gates | [X1-CRITICAL-PATH](./X1-CRITICAL-PATH.md) |
+| Tests and how to run them | [TESTING](./TESTING.md) |
+| Wider v1 plan, dated August 2026 | [V1-PRODUCTION-ROADMAP](./V1-PRODUCTION-ROADMAP.md) |

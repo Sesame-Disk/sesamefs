@@ -5,7 +5,8 @@
 [Ordered closing lists](./PILOT-PRIORITIES-2027-01.md) for internal users and then invited
 customers, with the decisions needed first. Verified on `main@102c7cbad` with a three-DC
 rehearsal. **Not ready for either phase yet.** Pilot data must now survive, which replaces the
-disposable-pilot decision below. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`. No gate closes.
+disposable-pilot decision below. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01` and
+`ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`. Updated 2026-12-23 on `main@134c6fa3f`. No gate closes.
 PRE-GC/A1 OPEN, GC OFF.
 
 ## Internal deployment readiness verification (2026-11-06)

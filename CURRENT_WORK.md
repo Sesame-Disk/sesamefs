@@ -6,7 +6,8 @@ Docs only. [Pilot priorities](docs/PILOT-PRIORITIES-2027-01.md) order what must 
 internal users and then before invited customers, checked on `main@102c7cbad` with the
 three-DC rehearsal, real `seaf-cli` clients, a browser and a backup and restore drill. Not
 ready for either phase. First: the maintainer decisions, starting with option B before any
-real data. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+real data. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`.
+Updated 2026-12-23 on `main@134c6fa3f`. No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
 ## Previous slice: Cassandra topology options (2026-12-09)
 
@@ -18,7 +19,7 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: public links upload only to their own folder (2026-12-23, PR #349)
+## Previous merged slice: public links upload only to their own folder (2026-12-23, PR #349)
 
 Uploads through a public link must land in the link's folder or below it; otherwise they get
 `403`. Uploads through `/seafhttp/upload-api/` cannot replace a file with a folder or

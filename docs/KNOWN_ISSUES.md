@@ -2058,6 +2058,25 @@ destructive lifecycle (P4), X1, and destructive-GC activation remain open.
 
 ---
 
+### ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01: Web block upload is not ready to turn on
+
+**Status**: 🔴 Open — registered 2026-12-23; the flow is off in production
+**Severity**: High (P1 — before enabling it; no impact while it is off)
+**Affected**: `web_uploads.enable_web_block_upload`, `internal/db/block_upload_sessions.go`, `frontend/src/components/file-uploader/`
+
+The pilot will use this flow for large web uploads. It survives a region change in the middle
+of an upload, where the chunked flow loses the file
+([evidence](./PILOT-PRIORITIES-2027-01.md#checked-on-three-regions-2026-12-23-main134c6fa3f)).
+Before turning it on:
+
+- An abandoned upload holds one of the user's 8 session slots for 48 hours; after 8, the next
+  one gets `429`. Needs an explicit release on cancel and on failure
+  ([item 19](./WEB-BLOCK-UPLOAD.md#known-issues--deferred-debts-tracked--gated-by-the-flag-being-off-in-prod)).
+- `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01` affects its commit route.
+- The client uses it only from 64 MB, a default that the server never sends. Smaller files,
+  folders, encrypted libraries and public links stay on `ISSUE-UPLOAD-CHUNK-MULTINODE-01`.
+- No real-browser test exists (item 4), and item 20 needs a recheck.
+
 ### ISSUE-UPLOAD-CHUNK-MULTINODE-01: Chunked Upload Chunk State Is Node-Local
 
 **Status**: 🔴 Open — multi-instance production blocker (B1)
@@ -2071,7 +2090,7 @@ destructive lifecycle (P4), X1, and destructive-GC activation remain open.
 `map[string]*ChunkUpload` plus temp files in `os.TempDir()`. Upload state
 is entirely node-local. If a load balancer routes chunks from the same upload
 to different nodes, node B creates an empty tracker and finalization fails
-(live-confirmed 2026-07-24, and again across two regions on 2026-12-22: every
+(live-confirmed 2026-07-24, and again across regions on 2026-12-22 and 2026-12-23: every
 chunk answers HTTP 200, the last one `success:true`, with no dirent).
 
 Note: upload *tokens* are Cassandra-backed and multi-node safe
@@ -12744,7 +12763,9 @@ listed, but its download answers `503`. Reproduced on the real stack for the fir
 The web client does not offer this, and the previous version stays in the library history.
 
 `finalizeStoredUploadMetadataOnce` has the same gap and, with replace, also removes a
-folder that has the uploaded file's name. Both confirmed in the code, not yet reproduced.
+folder that has the uploaded file's name. Both reproduced through `/file-from-blocks` on
+2026-12-23; the v2 `/upload` route is confirmed only in the code. Web block upload uses the
+first route, so this closes before that flow is turned on (`ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`).
 
 **Fix direction:** one shared helper that resolves a destination folder and returns `400`
 if it is a file, used by every route that adds entries, including v2 uploads,
