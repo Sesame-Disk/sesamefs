@@ -120,7 +120,8 @@ Closes `ISSUE-CASSANDRA-BOOTSTRAP-3DC-ROLE-01` and the settings part of
 
 [Verification on main@a21f4203d](docs/PROD-READINESS-VERIFICATION-20261106.md),
 documentation only. Maintainer decision: **disposable internal pilot on three DCs**,
-to test the real system and close issues while deploying. Backup deferred; the two
+to test the real system and close issues while deploying
+([superseded 2026-12-22](docs/PILOT-PRIORITIES-2027-01.md#premises): data must survive). Backup deferred then; the two
 go-live blockers accepted for the pilot and fixed along the way. The standard runner
 exits 1 under this GC-off posture: integration 555/0/89, API 19 of 20 (`test-gc.sh`
 expects GC on), OIDC suite not run with OIDC enabled.
@@ -166,7 +167,7 @@ once X1 closed. `scripts/schema-baseline-equivalence.sh` proves the fold against
 `14e8d0cfb` on real Cassandra: identical `system_schema` rows and seeds. Every
 existing keyspace must be recreated (`down -v`); after the first production
 deploy `001` is frozen and changes resume at `002` (the disposable pilot does not
-trigger this; see the [schema contract](docs/DATABASE-GUIDE.md#v1-baseline-fold-2026-10-19)).
+trigger this; the first real upload of the January 2027 pilot does; see the [schema contract](docs/DATABASE-GUIDE.md#v1-baseline-fold-2026-10-19)).
 No runtime behaviour change.
 PRE-GC/A1 OPEN, ordinary GC OFF.
 

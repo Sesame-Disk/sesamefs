@@ -6,7 +6,7 @@
 customers, with the decisions needed first. Verified on `main@102c7cbad` with a three-DC
 rehearsal. **Not ready for either phase yet.** Pilot data must now survive, which replaces the
 disposable-pilot decision below. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01` and
-`ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`. Updated 2026-12-23 on `main@134c6fa3f`. No gate closes.
+`ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`. Updated 2026-12-24 on `main@134c6fa3f`. No gate closes.
 PRE-GC/A1 OPEN, GC OFF.
 
 ## Internal deployment readiness verification (2026-11-06)
@@ -14,7 +14,7 @@ PRE-GC/A1 OPEN, GC OFF.
 [Dated verification on main@a21f4203d](./PROD-READINESS-VERIFICATION-20261106.md):
 the application path works on the production compose with GC off. Maintainer decision:
 **disposable internal pilot on three DCs**, backup deferred, the two go-live blockers
-accepted for that pilot and fixed along the way. The three-DC rehearsal found two items to
+accepted for that pilot and fixed along the way (superseded by the section above). The three-DC rehearsal found two items to
 fix or work around first: `ISSUE-CASSANDRA-BOOTSTRAP-3DC-ROLE-01` and
 `ISSUE-CASSANDRA-TIMEOUTS-WAN-01`, the latter as mitigation for
 `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`. New pre-existing registrations are in
@@ -432,7 +432,9 @@ Three gates, kept separate on purpose:
   per the registry, not a go-live blocker. The maintainer
   [accepted both original blockers for the disposable internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#accepted-go-live-blockers)
   (2026-11-06); the remaining resource-amplification finding and these
-  follow-ups stay OPEN and still block external users or data that must survive.
+  follow-ups stay OPEN and still block external users. On 2026-12-24 the maintainer
+  [accepted `pack-fs` again](./PILOT-PRIORITIES-2027-01.md#accepted-for-this-phase), with
+  conditions, for internal users whose data must survive.
 - **Multi-instance operation** — additionally blocked by the node-local
   state issues in the table below.
 
@@ -602,7 +604,8 @@ logical-block PK replacement, and X1 remain open.
 | `ISSUE-ONLYOFFICE-CONFIG-NO-AUTHORITY-01` | HIGH (P1) — OPEN, before the pilot | `GetEditorConfig` does not check the user's library access | [known issue](./KNOWN_ISSUES.md#issue-onlyoffice-config-no-authority-01-the-editor-configuration-does-not-check-library-access) |
 | `ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01` | HIGH ✅ **Resolved 2026-12-23** | A public link that accepts uploads could add files to any folder of its library; it now gets `403` outside its own | [known issue](./KNOWN_ISSUES.md#issue-upload-link-escapes-folder-01-a-public-link-that-accepts-uploads-was-not-confined-to-its-folder) |
 | `ISSUE-UPLOAD-REPLACES-ENTRY-TYPE-01` | HIGH ✅ **Resolved 2026-12-23** (PR #349) | An upload through `/seafhttp/upload-api/`, also with a public link, could replace a file with a folder; it now gets `400` | [known issue](./KNOWN_ISSUES.md#issue-upload-replaces-entry-type-01-an-upload-could-replace-a-file-with-a-folder) |
-| `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01` | MEDIUM (P2) — OPEN, before the pilot | Creating, copying or uploading through v2 routes with a file as the destination folder damages that file; v2 uploads with replace can also remove a folder | [known issue](./KNOWN_ISSUES.md#issue-write-routes-accept-file-as-parent-01-other-write-routes-can-damage-an-existing-file-or-folder) |
+| `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01` | HIGH (P1) — OPEN, before enabling it (pilot phase 1) | Abandoned uploads block a user for 48 hours, the size limit is not configurable and no browser test exists | [known issue](./KNOWN_ISSUES.md#issue-web-block-upload-rollout-01-web-block-upload-is-not-ready-to-turn-on) |
+| `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01` | MEDIUM (P2) — OPEN, pilot phase 1 | Creating, copying or uploading through v2 routes with a file as the destination folder damages that file; v2 uploads with replace can also remove a folder | [known issue](./KNOWN_ISSUES.md#issue-write-routes-accept-file-as-parent-01-other-write-routes-can-damage-an-existing-file-or-folder) |
 | `ISSUE-UPLOAD-ACCEPTS-DOT-NAMES-01` | LOW (P3) — OPEN | A signed-in upload can create an entry named `.` or `..` | [known issue](./KNOWN_ISSUES.md#issue-upload-accepts-dot-names-01-an-upload-can-create-an-entry-named-) |
 | `ISSUE-ONLYOFFICE-EDIT-MODE-FOR-READERS-01` | MEDIUM (P2) — OPEN | Read-only members get the editor in edit mode and cannot save | [known issue](./KNOWN_ISSUES.md#issue-onlyoffice-edit-mode-for-readers-01-read-only-members-get-the-editor-in-edit-mode) |
 | `ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01` | MEDIUM (P2) — OPEN | A repo API token sees names and paths of its generator's other libraries in lists, search and starred items | [known issue](./KNOWN_ISSUES.md#issue-repo-token-sees-other-libraries-metadata-01-a-repo-api-token-sees-metadata-of-other-libraries) |
@@ -662,7 +665,7 @@ logical-block PK replacement, and X1 remain open.
 | `ISSUE-GC-TAG-COUNTS-DELETE-ERRORS-IGNORED-01` | P2 PRE-GC | GC's tag-count cleanup ignores Cassandra errors and reports success | [known issue](./KNOWN_ISSUES.md#issue-gc-tag-counts-delete-errors-ignored-01-gcs-tag-count-cleanup-reports-success-on-cassandra-errors) |
 | `ISSUE-TAG-CLEANUP-COUNTER-BATCH-01` | P2 | Permanent delete always fails its tag cleanup | [known issue](./KNOWN_ISSUES.md#issue-tag-cleanup-counter-batch-01-permanent-delete-always-fails-its-tag-cleanup) |
 | `ISSUE-LOG-PRINTF-LEVEL-01` | P2 ops | Upload failures log at INFO, so level-based alerts miss the cause | [known issue](./KNOWN_ISSUES.md#issue-log-printf-level-01-upload-failures-log-at-info) |
-| `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01` | P1 current runtime | Two desktop clients edit one file: the second gets `503` for good and stops syncing the library | [known issue](./KNOWN_ISSUES.md#issue-sync-conflict-client-stuck-01-a-same-file-conflict-stops-the-second-desktop-client-for-the-whole-library) |
+| `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01` | P1 current runtime | Two desktop clients make conflicting changes, such as editing one file: the second gets `503` for good and stops syncing the library | [known issue](./KNOWN_ISSUES.md#issue-sync-conflict-client-stuck-01-a-same-file-conflict-stops-the-second-desktop-client-for-the-whole-library) |
 | `ISSUE-BACKUP-RESTORE-MISSING-01` | P1, blocks the first pilot phase | No backup, restore runbook or restore drill exists; required as soon as data must survive | [known issue](./KNOWN_ISSUES.md#issue-backup-restore-missing-01-no-backup-or-restore-procedure-exists) |
 | `ISSUE-CASSANDRA-REPAIR-RUNBOOK-01` | P2 ops | No scheduled `nodetool repair` procedure; applies from the first three-DC deployment | [known issue](./KNOWN_ISSUES.md#issue-cassandra-repair-runbook-01-no-scheduled-repair-procedure-for-multi-dc) |
 | `ISSUE-PREFLIGHT-SWARM-DATA-DIR-OWNER-01` | P3 ops — CLOSED-FIX on merge | The Swarm preflight required the deploy user to write Cassandra's data directory, which Cassandra chowns to uid 999 on every start | [known issue](./KNOWN_ISSUES.md#issue-preflight-swarm-data-dir-owner-01-the-swarm-preflight-rejects-the-cassandra-data-directory-after-cassandra-starts) |

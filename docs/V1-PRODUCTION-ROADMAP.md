@@ -455,8 +455,10 @@ sessions now preserve scope metadata with central sync/library enforcement. The 
 **Current state:** No backup scripts, no restore runbook, no defined RTO/RPO, no documented
 disaster recovery procedure exists anywhere in the repository.
 
-*2026-11-06: deferred by the maintainer while the [internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#maintainer-decisions-2026-11-06)
-data is disposable; tracked as `ISSUE-BACKUP-RESTORE-MISSING-01`.*
+*2026-12-22: no longer deferred. Pilot data must survive, so this
+[blocks the first pilot phase](./PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
+2026-11-06: deferred by the maintainer while the [internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#maintainer-decisions-2026-11-06)
+data was disposable; tracked as `ISSUE-BACKUP-RESTORE-MISSING-01`.*
 
 **This is a prerequisite for production.** Without a tested backup and restore procedure,
 data loss in production (hardware failure, accidental deletion, ransomware, cloud provider

@@ -1,6 +1,6 @@
 # Pilot Priorities — January 2027
 
-**Updated:** 2026-12-23, `main@134c6fa3f`. **First written:** 2026-12-22 on `main@102c7cbad`;
+**Updated:** 2026-12-24, `main@134c6fa3f`. **First written:** 2026-12-22 on `main@102c7cbad`;
 the [evidence](#evidence-2026-12-22) is from that commit unless a date says otherwise.
 **Question:** what must close before real users put real data on SesameFS?
 
@@ -11,7 +11,7 @@ Background reading is in [related documents](#related-documents).
 
 ## Verdict
 
-**Not ready today, for either phase, and none of the eight items of phase 1 is closed.** The
+**Not ready today, for either phase, and none of the nine items of phase 1 is closed.** The
 pull requests merged since the first version fixed access control, which mostly serves
 phase 2: [what changed](#what-changed-since-the-first-version).
 
@@ -27,7 +27,8 @@ regions. But five defects can lose a file, block a user or leave the data withou
    real data arrives**.
 5. One user with read access can restart a region's backend with one kind of request.
 
-Items 1–4 block the internal phase. Item 5 and the authorization items block invited users.
+Items 1–4 block the internal phase. Item 5 is [accepted for internal users only](#accepted-for-this-phase)
+and blocks invited ones.
 
 **Next step:** the team decides [D1](#d1-in-detail), because everything after it assumes the keyspaces
 will not be recreated again.
@@ -52,9 +53,9 @@ recommendation is a proposal.
 
 | # | Decision | Recommendation and trade-off |
 |---|---|---|
-| D1 | Rekey `libraries` to `((org_id, library_id))` ([option B](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08)) | **Do it before real data.** Afterwards it needs a new table and a data copy. It touches the HEAD path, so X1 evidence must be re-run, and the study's evidence list is still owed. If refused, record that concurrent writers of one organization in different regions will see failures |
+| D1 | Rekey `libraries` to `((org_id, library_id))` ([option B](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08)) | **Do it before real data.** Afterwards it needs a new table and a data copy. It touches the HEAD path, so X1 evidence must be re-run, and the study's evidence list is still owed. It also needs a decision on [SAI](#d1-in-detail). If refused, record that concurrent writers of one organization in different regions will see failures |
 | D2 | Uploads that still travel in chunks | **Never answer success without a file, whatever else is chosen**, and make the upload link name a regional host. The alternative, shared chunk storage, has no regional hostname but is a larger change. Block upload does not remove this decision: folders, encrypted libraries and public links [stay on chunks](#web-uploads-two-mechanisms) |
-| D3 | Desktop conflict on the same file | **Keep both versions: publish the second as a conflict copy**, after confirming the naming and behaviour the official client expects. Leaving `503` protects the content but blocks the user |
+| D3 | Desktop conflicts: two edits, an edit against a deletion, the same new name, a file against a folder | **Never drop content.** With two contents, publish the second as a conflict copy; with an edit against a deletion, keep the edited file. First confirm the naming and behaviour the official client expects. Leaving `503` protects the content but blocks the user |
 | D4 | Recovery targets: how much data may be lost and how long a restore may take | Needed to size backup frequency. Daily is a starting proposal, not a measured need |
 | D5 | May an `rw` recipient reshare a library? (`ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01`) | **No**, unless the product wants it. It changes behaviour for existing sharers |
 | D6 | Deletion for invited customers while GC is off | **Tell them in writing** that deleted content stays in storage. Erasure needs PRE-GC/A1 or a separate procedure |
@@ -72,7 +73,13 @@ the first real upload, or keep it and accept the errors described below? Work on
   *different* libraries succeeded 24 and 31 times out of 36 in November. The rest
   returned an error.
 - **Change.** One partition per library: `PRIMARY KEY ((org_id, library_id))`. The transactions on
-  the HEAD keep their text. The 12 reads of a whole organization need another path.
+  the HEAD keep their text. Of the 12 reads of a whole organization, four become point reads and
+  eight need an index or a table scan.
+- **Second question for the team.** May the check that runs before an organization is purged rely
+  only on a Cassandra SAI index? The alternative is to scan the whole table: slower, but it reads
+  the real rows and that check runs rarely. **Recommendation:** scan for that check, unless the
+  study's distributed tests show that both give the same answer
+  ([study](./HOTPATH-PAXOS-CHARACTERIZATION.md#the-organization-hard-delete-guard-needs-an-authoritative-read)).
 - **Why now.** Cassandra cannot change a primary key. Today it means recreating empty keyspaces;
   with real data it means a new table, rewritten statements and a data copy.
 - **What it does not fix.** The time of a single upload, or two regions writing to the *same*
@@ -137,16 +144,25 @@ In this order. D1 comes first because it recreates the keyspaces.
 | 1 | D1, then freeze `001` (`ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`) | Option B merged with its evidence, or refused in writing; later changes go in `002+` | Docker: with about 80 ms RTT, 28 of 36 uploads from three regions to different libraries succeeded, 8 returned 500; see [limits](#limits) |
 | 2 | Backup and restore (`ISSUE-BACKUP-RESTORE-MISSING-01`) | Scheduled Cassandra and bucket backup stored outside the three hosts, secrets included; a restore from it on a clean environment; an alert when it fails | Docker: [drill](#backup-and-restore-drill) recovered 283 of 283 files. No script or runbook exists |
 | 3 | Login and desktop SSO state in Cassandra (`ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01`, `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`) | Both flows pass when started in one region and finished in another | Docker: web login `401 state not found`; the desktop client waits forever while its browser shows success |
-| 4 | Web uploads (`ISSUE-UPLOAD-CHUNK-MULTINODE-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`) | No path answers success without a file; block upload is on with its [list](#before-turning-it-on) closed; D2 done for what stays on chunks | Docker: chunks lost in 4 of 4 attempts over two days; block upload [survives a region change](#checked-on-three-regions-2026-12-23-main134c6fa3f) |
-| 5 | Desktop conflict (`ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, new) | Two real clients edit one file, both versions survive and both keep syncing | Docker, `seaf-cli`: stuck in 2 of 2 runs, across regions and inside one region |
+| 4 | Web uploads (`ISSUE-UPLOAD-CHUNK-MULTINODE-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`, `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`) | No path answers success without a file; block upload is on with its [list](#before-turning-it-on) closed; D2 done for what stays on chunks; no write route, including create folder, create file and batch copy, accepts a file as the destination folder | Docker: chunks lost in 4 of 4 attempts over two days; block upload [survives a region change](#checked-on-three-regions-2026-12-23-main134c6fa3f) |
+| 5 | Desktop conflict (`ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, new) | With two real clients, each case of D3 loses no content and both keep syncing | Docker, `seaf-cli`, two edits of one file: stuck in 2 of 2 runs, across regions and inside one region. The other cases reach the same `503` in the code; not reproduced |
 | 6 | Repair and lost-host runbook (`ISSUE-CASSANDRA-REPAIR-RUNBOOK-01`) | Repair scheduled within `gc_grace_seconds`; the replacement steps written and rehearsed on the real deployment | Docker: repair finished; replacing a lost node failed with one method and worked with [another](#losing-a-region) |
-| 7 | Monitoring and alerts | Alerts on `/ready`, external `/api2/ping` per region, disk, bucket size, backup age, clock offset and 5xx rate. Host clocks disciplined by NTP without steps | Read: metrics exist, no alert stack ships. `/ping` answers 200 with the backend down (`ISSUE-HEALTH-PING-FALSE-OK-01`) and upload failures log at `INFO` (`ISSUE-LOG-PRINTF-LEVEL-01`) |
-| 8 | Clean start and acceptance | Keyspaces and buckets recreated, nothing carried over; the acceptance list below passes on the real three regions | Not run |
+| 7 | Monitoring, alerts and memory limits (`ISSUE-PROD-COMPOSE-NO-MEMORY-LIMIT-01`) | Memory limits for the backend and Cassandra on every host, checked on the real deployment. Alerts on backend restarts, `/ready`, external `/api2/ping` per region, disk, bucket size, backup age, clock offset and 5xx rate. Host clocks disciplined by NTP without steps | Read: metrics exist, no alert stack ships. `/ping` answers 200 with the backend down (`ISSUE-HEALTH-PING-FALSE-OK-01`) and upload failures log at `INFO` (`ISSUE-LOG-PRINTF-LEVEL-01`) |
+| 8 | Access fixes already written: tags ([#346](https://github.com/Sesame-Disk/sesamefs/pull/346)), then groups, trash and restore jobs ([#347](https://github.com/Sesame-Disk/sesamefs/pull/347)) | Both merged, with their tests and the integration suite passing. Their KNOWN_ISSUES entries arrive with them | Read on `main`: deleting a library through a group checks the caller's role in the group, not that the library belongs to it. Tag routes do not check access to the library |
+| 9 | Clean start and acceptance | Keyspaces and buckets recreated, nothing carried over; the acceptance list below passes on the real three regions | Not run |
 
-**Accepted for this phase, stated to the users:** an upload takes about 2.7 s at 80 ms RTT and
+### Accepted for this phase
+
+Stated to the users: an upload takes about 2.7 s at 80 ms RTT and
 took 3.3–11.9 s on the real regions in November (`ISSUE-HOTPATH-GLOBAL-PAXOS-01`); do not
 permanently delete a library while someone may be restoring it
 (`ISSUE-GC-HARD-DELETE-LEASE-NONFENCING-01`); deleted data keeps using storage.
+
+**`pack-fs` memory** (`ISSUE-SYNC-FSID-WORK-AMPLIFICATION-01`), accepted by the maintainer on
+2026-12-24 for internal users only. It replaces the acceptance of 2026-11-06, which was for
+disposable data. Exposure: one user with read access can restart a region's backend and interrupt
+everyone using it. Conditions: memory limits on every host (item 7), so that Cassandra on the same
+host is not affected, and no invited user until phase 2, item 2 closes.
 
 ### Open P1 issues that this phase avoids instead of fixing
 
@@ -166,7 +182,7 @@ into phase 1.
 |---|---|---|---|
 | 1 | Links to libraries the caller cannot open (`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`) | **Done**, [#345](https://github.com/Sesame-Disk/sesamefs/pull/345) | The legacy route applies the v2.1 checks |
 | 2 | `pack-fs` memory (`ISSUE-SYNC-FSID-WORK-AMPLIFICATION-01`, `ISSUE-SYNC-METADATA-CONCURRENCY-01`) | Work and memory bounded per request and per node, and stopped when the client leaves | Docker: 9 requests from a reader killed the backend at its 4 GiB limit (kernel OOM). They kept running after the clients had disconnected |
-| 3 | API-key scope on every mutating route ([debt §14](./TECHNICAL-DEBT.md#14-api-key-scope-hardening-follow-up-2026-04-04)). **Partly done**: content, library and share-link writes in #345. Open: `ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01`, `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`, `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01`, tags (#346), groups and trash (#347) | A route-by-scope test matrix covers every mutation. Until then, issue no API keys to invited users | Each fix has a test that fails without it |
+| 3 | API-key scope on every mutating route ([debt §14](./TECHNICAL-DEBT.md#14-api-key-scope-hardening-follow-up-2026-04-04)). **Partly done**: content, library and share-link writes in #345. Open: `ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01`, `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`, `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01`, and the rest of the debt list. Tags, groups and trash are phase 1, item 8 | A route-by-scope test matrix covers every mutation. Until then, issue no API keys to invited users | Each fix has a test that fails without it |
 | 4 | Share authority (D5, `ISSUE-SYNC-IGNORES-CUSTOM-PERMISSION-FLAGS-01`, `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01`, `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`, `ISSUE-BLOCK-CROSS-LIBRARY-READ-01`) | Each has a test for a user without access | Docker, except the last one, which was only read in the documents |
 | 5 | Permanent delete against restore (`ISSUE-GC-HARD-DELETE-LEASE-NONFENCING-01`) | The final batch proves it still owns the lease | Documented; not reproduced |
 | 6 | Frontend dependencies | The 2 critical and the reachable high advisories fixed or shown unreachable. #324 cannot merge as it is: `seafile-js` 0.2.241 drops two calls the system-admin pages use | Scan: 2 critical, 21 high in production dependencies, among them stored XSS in `@seafile/sdoc-editor` |
@@ -187,8 +203,8 @@ into phase 1.
 
 | PR | Recommendation |
 |---|---|
-| [#346](https://github.com/Sesame-Disk/sesamefs/pull/346) tags | Resolve its conflicts with `main`, drop what #345 already merged, then merge. Today any signed-in user with a library ID can read and change its tags |
-| [#347](https://github.com/Sesame-Disk/sesamefs/pull/347) groups and trash | Merge after #346, **before internal users**: any group admin can send any library of the organization to the trash, given its ID |
+| [#346](https://github.com/Sesame-Disk/sesamefs/pull/346) tags | **Phase 1, item 8.** Resolve its conflicts with `main`, drop what #345 already merged, then merge. Today any signed-in user with a library ID can read and change its tags |
+| [#347](https://github.com/Sesame-Disk/sesamefs/pull/347) groups and trash | **Phase 1, item 8.** Merge after #346: any group admin can send any library of the organization to the trash, given its ID |
 | [#324](https://github.com/Sesame-Disk/sesamefs/pull/324), [#325](https://github.com/Sesame-Disk/sesamefs/pull/325) frontend dependencies | Phase 2, item 6. #324 cannot merge as it is |
 | [#320](https://github.com/Sesame-Disk/sesamefs/pull/320) GC retention report | Not needed for the pilot |
 
@@ -210,9 +226,12 @@ OnlyOffice, antivirus, cold storage, email notifications, new admin features.
 1. Web and desktop login, started in one region and finished in another.
 2. Web uploads of 20 MB and 100 MB, a folder and an encrypted library, each with a region
    change in the middle: the file is complete or the user sees an error.
-3. Two real desktop GUI clients in different regions, including both editing one file.
+3. Two real desktop GUI clients in different regions, including each conflict case of D3.
 4. Three regions writing in one organization at once; record the failure rate and times.
-5. One region stopped for an hour, then repaired.
+5. One region stopped for an hour while the others write, then repaired. Files written meanwhile
+   open from the region that was down. `ISSUE-LIBRARY-HEAD-ADOPTED-TREE-VISIBILITY-01` records a
+   related gap: a region can adopt a library's HEAD without proof that its files are visible there.
+   Not reproduced; this test does not close it.
 6. Last night's backup restored elsewhere and compared file by file.
 
 ## Evidence (2026-12-22)
@@ -260,6 +279,8 @@ links worked from all three regions, 18 of 18. Its data volume was then destroye
   33 s, and Cassandra dropped messages between nodes. Even with no added latency, 2 of 180 sequential
   uploads failed after 11 s, probably for that reason. November's idle-host
   runs gave 24 and 31 of 36 for the case in phase 1, item 1.
+- The logs of these runs are not published, so the figures here are a report, not evidence that can
+  be checked from the repository. The harness allows repeating the matrix.
 - Not run: real DNS, TLS, the desktop GUI, mobile, OnlyOffice, long runs, large libraries and
   the real deployment.
 - Two entries are out of date and are corrected with this page: starring a deleted library is

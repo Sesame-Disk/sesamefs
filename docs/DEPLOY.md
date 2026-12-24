@@ -33,6 +33,11 @@ The current deployment is a
 assume any data can be lost, and rebuild instead of migrating when that is simpler.
 It is not evidence for external users or for data that must survive.
 
+**This ends with the clean start of the January 2027 pilot**
+([phase 1, item 9](./PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users)). From the first real
+upload, data must survive: never recreate keyspaces, volumes or buckets, and never edit
+`001_initial_schema.cql`. Schema changes are new numbered files. Have a tested backup first.
+
 ## Architecture
 
 ```

@@ -21,10 +21,15 @@ commit, which can never succeed. In the cross-region run it stayed there for the
 observed; meanwhile a new file on it was not uploaded and a file added by the other client did
 not arrive. No content is lost, but the user is not told about a conflict.
 
+By reading the code, other conflicts take the same path and end in the same `503`. They are not
+reproduced: one client deletes or renames an entry that the other changed, both create the same
+name with different content, and one leaves a file where the other leaves a folder.
+
 `ISSUE-SYNC-HEAD-RECOVERY-01` records the `503` as the intended fail-closed answer. It
-protects the content; it leaves no way forward for the client. Fix direction: publish both
-versions, the second as a conflict copy, after confirming what the official client expects.
-Close with two real clients editing one file, in one region and across two.
+protects the content; it leaves no way forward for the client. Fix direction: never drop
+content. Publish both versions, the second as a conflict copy, and keep the edited file when
+the other side deleted it, after confirming what the official client expects. Close with two
+real clients in each case above, in one region and across two.
 
 ## Internal deployment readiness verification (2026-11-06)
 
@@ -32,7 +37,8 @@ Close with two real clients editing one file, in one region and across two.
 the application path works on the production compose with GC off; the three-DC rehearsal
 found a failing first bootstrap and, under simulated WAN latency, concurrent uploads failing
 across an organization's libraries; no acknowledged upload was missing from the listings checked. By maintainer decision the next step is a **disposable internal pilot on three DCs**, with backup
-deferred and the two go-live blockers accepted for that pilot and fixed along the way.
+deferred and the two go-live blockers accepted for that pilot and fixed along the way
+([superseded 2026-12-22](./PILOT-PRIORITIES-2027-01.md#premises): pilot data must survive).
 Issues below are new registrations of pre-existing conditions. No existing severity
 changes and nothing closes. PRE-GC/A1 OPEN, GC OFF.
 
@@ -11045,6 +11051,7 @@ tracked rather than left implicit:
 **Affected**: `PackFS`, `CheckFS` in `internal/api/sync.go`
 **Source of record**: opened 2026-08-12; the fs-id equivalent of `ISSUE-CHECKBLOCKS-WORK-AMPLIFICATION-01` (X11)
 **Update (2026-12-22)**: reproduced on the production images: the backend was OOM-killed at a 4 GiB limit, and requests kept running after their clients disconnected. Blocks invited users in the [pilot priorities](./PILOT-PRIORITIES-2027-01.md#phase-2-before-invited-customers)
+**Update (2026-12-24)**: the maintainer [accepted it with conditions](./PILOT-PRIORITIES-2027-01.md#accepted-for-this-phase) for the internal phase, whose data must survive. This replaces the acceptance above; the issue stays open
 
 #### Problem
 
@@ -12753,7 +12760,7 @@ and passes after. This covers `HandleUpload` only; for the other write routes se
 ### ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01: Other write routes can damage an existing file or folder
 
 **Status**: 🔴 Open — registered 2026-12-23 from the #349 audit; pre-existing
-**Severity**: Medium (P2 — loses a file's current version; needs a session with write access)
+**Severity**: Medium (P2 — loses a file's current version; needs a session with write access). Closes, on every route, in [pilot phase 1, item 4](./PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users)
 **Affected**: `CreateDirectory`, `CreateFile` (`internal/api/v2/files.go`) batch copy (`internal/api/v2/batch_operations.go`), and `finalizeStoredUploadMetadataOnce`, used by the v2 `/upload` and `/file-from-blocks` routes; move and restore are not checked yet
 
 `TraverseToPathFromRoot` rejects a file in the middle of a path but not at the end, and
