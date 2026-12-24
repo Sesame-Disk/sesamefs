@@ -67,7 +67,7 @@ func (e *syncHeadConflictError) Unwrap() error {
 
 // SyncTokenCreator interface for creating sync tokens
 type SyncTokenCreator interface {
-	CreateSyncToken(orgID, repoID, userID string) (string, error)
+	CreateSyncToken(orgID, repoID, userID, scope string) (string, error)
 }
 
 // SyncTokenValidator resolves a sync token string to its access metadata. The
@@ -3636,8 +3636,9 @@ func (h *SyncHandler) GetDownloadInfo(c *gin.Context) {
 
 	// Generate a sync token if we have a token creator
 	token := ""
+	scope, _ := v2.SyncTokenScope(c, repoID)
 	if h.tokenCreator != nil {
-		token, _ = h.tokenCreator.CreateSyncToken(orgID, repoID, userID)
+		token, _ = h.tokenCreator.CreateSyncToken(orgID, repoID, userID, scope)
 	}
 
 	// Format repo size in Seafile's human-readable format
@@ -3656,6 +3657,9 @@ func (h *SyncHandler) GetDownloadInfo(c *gin.Context) {
 				perm = "rw"
 			}
 		}
+	}
+	if scope == apikeys.ScopeRead && perm != string(middleware.PermissionPreview) {
+		perm = string(middleware.PermissionR)
 	}
 
 	// Build response in Seafile format

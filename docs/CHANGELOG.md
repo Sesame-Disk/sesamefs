@@ -8,14 +8,32 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
-## 2026-12-22 — Check library access on tags and key scope on share links (PR #346)
+## 2026-12-24 — Check library access on tags (PR #346)
 
 Tag routes only required authentication, so a user of another organization with a
 library's ID could read its tags and tagged file names and change its tags. Reads
-now need read access to the library and writes need write access. Creating,
-changing or deleting share links requires a `read-write` key and refuses repo API
-tokens, and batch create checks the external-link permission. Closes
-`ISSUE-TAG-ROUTES-NO-AUTHORITY-01` and `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`.
+now need read access to the library and writes need write access, with the API key's
+scope and the repo API token's library applied to both. Closes
+`ISSUE-TAG-ROUTES-NO-AUTHORITY-01`.
+
+## 2026-12-23 — Public links upload only to their own folder (PR #349)
+
+An upload link, or a share link that accepts uploads, let whoever held it add files to any
+folder of the same library, because the destination came from the request. Uploads outside
+the link's folder now get `403`; uploads to it and its subfolders are unchanged. Closes
+`ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01`. Uploads through `/seafhttp/upload-api/`, public or
+signed-in, can no longer replace a file with a folder or a folder with a file; they get
+`400` (`ISSUE-UPLOAD-REPLACES-ENTRY-TYPE-01`). The v2 upload routes still can
+(`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`, open). `test-sync.sh` no longer takes an HTTP error for the
+downloaded file (`ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01`).
+
+## 2026-12-23 — Custom share permissions grant only their own flags (PR #348)
+
+A custom permission with both upload and download enabled also granted create, modify,
+copy, delete, preview and external links, whatever its other options said. Members now get
+only the options selected. Standard permissions are unchanged. The sync protocol still
+ignores these options (`ISSUE-SYNC-IGNORES-CUSTOM-PERMISSION-FLAGS-01`, open). Closes
+`ISSUE-CUSTOM-SHARE-PERMISSION-GRANTS-ALL-FLAGS-01`.
 
 ## 2026-12-22 — Enforce credential limits on content writes and share links (PR #345)
 
@@ -23,18 +41,33 @@ A `read` API key could create, rename and delete folders, delete, copy, move and
 lock items, upload, and create, delete, restore or purge libraries: those handlers
 checked the user's authority but not the key's scope. A repo API token could do
 the same in any library its generator can write, and an `r` token could upload.
-Both are now limited to their scope and library. The single move and copy routes
+Both are now limited to their scope and library, also through the sync protocol and
+the sync tokens they obtain. A read-only member can no longer copy items inside the
+library with the batch routes. The single move and copy routes
 checked the library in the URL but acted on the one named in the body, so any user
 could copy and move items inside a library they cannot open; a different library
 in the body now returns `400`. The legacy
 `POST /api/v2/share-links` let any organization member create a public link to a
 library they cannot open; it now applies the v2.1 checks and requires
 `read-write`. Public share links stop working when their creator can no longer
-read the library. Previously only downloads did; `?raw=1`, previews and listings
-kept serving content. Closes `ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`,
+share the library externally. Previously only downloads did; `?raw=1`, previews and
+listings kept serving content. Upload-link tokens no longer open the share-link
+routes, where they listed and served the folder, and only upload links accept
+uploads: an anonymous visitor could add files through a read-only share link.
+Listings no longer give upload-capable links to credentials that cannot write, and
+a repo API token can no longer read other libraries or list their links. Creating,
+changing or deleting share links requires `read-write` and refuses repo API tokens,
+because a link can accept uploads. When upgrading an existing
+deployment, follow the token step in `ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`. Closes
+`ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01`,
+`ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01`, `ISSUE-UPLOADLINK-SERVES-CONTENT-01`,
+`ISSUE-PUBLIC-LINK-ACCEPTS-UPLOADS-01`, `ISSUE-REPO-TOKEN-READS-OTHER-LIBRARIES-01`,
 `ISSUE-FILE-MOVE-COPY-BODY-REPO-01`,
-`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` and
-`ISSUE-SHARELINK-OUTLIVES-CREATOR-ACCESS-01`.
+`ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01`,
+`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` and
+`ISSUE-SHARELINK-OUTLIVES-CREATOR-ACCESS-01`. The audits also registered, without
+fixing, ten pre-existing findings in OnlyOffice, links, credentials and tests;
+see the [open-work index](./OPEN-WORK-INDEX.md).
 
 ## 2026-12-22 — Require admin authority on the department admin routes (PR #343)
 

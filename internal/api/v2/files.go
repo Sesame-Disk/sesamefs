@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Sesame-Disk/sesamefs/internal/apikeys"
 	"github.com/Sesame-Disk/sesamefs/internal/config"
 	"github.com/Sesame-Disk/sesamefs/internal/crypto"
 	"github.com/Sesame-Disk/sesamefs/internal/db"
@@ -36,7 +37,7 @@ type TokenCreator interface {
 	CreateUploadToken(orgID, repoID, path, userID string) (string, error)
 	CreateUpdateToken(orgID, repoID, path, userID string) (string, error)
 	CreateDownloadToken(orgID, repoID, path, userID string) (string, error)
-	CreateSyncToken(orgID, repoID, userID string) (string, error)
+	CreateSyncToken(orgID, repoID, userID, scope string) (string, error)
 	CreateLinkUploadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 	CreateLinkDownloadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 }
@@ -3970,6 +3971,12 @@ func (h *FileHandler) GetDownloadInfo(c *gin.Context) {
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
+	scope, ok := SyncTokenScope(c, repoID)
+	if !ok {
+		c.JSON(http.StatusForbidden, gin.H{"error": errRepoAPITokenOtherRepo})
+		return
+	}
+
 	// CUSTOM PERMISSION CHECK: download flag
 	if h.permMiddleware != nil && !h.permMiddleware.RequirePermFlag(c, "download") {
 		c.JSON(http.StatusForbidden, gin.H{"error": "download is not allowed by your permission"})
@@ -3998,7 +4005,7 @@ func (h *FileHandler) GetDownloadInfo(c *gin.Context) {
 	}
 
 	// Generate a sync token for this repo
-	token, err := h.tokenCreator.CreateSyncToken(orgID, repoID, userID)
+	token, err := h.tokenCreator.CreateSyncToken(orgID, repoID, userID, scope)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate sync token"})
 		return
@@ -4024,6 +4031,9 @@ func (h *FileHandler) GetDownloadInfo(c *gin.Context) {
 		if err == nil && rawPerm != "" {
 			perm = rawPerm
 		}
+	}
+	if scope == apikeys.ScopeRead {
+		perm = string(middleware.PermissionR)
 	}
 
 	relayHost := effectiveHostname(c, h.config)

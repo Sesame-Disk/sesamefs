@@ -945,7 +945,9 @@ ceiling. The gap was structural in how blocks were read/sent and how the limiter
 
 None of these block merging the branch: the flow ships **disabled** in every prod
 config (`enable_web_block_upload: false`); they are the checklist to clear before
-flipping the flag on in production. Severity is the operator-facing risk *if the
+flipping the flag on in production, tracked as `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01` in
+[KNOWN_ISSUES](./KNOWN_ISSUES.md) and planned in
+[PILOT-PRIORITIES](./PILOT-PRIORITIES-2027-01.md#web-uploads-two-mechanisms). Severity is the operator-facing risk *if the
 flag were on*.
 
 1. **[RESOLVED, PR `feat/block-upload-staging-cap`] Staging-bytes cap.** Session

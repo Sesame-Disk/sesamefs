@@ -1873,7 +1873,7 @@ func (m *MockTokenStore) CreateDownloadToken(orgID, repoID, path, userID string)
 	return token.Token, nil
 }
 
-func (m *MockTokenStore) CreateSyncToken(orgID, repoID, userID string) (string, error) {
+func (m *MockTokenStore) CreateSyncToken(orgID, repoID, userID, scope string) (string, error) {
 	token := &AccessToken{
 		Token:     "mock-sync-token",
 		Type:      TokenTypeSync,

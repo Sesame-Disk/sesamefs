@@ -1,6 +1,15 @@
 # Current Work
 
-## Active slice: Cassandra topology options (2026-12-09)
+## Active slice: January 2027 pilot priorities (2026-12-22)
+
+Docs only. [Pilot priorities](docs/PILOT-PRIORITIES-2027-01.md) order what must close before
+internal users and then before invited customers, checked on `main@102c7cbad` with the
+three-DC rehearsal, real `seaf-cli` clients, a browser and a backup and restore drill. Not
+ready for either phase. First: the maintainer decisions, starting with option B before any
+real data. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`.
+Updated 2026-12-23 on `main@134c6fa3f`. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous slice: Cassandra topology options (2026-12-09)
 
 Docs only. [Cassandra topology options](docs/CASSANDRA-TOPOLOGY-OPTIONS.md) compares RF
 layouts for three regions (1/1/1, 3/1/1, 3/2/2, 3/3/3) against the consistency levels the
@@ -10,18 +19,32 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: library access on tags, key scope on share links (2026-12-22, PR #346, on top of #345)
+## In review: library access on tags (2026-12-24, PR #346)
 
-Tag routes require library read or write access instead of only a login; share-link
-mutations require a `read-write` key and refuse repo API tokens. Compatibility: members with
-read-only access can no longer change tags. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+Tag routes require library read or write access instead of only a login. Compatibility:
+members with read-only access can no longer change tags. First half of
+[pilot phase 1, item 8](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
-## In review: credential limits on content writes and share links (2026-12-22, PR #345)
+## Previous merged slice: public links upload only to their own folder (2026-12-23, PR #349)
 
-Content and library writes honour the API key scope and the repo API token's library and
-permission; single move/copy cannot act on a library other than the URL's; the legacy
-share-link create route applies the v2.1 checks; public share links stop serving while their
-creator cannot read the library. Compatibility: `read` keys and out-of-scope repo tokens
+Uploads through a public link must land in the link's folder or below it; otherwise they get
+`403`. Uploads through `/seafhttp/upload-api/` cannot replace a file with a folder or
+the reverse; they get `400`. The v2 upload routes still can
+(`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`).
+Compatibility: the web pages already send the link's folder. No gate closes; PRE-GC/A1 OPEN,
+GC OFF.
+
+## Previous merged slice: credential limits on content writes and share links (2026-12-22, PR #345)
+
+Content and library writes, including the sync protocol, honour the API key scope and the
+repo API token's library and permission; single move/copy cannot act on a library other than
+the URL's; batch copy requires write permission on its destination; the legacy share-link
+create route applies the v2.1 checks; public share links stop serving while their creator
+could not create them; upload-link tokens do not serve content, and only they accept
+uploads. Repo API tokens open only their own library. Open findings from the
+audits are in the [open-work index](docs/OPEN-WORK-INDEX.md); the P1 ones, in
+OnlyOffice and key revocation, come first. Compatibility: `read` keys and out-of-scope repo tokens
 that wrote before now receive `403`, and links whose creator lost access return `404`. No
 gate closes; PRE-GC/A1 OPEN, GC OFF.
 
@@ -104,7 +127,8 @@ Closes `ISSUE-CASSANDRA-BOOTSTRAP-3DC-ROLE-01` and the settings part of
 
 [Verification on main@a21f4203d](docs/PROD-READINESS-VERIFICATION-20261106.md),
 documentation only. Maintainer decision: **disposable internal pilot on three DCs**,
-to test the real system and close issues while deploying. Backup deferred; the two
+to test the real system and close issues while deploying
+([superseded 2026-12-22](docs/PILOT-PRIORITIES-2027-01.md#premises): data must survive). Backup deferred then; the two
 go-live blockers accepted for the pilot and fixed along the way. The standard runner
 exits 1 under this GC-off posture: integration 555/0/89, API 19 of 20 (`test-gc.sh`
 expects GC on), OIDC suite not run with OIDC enabled.
@@ -150,7 +174,7 @@ once X1 closed. `scripts/schema-baseline-equivalence.sh` proves the fold against
 `14e8d0cfb` on real Cassandra: identical `system_schema` rows and seeds. Every
 existing keyspace must be recreated (`down -v`); after the first production
 deploy `001` is frozen and changes resume at `002` (the disposable pilot does not
-trigger this; see the [schema contract](docs/DATABASE-GUIDE.md#v1-baseline-fold-2026-10-19)).
+trigger this; the first real upload of the January 2027 pilot does; see the [schema contract](docs/DATABASE-GUIDE.md#v1-baseline-fold-2026-10-19)).
 No runtime behaviour change.
 PRE-GC/A1 OPEN, ordinary GC OFF.
 

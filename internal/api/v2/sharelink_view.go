@@ -476,7 +476,7 @@ func (h *ShareLinkViewHandler) resolveShareLink(token string, countView bool) (*
 		return h.shareLinkResolver(token)
 	}
 
-	var orgID, libraryID, filePath, permission, createdBy, passwordHash string
+	var orgID, libraryID, filePath, permission, createdBy, passwordHash, linkType string
 	var expiresAt *time.Time
 	var createdAt time.Time
 	var downloadCount, uploadCount int
@@ -485,11 +485,12 @@ func (h *ShareLinkViewHandler) resolveShareLink(token string, countView bool) (*
 
 	err := h.db.Session().Query(`
 		SELECT org_id, library_id, file_path, permission, created_by, expires_at,
-		       download_count, upload_count, max_downloads, password_hash, active, single_use, created_at
+		       download_count, upload_count, max_downloads, password_hash, active, single_use, created_at, link_type
 		FROM share_links WHERE link_token = ?
 	`, token).Scan(&orgID, &libraryID, &filePath, &permission, &createdBy, &expiresAt,
-		&downloadCount, &uploadCount, &maxDownloads, &passwordHash, &active, &singleUse, &createdAt)
-	if err != nil {
+		&downloadCount, &uploadCount, &maxDownloads, &passwordHash, &active, &singleUse, &createdAt, &linkType)
+	// Upload and internal links share this table and must not serve content here.
+	if err != nil || linkType != "share" {
 		return nil, fmt.Errorf("share link not found")
 	}
 
@@ -497,15 +498,16 @@ func (h *ShareLinkViewHandler) resolveShareLink(token string, countView bool) (*
 	// This is semantically distinct from expiration — a disabled link can be re-enabled on reactivation.
 	isDisabled := !active
 
-	// A link cannot outlive its creator's access. Downloads already enforce this
-	// when the minted token is used; the inline paths (raw, preview, listing)
-	// read content directly, so the link itself has to be refused.
+	// A link cannot outlive its creator's right to share the library externally.
+	// Downloads already recheck access when the minted token is used; the inline
+	// paths (raw, preview, listing) read content directly, so the link itself has
+	// to be refused.
 	if !isDisabled {
-		creatorCanRead, err := h.permMiddleware.HasLibraryAccess(orgID, createdBy, libraryID, middleware.PermissionR)
+		creatorPerm, flags, err := h.permMiddleware.GetLibraryPermissionWithFlags(orgID, createdBy, libraryID)
 		if err != nil {
 			return nil, fmt.Errorf("check share link creator access: %w", err)
 		}
-		isDisabled = !creatorCanRead
+		isDisabled = creatorPerm == middleware.PermissionNone || !flags.DownloadExternalLink
 	}
 
 	// Check time expiration and download limit (true "expired" states, unrelated to admin disable)
@@ -625,15 +627,20 @@ func (h *ShareLinkViewHandler) loadShareLink(token string) (*shareLinkData, erro
 
 func (h *ShareLinkViewHandler) resolveUploadLink(token string) (*uploadLinkData, error) {
 	data := &uploadLinkData{}
+	var linkType string
 	err := h.db.Session().Query(`
-		SELECT org_id, library_id, file_path, created_by, password_hash, expires_at, active, single_use, created_at
+		SELECT org_id, library_id, file_path, created_by, password_hash, expires_at, active, single_use, created_at, link_type
 		FROM share_links WHERE link_token = ?
 	`, token).Scan(
 		&data.orgID, &data.libraryID, &data.filePath, &data.createdBy,
-		&data.passwordHash, &data.expiresAt, &data.active, &data.singleUse, &data.createdAt,
+		&data.passwordHash, &data.expiresAt, &data.active, &data.singleUse, &data.createdAt, &linkType,
 	)
 	if err != nil {
 		return nil, err
+	}
+	// Share and internal links share this table and must not accept uploads here.
+	if linkType != "upload" {
+		return nil, fmt.Errorf("upload link not found")
 	}
 	return data, nil
 }

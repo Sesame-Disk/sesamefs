@@ -80,8 +80,10 @@ type AccessToken struct {
 	// "" exactly, so a new value is refused there until it is admitted on
 	// purpose. (An earlier version of this comment listed "web" as an
 	// equivalent regular-user value; nothing has ever minted it.)
-	Source    string
-	SourceID  string // Stable non-secret identity for the originating public link
+	Source string
+	// SourceID is the stable non-secret identity of the originating public link.
+	// On a sync token it is instead the API key scope that limits it, or "".
+	SourceID  string
 	AuthToken string // User's auth token (for one-time login tokens)
 	ExpiresAt time.Time
 	CreatedAt time.Time
@@ -92,7 +94,7 @@ type TokenStore interface {
 	CreateUploadToken(orgID, repoID, path, userID string) (string, error)
 	CreateUpdateToken(orgID, repoID, path, userID string) (string, error)
 	CreateDownloadToken(orgID, repoID, path, userID string) (string, error)
-	CreateSyncToken(orgID, repoID, userID string) (string, error)
+	CreateSyncToken(orgID, repoID, userID, scope string) (string, error)
 	CreateLinkUploadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 	CreateLinkDownloadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 	GetToken(tokenStr string, expectedType TokenType) (*AccessToken, bool)
@@ -216,9 +218,10 @@ func (tm *TokenManager) CreateDownloadToken(orgID, repoID, path, userID string) 
 // leaving the caller unable to pass anything else is the point. The previous
 // design minted these through CreateDownloadToken with a literal "/" argument,
 // which meant a file-scoped download token and a sync credential differed only
-// by the value one caller happened to pass.
-func (tm *TokenManager) CreateSyncToken(orgID, repoID, userID string) (string, error) {
-	token, err := tm.createToken(TokenTypeSync, orgID, repoID, "/", userID, "", "", false, tm.tokenTTL)
+// by the value one caller happened to pass. scope is described on
+// db.TokenStore.CreateSyncToken.
+func (tm *TokenManager) CreateSyncToken(orgID, repoID, userID, scope string) (string, error) {
+	token, err := tm.createToken(TokenTypeSync, orgID, repoID, "/", userID, "", scope, false, tm.tokenTTL)
 	if err != nil {
 		return "", err
 	}
@@ -2119,6 +2122,17 @@ func checkSeafHTTPUploadFinalizeContext(ctx context.Context, repoID, phase strin
 	return fmt.Errorf("upload finalize lost exclusivity for repo %s during %s: %w", repoID, phase, ctx.Err())
 }
 
+// linkUploadStaysInFolder reports whether an upload made through a public link lands
+// in the link's folder or below it. parentDir must be absolute and clean.
+func linkUploadStaysInFolder(linkPath, parentDir, filename string) bool {
+	// "." and ".." would move the destination after parentDir was checked.
+	if path.Base(path.Join(parentDir, filename)) != filename {
+		return false
+	}
+	folder := path.Clean("/" + linkPath)
+	return folder == "/" || parentDir == folder || strings.HasPrefix(parentDir, folder+"/")
+}
+
 // HandleUpload handles file uploads via the upload token.
 // Supports both single-shot uploads and chunked/resumable uploads (via Content-Range header).
 // Large files are split into blocks and streamed to S3 — never fully loaded into RAM.
@@ -2288,6 +2302,13 @@ func (h *SeafHTTPHandler) HandleUpload(c *gin.Context) {
 	}
 	parentDir = path.Clean(parentDir)
 
+	// parent_dir and relative_path come from the request. Whoever holds a public link
+	// may write only to the folder it was created for.
+	if token.Source == "link" && !linkUploadStaysInFolder(token.Path, parentDir, filename) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "upload is outside the folder of this link"})
+		return
+	}
+
 	log.Printf("[HandleUpload] relativePath=%s, parentDir=%s, filename=%s", relativePath, parentDir, filename)
 
 	filePath := path.Join(parentDir, filename)
@@ -2349,11 +2370,7 @@ func (h *SeafHTTPHandler) HandleUpload(c *gin.Context) {
 		if existingUpload == nil || !existingUpload.HasQuotaPrecheck(parentDir, total, replaceFile) {
 			if _, _, err := h.checkUploadStorageQuotaForCurrentHead(token.OrgID, token.RepoID, token.UserID, parentDir, filename, total, replaceFile); err != nil {
 				log.Printf("[HandleUpload] Chunked upload storage quota check failed: %v", err)
-				if errors.Is(err, errStorageQuotaExceeded) {
-					c.JSON(http.StatusForbidden, gin.H{"error": "storage quota exceeded"})
-				} else {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check storage quota"})
-				}
+				writeSeafHTTPUploadError(c, err, "failed to check storage quota")
 				return
 			}
 		}
@@ -2516,11 +2533,7 @@ func (h *SeafHTTPHandler) HandleUpload(c *gin.Context) {
 	storageDeltaBytes, storageDeltaFiles, err := checkUploadStorageQuotaForCurrentHeadFn(h, token.OrgID, token.RepoID, token.UserID, parentDir, filename, finalSize, replaceFile)
 	if err != nil {
 		log.Printf("[HandleUpload] Storage quota check failed: %v", err)
-		if errors.Is(err, errStorageQuotaExceeded) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "storage quota exceeded"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check storage quota"})
-		}
+		writeSeafHTTPUploadError(c, err, "failed to check storage quota")
 		return
 	}
 
@@ -2668,6 +2681,10 @@ func (h *SeafHTTPHandler) HandleUpload(c *gin.Context) {
 
 var errStorageQuotaExceeded = errors.New("storage quota exceeded")
 
+// errUploadPathConflict means the upload would turn an existing file into a folder, or
+// a folder into a file, dropping what was there from the library.
+var errUploadPathConflict = errors.New("upload path conflicts with an existing entry")
+
 var zipBatchResolveBlockIDsFn = streaming.BatchResolveBlockIDsContext
 
 var cleanupChunkUploadFn = func(upload *ChunkUpload) {
@@ -2690,6 +2707,8 @@ func (h *SeafHTTPHandler) handleChunkedFinalizeError(upload *ChunkUpload, err er
 		scope = "seafhttp_chunk_conflict"
 	case errors.Is(err, errStorageQuotaExceeded):
 		scope = "seafhttp_chunk_quota"
+	case errors.Is(err, errUploadPathConflict):
+		scope = "seafhttp_chunk_path_conflict"
 	case errors.Is(err, v2.ErrBlockMutationOutcomeUnknown):
 		scope = "seafhttp_chunk_block_unknown"
 	case errors.Is(err, v2.ErrBlockDeleteInProgress):
@@ -2723,6 +2742,8 @@ func writeSeafHTTPUploadError(c *gin.Context, err error, genericMsg string) {
 		writeLibraryEncryptedNotUnlocked(c)
 	case errors.Is(err, errStorageQuotaExceeded):
 		c.JSON(http.StatusForbidden, gin.H{"error": "storage quota exceeded"})
+	case errors.Is(err, errUploadPathConflict):
+		c.JSON(http.StatusBadRequest, gin.H{"error": errUploadPathConflict.Error()})
 	default:
 		log.Printf("[HandleUpload] Unexpected upload failure (%s): %v", genericMsg, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": genericMsg})
@@ -2914,12 +2935,19 @@ func (h *SeafHTTPHandler) uploadStorageDeltaForRoot(repoID, rootFSID, parentDir,
 	}
 	for _, entry := range entries {
 		if entry["name"] == filename {
+			if isDirectoryEntry(entry) {
+				return 0, 0, fmt.Errorf("%w: %s is a folder", errUploadPathConflict, filename)
+			}
 			return fileSize - entrySize(entry), 0, nil
 		}
 	}
 	return fileSize, 1, nil
 }
 
+// directoryEntriesAtPath lists dirPath, or nothing when it does not exist yet. It fails
+// with errUploadPathConflict when a component is a file. Every publication attempt calls
+// it, through uploadStorageDeltaForRoot, on the root it is about to extend;
+// traverseAndAddFile relies on that and would otherwise replace the file with a folder.
 func (h *SeafHTTPHandler) directoryEntriesAtPath(repoID, rootFSID, dirPath string) ([]map[string]interface{}, error) {
 	entries, err := h.readDirectoryEntries(repoID, rootFSID)
 	if err != nil {
@@ -2938,6 +2966,9 @@ func (h *SeafHTTPHandler) directoryEntriesAtPath(repoID, rootFSID, dirPath strin
 		var childID string
 		for _, entry := range entries {
 			if entry["name"] == part {
+				if !isDirectoryEntry(entry) {
+					return nil, fmt.Errorf("%w: %s is a file", errUploadPathConflict, part)
+				}
 				if id, ok := entry["id"].(string); ok {
 					childID = id
 				}
@@ -2973,6 +3004,11 @@ func (h *SeafHTTPHandler) readDirectoryEntries(repoID, fsID string) ([]map[strin
 		return nil, fmt.Errorf("failed to parse directory entries: %w", err)
 	}
 	return entries, nil
+}
+
+func isDirectoryEntry(entry map[string]interface{}) bool {
+	mode, _ := entry["mode"].(float64) // entries always come from JSON
+	return int64(mode)&0170000 == 040000
 }
 
 func entrySize(entry map[string]interface{}) int64 {

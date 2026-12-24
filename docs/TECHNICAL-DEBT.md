@@ -1297,8 +1297,7 @@ tokens. The adjacent route-surface audit remains open.
   `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01`,
   `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01`,
   `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` and
-  `ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01`.
-  The unified `share_links`
+  `ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01`. The unified `share_links`
   mutation handlers now validate `link_type` so they cannot cross-mutate
   upload-links and share-links; custom share-permission mutations now require
   `admin` scope. The legacy read-only `GetShareLink` is not covered by that type

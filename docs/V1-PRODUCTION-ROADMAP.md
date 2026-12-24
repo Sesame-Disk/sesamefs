@@ -7,6 +7,7 @@ This is a dated v1 planning document, not the source of record for current issue
 Use [OPEN-WORK-INDEX.md](OPEN-WORK-INDEX.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for
 current deployment blockers, and [X1-CRITICAL-PATH.md](X1-CRITICAL-PATH.md) for GC gates.
 An old checklist or priority here does not override those records.
+The order of work for the January 2027 pilot is in [PILOT-PRIORITIES-2027-01.md](PILOT-PRIORITIES-2027-01.md).
 
 **Current GC gate:** X1 is CLOSED for its accepted physical-life scope (2026-10-17). Destructive GC remains blocked by the OPEN PRE-GC/A1 activation gate; `GC_ENABLED=false` is mandatory fleet-wide (X2 closed 2026-08-14); see `X1-CRITICAL-PATH.md`
 
@@ -454,8 +455,10 @@ sessions now preserve scope metadata with central sync/library enforcement. The 
 **Current state:** No backup scripts, no restore runbook, no defined RTO/RPO, no documented
 disaster recovery procedure exists anywhere in the repository.
 
-*2026-11-06: deferred by the maintainer while the [internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#maintainer-decisions-2026-11-06)
-data is disposable; tracked as `ISSUE-BACKUP-RESTORE-MISSING-01`.*
+*2026-12-22: no longer deferred. Pilot data must survive, so this
+[blocks the first pilot phase](./PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
+2026-11-06: deferred by the maintainer while the [internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#maintainer-decisions-2026-11-06)
+data was disposable; tracked as `ISSUE-BACKUP-RESTORE-MISSING-01`.*
 
 **This is a prerequisite for production.** Without a tested backup and restore procedure,
 data loss in production (hardware failure, accidental deletion, ransomware, cloud provider
