@@ -40,7 +40,7 @@ Maintainer decisions, 2026-12-22, and the upload flow, 2026-12-23. They replace 
 
 | Decision | Consequence |
 |---|---|
-| Pilot data must survive | Backup and restore become a prerequisite. The first real upload freezes `001` |
+| Pilot data must survive | Backup and restore become a prerequisite. The first real upload freezes `001`. The environment can no longer be rebuilt, so enabling GC later needs an [assessment of the existing data](./X1-CRITICAL-PATH.md#first-production-deployment-contract) as well as PRE-GC/A1 |
 | Internal users first, then invited customers | Two closing lists. Invited users do not start until the second one closes |
 | Web and Seafile desktop from the first day | Mobile, SeaDrive and OnlyOffice are out of this list |
 | Large web uploads use [web block upload](#web-uploads-two-mechanisms) | It is off in production today and has its own closing list |
@@ -58,7 +58,7 @@ recommendation is a proposal.
 | D3 | Desktop conflicts: two edits, an edit against a deletion, the same new name, a file against a folder | **Never drop content.** With two contents, publish the second as a conflict copy; with an edit against a deletion, keep the edited file. First confirm the naming and behaviour the official client expects. Leaving `503` protects the content but blocks the user |
 | D4 | Recovery targets: how much data may be lost and how long a restore may take | Needed to size backup frequency. Daily is a starting proposal, not a measured need |
 | D5 | May an `rw` recipient reshare a library? (`ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01`) | **No**, unless the product wants it. It changes behaviour for existing sharers |
-| D6 | Deletion for invited customers while GC is off | **Tell them in writing** that deleted content stays in storage. Erasure needs PRE-GC/A1 or a separate procedure |
+| D6 | Deletion for invited customers while GC is off | **Tell them in writing** that deleted content stays in storage and its space is not recovered. Changing that needs PRE-GC/A1 **and** the assessment of the pilot's data, which has not started, or a separate erasure procedure |
 
 ### D1 in detail
 

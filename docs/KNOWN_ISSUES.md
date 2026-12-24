@@ -12511,10 +12511,7 @@ are tracked separately rather than widened into this fix:
 - `ISSUE-APIKEY-REPO-TOKEN-MINTS-USER-KEYS-01` (P1): resolved 2026-12-22 in the
   same PR, because the gap also let repo API tokens delete upload links through
   the organization and platform administration routes.
-- `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` (P1): legacy
-  `ShareHandler.CreateShareLink` (`/api/v2/share-links`) checks only live
-  library existence in the org; it does not verify user authority or API-key
-  scope.
+- `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` (P1): resolved 2026-12-22 in PR #345.
 - `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): resolved 2026-12-23 in PR #345.
 - `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01` (P2): `LeaveShareRepo` removes a
   received share without applying the credential scope ceiling.

@@ -423,10 +423,10 @@ Three gates, kept separate on purpose:
 - **Single-node go-live** — blocked by the resource-amplification finding
   below (`ISSUE-SYNC-FSID-WORK-AMPLIFICATION-01`). The API-key mutation-scope
   bypass (`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`) was fixed
-  2026-12-17. Additional P1/P2 API-key follow-ups registered that day remain
-  OPEN (see High/Medium table): repo tokens can reach user-key management,
-  legacy share-link creation lacks authority/scope, share-link mutations lack
-  scope, and `LeaveShareRepo` lacks scope. `ISSUE-RECVFS-DECOMPRESSION-AMPLIFICATION-01`
+  2026-12-17. Of the API-key follow-ups registered that day, repo tokens reaching
+  user-key management (#342), legacy share-link creation and share-link mutations
+  (#345) are resolved; `LeaveShareRepo` and smart-link creation still lack scope
+  (P2, see the table). `ISSUE-RECVFS-DECOMPRESSION-AMPLIFICATION-01`
   was fixed 2026-10-05 (see Recently closed). Nothing about GC gates these,
   and closing X1 does not close them. `ISSUE-ZIP-STREAM-LATEFAIL-01` is Medium
   per the registry, not a go-live blocker. The maintainer
