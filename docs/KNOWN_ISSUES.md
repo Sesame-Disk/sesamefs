@@ -445,7 +445,12 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
   exceeded its 5 s wait for an asynchronous projection in one full run, then passed 6/6
   on both #345 and `main`. The same failure is recorded in
   [E1-15D](./E1-15D-POST-D-CONTRACT-DECISION.md). It failed again on 2026-12-24 in one of
-  two full runs of #346, with other suites running on the same host.
+  two full runs of #346, with other suites running on the same host, and in one of #347
+  with nothing else from the suites running. In a loop it failed 1 of 60 times, in an earlier wait
+  of the same test. Likely cause, not proven: it compares organization and platform
+  totals with a baseline, while the test stack's GC scanner recomputes those totals every
+  30 s; a recount in between moves them and a longer wait does not help. Recounting before
+  taking the baseline should fix it.
 - `internal/api` failed in 2 of 4 first runs and then passed 6/6 on both versions. The one
   failure identified was `TestSyncBlockDownloadAdmissionIdleTimeoutBoundsStalledReaderOpen`,
   which depends on an 80 ms idle timeout. The cause of the other was not recorded. It also
