@@ -6,6 +6,7 @@ import (
 
 	"github.com/Sesame-Disk/sesamefs/internal/config"
 	"github.com/Sesame-Disk/sesamefs/internal/db"
+	"github.com/Sesame-Disk/sesamefs/internal/middleware"
 	"github.com/Sesame-Disk/sesamefs/internal/models"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -16,15 +17,15 @@ import (
 type ShareHandler struct {
 	db           *db.DB
 	config       *config.Config
-	shareHandler *ShareLinkHandler // reuse insert/delete helpers
+	shareHandler *ShareLinkHandler // reuse authorization and insert/delete helpers
 }
 
 // RegisterShareRoutes registers share routes
-func RegisterShareRoutes(rg *gin.RouterGroup, database *db.DB, cfg *config.Config) {
+func RegisterShareRoutes(rg *gin.RouterGroup, database *db.DB, cfg *config.Config, permMiddleware *middleware.PermissionMiddleware) {
 	h := &ShareHandler{
 		db:           database,
 		config:       cfg,
-		shareHandler: &ShareLinkHandler{db: database},
+		shareHandler: NewShareLinkHandler(database, "", permMiddleware, cfg),
 	}
 
 	shares := rg.Group("/share-links")
@@ -63,6 +64,9 @@ func (h *ShareHandler) ListShareLinks(c *gin.Context) {
 	) {
 		// Only return share links
 		if linkType != "share" {
+			continue
+		}
+		if hidesShareLink(c, libID, permission) {
 			continue
 		}
 		libUUID, _ := uuid.Parse(libID)
@@ -105,6 +109,10 @@ type CreateShareLinkRequest struct {
 
 // CreateShareLink creates a new share link
 func (h *ShareHandler) CreateShareLink(c *gin.Context) {
+	if !requireShareLinkMutationCredential(c) {
+		return
+	}
+
 	var req CreateShareLinkRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -126,6 +134,12 @@ func (h *ShareHandler) CreateShareLink(c *gin.Context) {
 		writeLiveLibraryStateError(c, err)
 		return
 	}
+
+	expireDays, ok := h.shareHandler.authorizeShareLinkCreation(c, orgID, userID, req.RepoID, req.ExpireDays, false)
+	if !ok {
+		return
+	}
+	req.ExpireDays = expireDays
 
 	// Normalize permission to JSON
 	permissionJSON := normalizePermissionInput(req.Permission)
@@ -249,6 +263,10 @@ func (h *ShareHandler) GetShareLink(c *gin.Context) {
 
 // DeleteShareLink deletes a share link
 func (h *ShareHandler) DeleteShareLink(c *gin.Context) {
+	if !requireShareLinkMutationCredential(c) {
+		return
+	}
+
 	token := c.Param("token")
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")

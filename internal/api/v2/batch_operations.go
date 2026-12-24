@@ -375,6 +375,11 @@ func (h *BatchOperationHandler) handleBatchOperation(c *gin.Context, opType stri
 		return
 	}
 
+	// A repo API token must not reach a source outside its own library.
+	if !requireContentWriteCredential(c, req.SrcRepoID) {
+		return
+	}
+
 	// CUSTOM PERMISSION CHECK: modify (move) or copy flag
 	if h.permMiddleware != nil {
 		flag := "modify"
@@ -392,19 +397,18 @@ func (h *BatchOperationHandler) handleBatchOperation(c *gin.Context, opType stri
 		return
 	}
 
-	// Permission check for destination repo (if different)
-	if req.SrcRepoID != req.DstRepoID {
-		if h.permMiddleware != nil {
-			hasWrite, err := h.permMiddleware.HasLibraryAccessCtx(c, orgID, userID, req.DstRepoID, middleware.PermissionRW)
-			if err != nil {
-				log.Printf("[BatchOperation] Failed to check dst permissions: %v", err)
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
-				return
-			}
-			if !hasWrite {
-				c.JSON(http.StatusForbidden, gin.H{"error": "you do not have write permission to destination library"})
-				return
-			}
+	// Permission check for destination repo, also when it is the source: the
+	// copy flag above is granted to read-only members.
+	if h.permMiddleware != nil {
+		hasWrite, err := h.permMiddleware.HasLibraryAccessCtx(c, orgID, userID, req.DstRepoID, middleware.PermissionRW)
+		if err != nil {
+			log.Printf("[BatchOperation] Failed to check dst permissions: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
+			return
+		}
+		if !hasWrite {
+			c.JSON(http.StatusForbidden, gin.H{"error": "you do not have write permission to destination library"})
+			return
 		}
 	}
 

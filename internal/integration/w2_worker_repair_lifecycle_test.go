@@ -273,7 +273,7 @@ func TestW2WorkerRepairLifecycle(t *testing.T) {
 		initial := borrowedFSReadHead(t, database, tenant.orgID, repo)
 		content := []byte("w2-worker-late-repair-" + uuid.NewString())
 		tokens := dbpkg.NewTokenStore(database, time.Hour)
-		token, err := tokens.CreateSyncToken(tenant.orgID, repo, tenant.userID)
+		token, err := tokens.CreateSyncToken(tenant.orgID, repo, tenant.userID, "")
 		if err != nil {
 			t.Fatal(err)
 		}

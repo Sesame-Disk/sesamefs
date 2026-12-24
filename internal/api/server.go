@@ -965,6 +965,13 @@ func (s *Server) authMiddleware() gin.HandlerFunc {
 					if err := s.enforceAccountStatus(c, generatedBy, orgID); err != nil {
 						return
 					}
+					// The token runs as its generator, so handlers that check only
+					// the user would open the generator's other libraries.
+					if target := c.Param("repo_id"); target != "" && target != repoID {
+						c.JSON(http.StatusForbidden, gin.H{"error": "API token does not have access to this library"})
+						c.Abort()
+						return
+					}
 					c.Set("user_id", generatedBy)
 					c.Set("org_id", orgID)
 					c.Set("repo_api_token", true)
@@ -1022,6 +1029,9 @@ func (s *Server) smartLinkAuthMiddleware() gin.HandlerFunc {
 					c.Set("org_id", session.OrgID)
 					c.Set("email", session.Email)
 					c.Set("role", session.Role)
+					if session.APIKeyScope != "" {
+						c.Set("api_key_scope", session.APIKeyScope)
+					}
 					c.Next()
 					return
 				}
@@ -1172,6 +1182,9 @@ func (s *Server) syncAuthMiddleware() gin.HandlerFunc {
 			}
 			c.Set("user_id", accessToken.UserID)
 			c.Set("org_id", accessToken.OrgID)
+			if accessToken.SourceID != "" {
+				c.Set("api_key_scope", accessToken.SourceID)
+			}
 			c.Next()
 			return
 		}
@@ -1186,6 +1199,9 @@ func (s *Server) syncAuthMiddleware() gin.HandlerFunc {
 					c.Set("org_id", session.OrgID)
 					c.Set("email", session.Email)
 					c.Set("role", session.Role)
+					if session.APIKeyScope != "" {
+						c.Set("api_key_scope", session.APIKeyScope)
+					}
 					c.Next()
 					return
 				}
@@ -2001,7 +2017,11 @@ func (s *Server) handleRepoTokens(c *gin.Context) {
 		}
 
 		// Generate a sync token for this repo
-		token, err := s.tokenStore.CreateSyncToken(orgID, repoID, userID)
+		scope, ok := v2.SyncTokenScope(c, repoID)
+		if !ok {
+			continue
+		}
+		token, err := s.tokenStore.CreateSyncToken(orgID, repoID, userID, scope)
 		if err != nil {
 			continue
 		}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Sesame-Disk/sesamefs/internal/apikeys"
 	dbpkg "github.com/Sesame-Disk/sesamefs/internal/db"
 	"github.com/Sesame-Disk/sesamefs/internal/middleware"
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
@@ -130,6 +131,10 @@ func (h *DeletedLibraryHandler) RestoreDeletedRepo(c *gin.Context) {
 		return
 	}
 
+	if !requireLibraryOwnerCredential(c, apikeys.ScopeReadWrite) {
+		return
+	}
+
 	callerRole, err := resolveDeletedLibraryCallerRole(c, h.permMiddleware)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
@@ -213,6 +218,10 @@ func (h *DeletedLibraryHandler) PermanentDeleteRepo(c *gin.Context) {
 
 	if callerOrgID == "" || repoID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing parameters"})
+		return
+	}
+
+	if !requireLibraryOwnerCredential(c, apikeys.ScopeReadWrite) {
 		return
 	}
 

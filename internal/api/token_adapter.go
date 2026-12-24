@@ -42,8 +42,8 @@ func (a *CassandraTokenAdapter) CreateLinkDownloadToken(orgID, repoID, path, use
 }
 
 // CreateSyncToken creates the repository sync credential.
-func (a *CassandraTokenAdapter) CreateSyncToken(orgID, repoID, userID string) (string, error) {
-	return a.store.CreateSyncToken(orgID, repoID, userID)
+func (a *CassandraTokenAdapter) CreateSyncToken(orgID, repoID, userID, scope string) (string, error) {
+	return a.store.CreateSyncToken(orgID, repoID, userID, scope)
 }
 
 // GetToken retrieves and validates a token
