@@ -122,22 +122,30 @@ Object data starts with a type byte:
   authority. API callers must always send an explicit valid `scope`.
 - `admin` is never a UI default. An authorized user or platform operator must
   select it explicitly for trusted administration tooling.
-- Share-link and upload-link create, update and delete require `read-write` or `admin`. User/group
+- Share-link and upload-link create, update and delete, and upload-link lists, require `read-write` or `admin`. User/group
   share and custom share-permission create, update and delete require `admin`, even
   for the library owner. A `read-write` key, or a session obtained with it through
   `/api2/auth-token/`, receives `403` on those share mutations. Only admin-capable
   users can create `admin` keys; other users share through a web or SSO session.
 - Every content write (folders, files, uploads and upload links, locks, tags, trash) and
   library create, delete, restore or purge requires `read-write` or `admin`; a
-  `read` key opens OnlyOffice documents in view mode.
+  `read` key opens OnlyOffice documents in view mode. The sync protocol applies the
+  same limit: sync tokens issued to a limited credential keep it, and `download-info`
+  reports `"permission": "r"`.
 - Creating, changing or deleting groups and their members requires `read-write` or `admin`.
 - Restoring or purging another user's trashed library requires `admin`.
-- A repo API token writes files, folders and tags only in the library it was issued for,
-  only with `rw`, and cannot create or delete libraries.
+- Share-link lists omit links that accept uploads when the credential cannot write to
+  that library, and omit links of other libraries for a repo API token.
+- A repo API token opens only the library it was issued for; routes that name another
+  one return `403`. Library lists, search and starred items still show metadata of the
+  user's other libraries (`ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01`, to be
+  fixed). It writes files, folders and tags only with `rw`, cannot create or delete
+  libraries, and gets sync tokens only for that library.
 - Repo API tokens receive `403` on all of the link, share and group mutations above, on API-key management and
   on the organization and platform administration routes that require `admin` scope.
 - Raw API keys are only returned on creation and are never persisted in plaintext
-- Revoking an API key also invalidates sync/API-token sessions minted from that key
+- Revoking an API key also invalidates sessions minted from that key. Repository sync
+  tokens are not revoked yet (`ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01`)
 - If an API key has an expiry, the `/api2/auth-token/` session created from it cannot outlive that key
 
 ### Admin User API Keys - ✅ Complete
@@ -583,7 +591,7 @@ retained and the deferred-orphan retry lifecycle is not implemented.
 
 | Endpoint | Method | Status | Description |
 |----------|--------|--------|-------------|
-| `/api/v2.1/repos/:id/repo-tags/` | GET/POST | ✅ | Manage repo tags |
+| `/api/v2.1/repos/:id/repo-tags/` | GET/POST | ✅ | Manage repo tags. `can_modify_tags` in `GET /api/v2.1/repos/:id/dir/` and in `file/detail/` says whether the caller may change them |
 | `/api/v2.1/repos/:id/file-tags/` | GET/POST/DELETE | ✅ | Tag files |
 
 ### Batch Operations

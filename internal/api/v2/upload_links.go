@@ -86,6 +86,12 @@ func RegisterUploadLinkRoutes(rg *gin.RouterGroup, database *db.DB, serverURL st
 // ListUploadLinks returns upload links for the authenticated user
 // Implements: GET /api/v2.1/upload-links/?repo_id=xxx
 func (h *UploadLinkHandler) ListUploadLinks(c *gin.Context) {
+	// Each listed token lets its holder upload, so listing needs the same
+	// credential as creating one.
+	if !requireUploadLinkMutationCredential(c) {
+		return
+	}
+
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 	repoIDFilter := c.Query("repo_id")

@@ -23,6 +23,9 @@ and X2 closed, and none of it has run on a real deployment.
 
 ### Maintainer decisions (2026-11-06)
 
+**Superseded 2026-12-22** for data and backup: pilot data must now survive. See the
+[January 2027 priorities](./PILOT-PRIORITIES-2027-01.md#premises).
+
 | Decision | Consequence |
 |---|---|
 | **Pilot data is disposable** | No upgrade or legacy-data obligation yet. The environment may be rebuilt at any time. The pilot does not trigger the `001` freeze ([schema contract](./DATABASE-GUIDE.md#v1-baseline-fold-2026-10-19)) |

@@ -68,25 +68,41 @@ func (h *TagHandler) requireTagAccess(required middleware.LibraryPermission) gin
 			return
 		}
 		repoID := repoUUID.String()
-		if required == middleware.PermissionRW && !h.ensureLiveLibraryByID(c, repoID) {
-			c.Abort()
-			return
+		orgID := c.GetString("org_id")
+		var allowed bool
+		if required == middleware.PermissionRW {
+			allowed, err = canModifyTags(c, h.permMiddleware, repoID)
+		} else {
+			allowed, err = h.permMiddleware.HasLibraryAccessCtx(c, orgID, c.GetString("user_id"), repoID, required)
 		}
-		allowed, err := h.permMiddleware.HasLibraryAccessCtx(c, c.GetString("org_id"), c.GetString("user_id"), repoID, required)
 		if err != nil {
 			log.Printf("[tags] Failed to check permissions for library %s: %v", repoID, err)
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
 			return
 		}
-		if allowed && required == middleware.PermissionRW {
-			allowed = h.permMiddleware.RequirePermFlagForRepo(c, repoID, "modify")
-		}
 		if !allowed {
+			// Scoped to the caller's organization, so another organization's
+			// library looks the same as one that does not exist.
+			if respondIfLibraryMissing(c, h.db.Session(), orgID, repoID) {
+				c.Abort()
+				return
+			}
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "you do not have permission to access tags in this library"})
 			return
 		}
 		c.Next()
 	}
+}
+
+// canModifyTags reports whether the request may change the library's tags. The
+// tag routes enforce it and the web UI shows its tag controls from it, so both
+// count every share the user has.
+func canModifyTags(c *gin.Context, perm *middleware.PermissionMiddleware, repoID string) (bool, error) {
+	allowed, err := perm.HasLibraryAccessCtx(c, c.GetString("org_id"), c.GetString("user_id"), repoID, middleware.PermissionRW)
+	if err != nil || !allowed {
+		return false, err
+	}
+	return perm.RequirePermFlagForRepo(c, repoID, "modify"), nil
 }
 
 // RepoTag represents a repository tag

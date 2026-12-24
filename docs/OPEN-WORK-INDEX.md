@@ -1,11 +1,20 @@
 # Open Work Index
 
+## January 2027 pilot priorities (2026-12-22)
+
+[Ordered closing lists](./PILOT-PRIORITIES-2027-01.md) for internal users and then invited
+customers, with the decisions needed first. Verified on `main@102c7cbad` with a three-DC
+rehearsal. **Not ready for either phase yet.** Pilot data must now survive, which replaces the
+disposable-pilot decision below. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01` and
+`ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`. Updated 2026-12-24 on `main@134c6fa3f`. No gate closes.
+PRE-GC/A1 OPEN, GC OFF.
+
 ## Internal deployment readiness verification (2026-11-06)
 
 [Dated verification on main@a21f4203d](./PROD-READINESS-VERIFICATION-20261106.md):
 the application path works on the production compose with GC off. Maintainer decision:
 **disposable internal pilot on three DCs**, backup deferred, the two go-live blockers
-accepted for that pilot and fixed along the way. The three-DC rehearsal found two items to
+accepted for that pilot and fixed along the way (superseded by the section above). The three-DC rehearsal found two items to
 fix or work around first: `ISSUE-CASSANDRA-BOOTSTRAP-3DC-ROLE-01` and
 `ISSUE-CASSANDRA-TIMEOUTS-WAN-01`, the latter as mitigation for
 `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`. New pre-existing registrations are in
@@ -414,16 +423,18 @@ Three gates, kept separate on purpose:
 - **Single-node go-live** — blocked by the resource-amplification finding
   below (`ISSUE-SYNC-FSID-WORK-AMPLIFICATION-01`). The API-key mutation-scope
   bypass (`ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01`) was fixed
-  2026-12-17. Additional P1/P2 API-key follow-ups registered that day remain
-  OPEN (see High/Medium table): repo tokens can reach user-key management,
-  legacy share-link creation lacks authority/scope, share-link mutations lack
-  scope, and `LeaveShareRepo` lacks scope. `ISSUE-RECVFS-DECOMPRESSION-AMPLIFICATION-01`
+  2026-12-17. Of the API-key follow-ups registered that day, repo tokens reaching
+  user-key management (#342), legacy share-link creation and share-link mutations
+  (#345) are resolved; `LeaveShareRepo` and smart-link creation still lack scope
+  (P2, see the table). `ISSUE-RECVFS-DECOMPRESSION-AMPLIFICATION-01`
   was fixed 2026-10-05 (see Recently closed). Nothing about GC gates these,
   and closing X1 does not close them. `ISSUE-ZIP-STREAM-LATEFAIL-01` is Medium
   per the registry, not a go-live blocker. The maintainer
   [accepted both original blockers for the disposable internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#accepted-go-live-blockers)
   (2026-11-06); the remaining resource-amplification finding and these
-  follow-ups stay OPEN and still block external users or data that must survive.
+  follow-ups stay OPEN and still block external users. On 2026-12-24 the maintainer
+  [accepted `pack-fs` again](./PILOT-PRIORITIES-2027-01.md#accepted-for-this-phase), with
+  conditions, for internal users whose data must survive.
 - **Multi-instance operation** — additionally blocked by the node-local
   state issues in the table below.
 
@@ -443,7 +454,7 @@ provenance boundary).
 | `ISSUE-UPLOAD-CHUNK-MULTINODE-01` | HIGH | Chunked-upload state is node-local; non-sticky routing silently loses files | Readiness B1 — **multi-instance only** |
 | `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01` | HIGH | Desktop-SSO pending token is in-memory per process | Readiness B5 — **multi-instance only** |
 | `ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01` | HIGH | Web login state and PKCE verifier are in-memory per process | [Verification 2026-11-06](./PROD-READINESS-VERIFICATION-20261106.md), reproduced across two regions — **multi-instance only** |
-| `ISSUE-GEO-DNS-PER-PROCESS-STATE-01` | P2 | One geographic hostname over three regions: a client whose DNS answer changes region mid-login or mid-upload fails it | [known issue](./KNOWN_ISSUES.md#issue-geo-dns-per-process-state-01-one-geographic-hostname-sends-a-client-to-another-regions-process) |
+| `ISSUE-GEO-DNS-PER-PROCESS-STATE-01` | P1 | One geographic hostname over three regions: a client whose DNS answer changes region mid-login fails it, and mid-upload loses the file with a `200` | [known issue](./KNOWN_ISSUES.md#issue-geo-dns-per-process-state-01-one-geographic-hostname-sends-a-client-to-another-regions-process) |
 
 The single-node HIGH rows are **not duplicated here**; their canonical rows live
 in the High/Medium table below, per rule 4.
@@ -583,18 +594,47 @@ logical-block PK replacement, and X1 remain open.
 | `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` | HIGH ✅ **Resolved 2026-12-22** (PR #345) | The legacy `/api/v2/share-links` create route now applies the v2.1 authority and plan checks and requires `read-write` | [known issue](./KNOWN_ISSUES.md#issue-apikey-legacy-share-link-create-01-legacy-share-link-creation-lacks-authority-and-scope) |
 | `ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01` | HIGH ✅ **Resolved 2026-12-22** (PR #345) | Content and library writes now honour the API key scope and the repo API token's permission and library | [known issue](./KNOWN_ISSUES.md#issue-apikey-read-scope-content-writes-01-content-writes-ignored-the-credentials-scope-and-library) |
 | `ISSUE-FILE-MOVE-COPY-BODY-REPO-01` | HIGH ✅ **Resolved 2026-12-22** (PR #345) | Single move/copy routes acted on the library named in the body after authorizing the one in the URL; a different one now returns `400` | [known issue](./KNOWN_ISSUES.md#issue-file-move-copy-body-repo-01-move-and-copy-authorized-one-library-and-changed-another) |
-| `ISSUE-SHARELINK-OUTLIVES-CREATOR-ACCESS-01` | HIGH ✅ **Resolved 2026-12-22** (PR #345) | Public share links return `404` while their creator cannot read the library | [known issue](./KNOWN_ISSUES.md#issue-sharelink-outlives-creator-access-01-public-links-kept-serving-after-their-creator-lost-access) |
-| `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` | HIGH ✅ **Resolved 2026-12-22** (PR #346) | Share-link create, batch create, update and delete require `read-write` and refuse repo API tokens | [known issue](./KNOWN_ISSUES.md#issue-apikey-sharelink-mutation-scope-01-share-link-mutations-lack-api-key-scope-ceiling) |
-| `ISSUE-TAG-ROUTES-NO-AUTHORITY-01` | HIGH ✅ **Resolved 2026-12-22** (PR #346) | Tag routes only required authentication, across organizations; they now require library read or write access | [known issue](./KNOWN_ISSUES.md#issue-tag-routes-no-authority-01-tag-routes-did-not-check-library-access) |
-| `ISSUE-GROUP-LIBRARY-DELETE-NO-AUTHORITY-01` | HIGH ✅ **Resolved 2026-12-22** (PR #347) | Any group admin could trash any library of the organization; the library must now be shared read-write with that group | [known issue](./KNOWN_ISSUES.md#issue-group-library-delete-no-authority-01-group-library-delete-reached-unrelated-libraries) |
-| `ISSUE-APIKEY-GROUP-MUTATION-SCOPE-01` | HIGH ✅ **Resolved 2026-12-22** (PR #347) | Group and member changes require `read-write` and refuse repo API tokens | [known issue](./KNOWN_ISSUES.md#issue-apikey-group-mutation-scope-01-group-mutations-ignored-the-credential) |
-| `ISSUE-APIKEY-TRASH-ADMIN-SCOPE-01` | MEDIUM ✅ **Resolved 2026-12-22** (PR #347) | Restoring or purging another user's trashed library requires `admin` scope | [known issue](./KNOWN_ISSUES.md#issue-apikey-trash-admin-scope-01-read-write-keys-administered-other-users-trash) |
-| `ISSUE-RESTORE-JOBS-NO-AUTHORITY-01` | MEDIUM ✅ **Resolved 2026-12-22** (PR #347) | Cold-storage restore jobs require library access; the list shows only readable libraries | [known issue](./KNOWN_ISSUES.md#issue-restore-jobs-no-authority-01-restore-job-routes-did-not-check-library-access) |
+| `ISSUE-SHARELINK-OUTLIVES-CREATOR-ACCESS-01` | HIGH ✅ **Resolved 2026-12-22** (PR #345) | Public share links return `404` while their creator could not create them | [known issue](./KNOWN_ISSUES.md#issue-sharelink-outlives-creator-access-01-public-links-kept-serving-after-their-creator-lost-access) |
+| `ISSUE-UPLOADLINK-SERVES-CONTENT-01` | HIGH ✅ **Resolved 2026-12-22** (PR #345) | Public share-link routes accepted upload-link tokens and served the folder; they now serve only share links | [known issue](./KNOWN_ISSUES.md#issue-uploadlink-serves-content-01-an-upload-link-could-read-the-folder-it-uploads-to) |
+| `ISSUE-PUBLIC-LINK-ACCEPTS-UPLOADS-01` | HIGH ✅ **Resolved 2026-12-23** (PR #345) | A read-only public link or a smart link could upload files; only upload links can now | [known issue](./KNOWN_ISSUES.md#issue-public-link-accepts-uploads-01-a-read-only-public-link-could-upload-files) |
+| `ISSUE-REPO-TOKEN-READS-OTHER-LIBRARIES-01` | HIGH ✅ **Resolved 2026-12-23** (PR #345) | A repo API token could download from its generator's other libraries; it now gets `403` | [known issue](./KNOWN_ISSUES.md#issue-repo-token-reads-other-libraries-01-a-repo-api-token-could-read-other-libraries) |
+| `ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01` | HIGH ✅ **Resolved 2026-12-22** (PR #345) | Batch copy inside one library now requires write permission | [known issue](./KNOWN_ISSUES.md#issue-batch-copy-readonly-member-writes-01-a-read-only-member-could-copy-inside-the-library) |
+| `ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01` | HIGH (P1) — OPEN, before the pilot | A sync token keeps working, and renews itself, after its API key is revoked | [known issue](./KNOWN_ISSUES.md#issue-apikey-revoke-sync-token-survives-01-sync-tokens-survive-the-revocation-of-their-api-key) |
+| `ISSUE-ONLYOFFICE-SAVE-BOUND-TO-LAST-OPENER-01` | HIGH (P1) — OPEN, before the pilot | A viewer who opens a document after its editor makes the editor's save fail | [known issue](./KNOWN_ISSUES.md#issue-onlyoffice-save-bound-to-last-opener-01-opening-a-document-can-make-another-users-save-fail) |
+| `ISSUE-ONLYOFFICE-CONFIG-NO-AUTHORITY-01` | HIGH (P1) — OPEN, before the pilot | `GetEditorConfig` does not check the user's library access | [known issue](./KNOWN_ISSUES.md#issue-onlyoffice-config-no-authority-01-the-editor-configuration-does-not-check-library-access) |
+| `ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01` | HIGH ✅ **Resolved 2026-12-23** | A public link that accepts uploads could add files to any folder of its library; it now gets `403` outside its own | [known issue](./KNOWN_ISSUES.md#issue-upload-link-escapes-folder-01-a-public-link-that-accepts-uploads-was-not-confined-to-its-folder) |
+| `ISSUE-UPLOAD-REPLACES-ENTRY-TYPE-01` | HIGH ✅ **Resolved 2026-12-23** (PR #349) | An upload through `/seafhttp/upload-api/`, also with a public link, could replace a file with a folder; it now gets `400` | [known issue](./KNOWN_ISSUES.md#issue-upload-replaces-entry-type-01-an-upload-could-replace-a-file-with-a-folder) |
+| `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01` | HIGH (P1) — OPEN, before enabling it (pilot phase 1) | Abandoned uploads block a user for 48 hours, the size limit is not configurable and no browser test exists | [known issue](./KNOWN_ISSUES.md#issue-web-block-upload-rollout-01-web-block-upload-is-not-ready-to-turn-on) |
+| `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01` | MEDIUM (P2) — OPEN, pilot phase 1 | Creating, copying or uploading through v2 routes with a file as the destination folder damages that file; v2 uploads with replace can also remove a folder | [known issue](./KNOWN_ISSUES.md#issue-write-routes-accept-file-as-parent-01-other-write-routes-can-damage-an-existing-file-or-folder) |
+| `ISSUE-UPLOAD-ACCEPTS-DOT-NAMES-01` | LOW (P3) — OPEN | A signed-in upload can create an entry named `.` or `..` | [known issue](./KNOWN_ISSUES.md#issue-upload-accepts-dot-names-01-an-upload-can-create-an-entry-named-) |
+| `ISSUE-ONLYOFFICE-EDIT-MODE-FOR-READERS-01` | MEDIUM (P2) — OPEN | Read-only members get the editor in edit mode and cannot save | [known issue](./KNOWN_ISSUES.md#issue-onlyoffice-edit-mode-for-readers-01-read-only-members-get-the-editor-in-edit-mode) |
+| `ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01` | MEDIUM (P2) — OPEN | A repo API token sees names and paths of its generator's other libraries in lists, search and starred items | [known issue](./KNOWN_ISSUES.md#issue-repo-token-sees-other-libraries-metadata-01-a-repo-api-token-sees-metadata-of-other-libraries) |
+| `ISSUE-ACCOUNT-INFO-UPDATE-NO-SCOPE-01` | LOW (P3) — OPEN | A `read` key or a repo API token can change its user's display name | [known issue](./KNOWN_ISSUES.md#issue-account-info-update-no-scope-01-limited-credentials-can-rename-their-user) |
+| `ISSUE-ISSUED-DOWNLOAD-SURVIVES-LINK-LOSS-01` | LOW (P3) — OPEN | A download or upload URL already issued by a share link works until it expires after its creator loses external sharing | [known issue](./KNOWN_ISSUES.md#issue-issued-download-survives-link-loss-01-an-issued-download-outlives-the-right-to-share-externally) |
+| `ISSUE-LINK-EXPIRY-PLAN-CAP-BYPASS-01` | LOW (P3) — OPEN | A negative `expire_days` or a late `expiration_time` exceeds the plan's maximum link expiry | [known issue](./KNOWN_ISSUES.md#issue-link-expiry-plan-cap-bypass-01-link-creation-can-exceed-the-plans-maximum-expiry) |
+| `ISSUE-TEST-TIMING-FLAKES-01` | LOW (P3) — OPEN, test hygiene | Four timing-sensitive Go tests fail intermittently | [known issue](./KNOWN_ISSUES.md#issue-test-timing-flakes-01-timing-sensitive-go-tests-fail-intermittently) |
+| `ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01` | LOW ✅ **Resolved 2026-12-23**, test hygiene | `test-sync.sh` retries when the download returns an HTTP error | [known issue](./KNOWN_ISSUES.md#issue-sync-test-saves-error-body-01-the-sync-test-could-compare-an-error-response-as-the-file) |
+| `ISSUE-MOBILE-E2E-LOCKED-BY-ME-TYPE-01` | LOW (P3) — OPEN, test hygiene | Two type errors stop `mobile-test` before its smoke tests | [known issue](./KNOWN_ISSUES.md#issue-mobile-e2e-locked-by-me-type-01-the-mobile-type-check-fails) |
+| `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` | HIGH ✅ **Resolved 2026-12-23** (PR #345) | Share-link create, batch create, update and delete require `read-write` and refuse repo API tokens | [known issue](./KNOWN_ISSUES.md#issue-apikey-sharelink-mutation-scope-01-share-link-mutations-lack-api-key-scope-ceiling) |
+| `ISSUE-TAG-ROUTES-NO-AUTHORITY-01` | HIGH ✅ **Resolved 2026-12-24** (PR #346) | Tag routes only required authentication, across organizations; they now require library read or write access | [known issue](./KNOWN_ISSUES.md#issue-tag-routes-no-authority-01-tag-routes-did-not-check-library-access) |
+| `ISSUE-TAG-ID-ALLOCATION-RACE-01` | MEDIUM (P2) — OPEN | Tags created at the same time get the same ID and overwrite each other, after answering `200` | [known issue](./KNOWN_ISSUES.md#issue-tag-id-allocation-race-01-tags-created-at-the-same-time-overwrite-each-other) |
+| `ISSUE-TAG-REPEAT-ADD-COUNTER-01` | MEDIUM (P2) — OPEN | Adding the same tag twice to a file counts it twice and leaves a row behind | [known issue](./KNOWN_ISSUES.md#issue-tag-repeat-add-counter-01-adding-the-same-tag-twice-to-a-file-counts-it-twice) |
+| `ISSUE-TAG-UPDATE-CREATES-ROW-01` | MEDIUM (P2) — OPEN | Updating a tag that does not exist creates it outside the ID counter | [known issue](./KNOWN_ISSUES.md#issue-tag-update-creates-row-01-updating-a-tag-that-does-not-exist-creates-it) |
+| `ISSUE-TAG-MISSING-PATH-01` | LOW (P3) — OPEN | A path that does not exist can be tagged, and the count no longer matches | [known issue](./KNOWN_ISSUES.md#issue-tag-missing-path-01-a-path-that-does-not-exist-can-be-tagged) |
+| `ISSUE-TAG-IMPORT-NO-ROUTE-01` | LOW (P3) — OPEN | "Import tags" in the web UI calls a route the server does not have | [known issue](./KNOWN_ISSUES.md#issue-tag-import-no-route-01-import-tags-calls-a-route-the-server-does-not-have) |
+| `ISSUE-UI-SINGLE-SHARE-PERMISSION-01` | MEDIUM (P2) — OPEN | With several shares of a library, the web UI follows only one and hides actions that the server allows | [known issue](./KNOWN_ISSUES.md#issue-ui-single-share-permission-01-the-web-ui-hides-actions-that-a-users-combined-shares-allow) |
+| `ISSUE-REPO-TOKEN-UPPERCASE-ID-01` | LOW (P3) — OPEN | A repo API token gets `403` when the library ID in the URL is in uppercase | [known issue](./KNOWN_ISSUES.md#issue-repo-token-uppercase-id-01-a-repo-api-token-is-refused-when-the-library-id-is-in-uppercase) |
+| `ISSUE-GROUP-LIBRARY-DELETE-NO-AUTHORITY-01` | HIGH ✅ **Resolved 2026-12-24** (PR #347) | Any group admin could trash any library of the organization; the library must now be shared read-write with that group | [known issue](./KNOWN_ISSUES.md#issue-group-library-delete-no-authority-01-group-library-delete-reached-unrelated-libraries) |
+| `ISSUE-APIKEY-GROUP-MUTATION-SCOPE-01` | HIGH ✅ **Resolved 2026-12-24** (PR #347) | Group and member changes require `read-write` and refuse repo API tokens | [known issue](./KNOWN_ISSUES.md#issue-apikey-group-mutation-scope-01-group-mutations-ignored-the-credential) |
+| `ISSUE-APIKEY-TRASH-ADMIN-SCOPE-01` | MEDIUM ✅ **Resolved 2026-12-24** (PR #347) | Restoring or purging another user's trashed library requires `admin` scope | [known issue](./KNOWN_ISSUES.md#issue-apikey-trash-admin-scope-01-read-write-keys-administered-other-users-trash) |
+| `ISSUE-RESTORE-JOBS-NO-AUTHORITY-01` | MEDIUM ✅ **Resolved 2026-12-24** (PR #347) | Cold-storage restore jobs require library access; the list shows only readable libraries | [known issue](./KNOWN_ISSUES.md#issue-restore-jobs-no-authority-01-restore-job-routes-did-not-check-library-access) |
 | `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01` | MEDIUM (P2) — OPEN | `LeaveShareRepo` removes a received share without applying the current credential's API-key scope ceiling | [known issue](./KNOWN_ISSUES.md#issue-apikey-leave-share-repo-scope-01-leave-share-repo-lacks-api-key-scope-ceiling) |
-| `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` | MEDIUM (P2) — OPEN | `GetSmartLink` creates `share_links` rows with `link_type=internal` without checking API-key scope or library authority | [known issue](./KNOWN_ISSUES.md#issue-apikey-smartlink-create-scope-01-getsmartlink-creates-internal-links-without-scope-or-library-authority) |
+| `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` | MEDIUM (P2) — OPEN | `GetSmartLink` creates `share_links` rows with `link_type=internal` without checking API-key scope or library authority; opening one reveals the library's name | [known issue](./KNOWN_ISSUES.md#issue-apikey-smartlink-create-scope-01-getsmartlink-creates-internal-links-without-scope-or-library-authority) |
 | `ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01` | LOW/MEDIUM (P3) — OPEN | Legacy `ShareHandler.GetShareLink` reads any `share_links` row by token without `link_type`, organization, ownership, or authority checks | [known issue](./KNOWN_ISSUES.md#issue-sharelink-legacy-get-reads-any-link-01-legacy-getsharelink-reads-any-link-by-token) |
 | `ISSUE-FILESHARE-RW-RECIPIENT-RESHARES-01` | HIGH (P1) — OPEN, needs a behaviour decision | `admin`, `rw` and `cloud-edit` share one rank, so a write recipient passes the `PermissionAdmin` check and can administer shares | [known issue](./KNOWN_ISSUES.md#issue-fileshare-rw-recipient-reshares-01-a-recipient-with-write-access-can-administer-shares) |
 | `ISSUE-FILESHARE-LIST-NO-AUTHORITY-01` | MEDIUM (P2) — OPEN | `ListSharedItems` returns recipients and permissions without checking library access | [known issue](./KNOWN_ISSUES.md#issue-fileshare-list-no-authority-01-share-listing-does-not-check-library-access) |
+| `ISSUE-CUSTOM-SHARE-PERMISSION-GRANTS-ALL-FLAGS-01` | HIGH ✅ **Resolved 2026-12-23** (PR #348) | A custom permission with upload and download granted every other flag, including delete and external links | [known issue](./KNOWN_ISSUES.md#issue-custom-share-permission-grants-all-flags-01-a-custom-permission-with-upload-and-download-granted-everything) |
+| `ISSUE-SYNC-IGNORES-CUSTOM-PERMISSION-FLAGS-01` | HIGH (P1) — OPEN, before the pilot | Through sync, a member with a custom upload-and-download permission can delete the library's content | [known issue](./KNOWN_ISSUES.md#issue-sync-ignores-custom-permission-flags-01-the-sync-protocol-ignores-custom-permission-flags) |
 | `ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01` | MEDIUM (P2) — OPEN | `GetCustomSharePermission` reads by UUID without a creator, library or organization check | [known issue](./KNOWN_ISSUES.md#issue-custom-share-permission-get-no-authority-01-custom-share-permission-is-readable-by-id) |
 | `ISSUE-GC-STALE-CLAIM-READ-CONSISTENCY-01` | ✅ Resolved (`333db3c5e`, P4a; see KNOWN_ISSUES) — the separate `ISSUE-GC-STALE-CLAIM-SETTLE-RACE-01` remains open PRE-GC | `ReleaseStaleBlockClaim` decides "no claim to release" from a session-consistency read, and that zero makes the caller consume the candidate — so a claim taken by a GC worker in ANOTHER datacenter (RF 1 per DC: the quorums do not intersect) can be missed, stranding a live block behind `gc_state='deleting'`. No data loss; the cost is a permanent upload refusal. Found auditing X2; the clean fix depends on X1's serial-domain decision (EACH_QUORUM here would couple ordinary queue drain to every DC being up; SERIAL collides with R12) |
 | `ISSUE-LIBRARY-HEAD-SERIAL-DOMAIN-01` | MEDIUM (multi-DC only) ✅ **Resolved 2026-09-14** | The six canonical HEAD-authority LWTs (four legacy writers plus the two PC-D1A authority-only primitives) pin `SerialConsistency(db.LibraryHeadSerialConsistency)` = global `SERIAL` and no longer inherit `serial_consistency`. Session default `LOCAL_SERIAL` is still allowed for other LWTs. PC-0 chain-pins the domain; mutation M1–M28 RED plus PC-D1A's 13 directed mutation legs RED; real 3-DC concurrent advance + initial HEAD under session `LOCAL_SERIAL` have exactly one winner. Satisfies the PC-D1 global SERIAL prerequisite; PC-D1A foundation landed and PR #228 implemented the fail-closed certifier gate; mapping promotion is implemented by PR #233 (merged), while productive frontier activation remains OPEN | [known issue](./KNOWN_ISSUES.md#issue-library-head-serial-domain-01) |
@@ -637,7 +677,8 @@ logical-block PK replacement, and X1 remain open.
 | `ISSUE-GC-TAG-COUNTS-DELETE-ERRORS-IGNORED-01` | P2 PRE-GC | GC's tag-count cleanup ignores Cassandra errors and reports success | [known issue](./KNOWN_ISSUES.md#issue-gc-tag-counts-delete-errors-ignored-01-gcs-tag-count-cleanup-reports-success-on-cassandra-errors) |
 | `ISSUE-TAG-CLEANUP-COUNTER-BATCH-01` | P2 | Permanent delete always fails its tag cleanup | [known issue](./KNOWN_ISSUES.md#issue-tag-cleanup-counter-batch-01-permanent-delete-always-fails-its-tag-cleanup) |
 | `ISSUE-LOG-PRINTF-LEVEL-01` | P2 ops | Upload failures log at INFO, so level-based alerts miss the cause | [known issue](./KNOWN_ISSUES.md#issue-log-printf-level-01-upload-failures-log-at-info) |
-| `ISSUE-BACKUP-RESTORE-MISSING-01` | P1, deferred while pilot data is disposable | No backup, restore runbook or restore drill exists; required as soon as data must survive | [known issue](./KNOWN_ISSUES.md#issue-backup-restore-missing-01-no-backup-or-restore-procedure-exists) |
+| `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01` | P1 current runtime | Two desktop clients make conflicting changes, such as editing one file: the second gets `503` for good and stops syncing the library | [known issue](./KNOWN_ISSUES.md#issue-sync-conflict-client-stuck-01-a-same-file-conflict-stops-the-second-desktop-client-for-the-whole-library) |
+| `ISSUE-BACKUP-RESTORE-MISSING-01` | P1, blocks the first pilot phase | No backup, restore runbook or restore drill exists; required as soon as data must survive | [known issue](./KNOWN_ISSUES.md#issue-backup-restore-missing-01-no-backup-or-restore-procedure-exists) |
 | `ISSUE-CASSANDRA-REPAIR-RUNBOOK-01` | P2 ops | No scheduled `nodetool repair` procedure; applies from the first three-DC deployment | [known issue](./KNOWN_ISSUES.md#issue-cassandra-repair-runbook-01-no-scheduled-repair-procedure-for-multi-dc) |
 | `ISSUE-PREFLIGHT-SWARM-DATA-DIR-OWNER-01` | P3 ops — CLOSED-FIX on merge | The Swarm preflight required the deploy user to write Cassandra's data directory, which Cassandra chowns to uid 999 on every start | [known issue](./KNOWN_ISSUES.md#issue-preflight-swarm-data-dir-owner-01-the-swarm-preflight-rejects-the-cassandra-data-directory-after-cassandra-starts) |
 | `ISSUE-PROD-COMPOSE-NO-MEMORY-LIMIT-01` | P2 config | No container memory limit: download admission uses the reference fallback and one process can exhaust a shared host | [known issue](./KNOWN_ISSUES.md#issue-prod-compose-no-memory-limit-01-production-compose-sets-no-container-memory-limit) |
@@ -791,7 +832,7 @@ roadmap/PLANS, not this index's defect list; **DUPLICATE** = already had an ISSU
 | 12. Compatibility stubs | ROADMAP / debt | `TECHNICAL-DEBT.md` | |
 | 13. Cold storage restore placeholder | ROADMAP | `V1-PRODUCTION-ROADMAP.md` | `InitiateRestore` placeholder |
 | 14. Text diff | OPEN | `KNOWN_ISSUES` version-diff gap / `TECHNICAL-DEBT` | Frontend URL commented out |
-| 15. Org-admin stats platform leak | OPEN | `ISSUE-ORG-STATS-SCOPE-01` | Already in `KNOWN_ISSUES` |
+| 15. Org-admin stats platform leak | OPEN, low: superadmin only | `ISSUE-ORG-STATS-SCOPE-01` | Already in `KNOWN_ISSUES` |
 | 16. Traffic recorder drops | OPEN | `ISSUE-TRAFFIC-RECORDER-DROPS-01` | Same as quotas item 12 |
 | 17. Devices/license stubs | ROADMAP | sysadmin stubs | |
 | 18. CI / E2E maturity | ROADMAP / debt | `TECHNICAL-DEBT.md` | No repo-root `.github/workflows` |

@@ -208,7 +208,7 @@ class MarkdownEditor extends React.Component {
 
     // get file info
     const fileInfoRes = await seafileAPI.getFileInfo(repoID, filePath);
-    const { mtime, size, starred, permission, last_modifier_name, id } = fileInfoRes.data;
+    const { mtime, size, starred, permission, last_modifier_name, id, can_modify_tags: canModifyTags } = fileInfoRes.data;
     const lastModifier = last_modifier_name;
 
     // get file download url
@@ -236,7 +236,7 @@ class MarkdownEditor extends React.Component {
     const { fileInfo } = this.state;
     this.setState({
       loading: false,
-      fileInfo: { ...fileInfo, mtime, size, starred, permission, lastModifier, id },
+      fileInfo: { ...fileInfo, mtime, size, starred, permission, lastModifier, id, canModifyTags },
       markdownContent,
       value: '',
       readOnly: !hasPermission,
@@ -461,7 +461,7 @@ class MarkdownEditor extends React.Component {
               mathJaxSource={mediaUrl + 'js/mathjax/tex-svg.js'}
               isSupportInsertSeafileImage={true}
             >
-              <DetailListView fileInfo={fileInfo} fileTagList={fileTagList} onFileTagChanged={this.onFileTagChanged} />
+              <DetailListView fileInfo={fileInfo} fileTagList={fileTagList} onFileTagChanged={this.onFileTagChanged} canModifyTags={fileInfo.canModifyTags} />
             </SeafileMarkdownEditor>
           )}
           {isLocked && (

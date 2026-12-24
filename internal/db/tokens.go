@@ -40,8 +40,10 @@ type AccessToken struct {
 	// value is refused there until it is admitted on purpose. (An earlier
 	// version of this comment listed "web" as an equivalent regular-user value;
 	// nothing has ever minted it.)
-	Source    string
-	SourceID  string // Stable non-secret identity for the originating public link
+	Source string
+	// SourceID is the stable non-secret identity of the originating public link.
+	// On a sync token it is instead the API key scope that limits it, or "".
+	SourceID  string
 	CreatedAt time.Time
 }
 
@@ -202,8 +204,11 @@ func (ts *TokenStore) CreateDownloadToken(orgID, repoID, path, userID string) (s
 // design minted these through CreateDownloadToken with a literal "/" argument,
 // which meant a file-scoped download token and a sync credential differed only
 // by the value one caller happened to pass.
-func (ts *TokenStore) CreateSyncToken(orgID, repoID, userID string) (string, error) {
-	token, err := ts.createToken(TokenTypeSync, orgID, repoID, "/", userID, "", "", false)
+//
+// scope is the API key scope the token must keep, or "" for no limit. The token
+// outlives the request, so a limit that is not stored here is lost.
+func (ts *TokenStore) CreateSyncToken(orgID, repoID, userID, scope string) (string, error) {
+	token, err := ts.createToken(TokenTypeSync, orgID, repoID, "/", userID, "", scope, false)
 	if err != nil {
 		return "", err
 	}
@@ -295,7 +300,7 @@ type TokenCreator interface {
 	CreateUploadToken(orgID, repoID, path, userID string) (string, error)
 	CreateUpdateToken(orgID, repoID, path, userID string) (string, error)
 	CreateDownloadToken(orgID, repoID, path, userID string) (string, error)
-	CreateSyncToken(orgID, repoID, userID string) (string, error)
+	CreateSyncToken(orgID, repoID, userID, scope string) (string, error)
 	CreateLinkUploadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 	CreateLinkDownloadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 }

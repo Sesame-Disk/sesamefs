@@ -546,7 +546,7 @@ func TestSetTokenCreator_WiresValidatorWhenAvailable(t *testing.T) {
 		t.Fatal("SetTokenCreator did not wire the token validator from a full TokenStore")
 	}
 
-	tokenStr, err := store.CreateSyncToken("org1", "repo-1", "user-1")
+	tokenStr, err := store.CreateSyncToken("org1", "repo-1", "user-1", "")
 	if err != nil {
 		t.Fatalf("CreateSyncToken() error = %v", err)
 	}

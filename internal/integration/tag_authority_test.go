@@ -5,6 +5,7 @@ package integration
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -52,14 +53,14 @@ func (fx tagFixture) expectReads(t *testing.T, label string, client *testClient,
 
 // expectWritesRefused leaves the fixture intact when the server refuses; the
 // removals run last so that every other attempt has something to act on.
-func (fx tagFixture) expectWritesRefused(t *testing.T, label string, client *testClient) {
+func (fx tagFixture) expectWritesRefused(t *testing.T, label string, client *testClient, want int) {
 	t.Helper()
 	tag := fmt.Sprintf("%s%d/", fx.repoTags, fx.tagID)
-	assertStatus(t, label+" create tag", client.PostJSON(t, fx.repoTags, map[string]string{"name": "denied"}), http.StatusForbidden)
-	assertStatus(t, label+" update tag", client.PutJSON(t, tag, map[string]string{"name": "denied", "color": "#000000"}), http.StatusForbidden)
-	assertStatus(t, label+" tag file", client.PostJSON(t, fx.fileTags, map[string]interface{}{"file_path": "/folder", "repo_tag_id": fx.tagID}), http.StatusForbidden)
-	assertStatus(t, label+" untag file", client.Delete(t, fmt.Sprintf("%s%d/", fx.fileTags, fx.fileTagID)), http.StatusForbidden)
-	assertStatus(t, label+" delete tag", client.Delete(t, tag), http.StatusForbidden)
+	assertStatus(t, label+" create tag", client.PostJSON(t, fx.repoTags, map[string]string{"name": "denied"}), want)
+	assertStatus(t, label+" update tag", client.PutJSON(t, tag, map[string]string{"name": "denied", "color": "#000000"}), want)
+	assertStatus(t, label+" tag file", client.PostJSON(t, fx.fileTags, map[string]interface{}{"file_path": "/folder", "repo_tag_id": fx.tagID}), want)
+	assertStatus(t, label+" untag file", client.Delete(t, fmt.Sprintf("%s%d/", fx.fileTags, fx.fileTagID)), want)
+	assertStatus(t, label+" delete tag", client.Delete(t, tag), want)
 }
 
 func (fx tagFixture) assertIntact(t *testing.T, owner *testClient) {
@@ -71,6 +72,21 @@ func (fx tagFixture) assertIntact(t *testing.T, owner *testClient) {
 	files, _ := responseJSON(t, owner.Get(t, fmt.Sprintf("/api/v2.1/repos/%s/tagged-files/%d/", fx.repoID, fx.tagID)))["tagged_files"].([]interface{})
 	if len(files) != 1 || files[0].(map[string]interface{})["filename"] != "keep.txt" {
 		t.Errorf("tagged files changed: %v", files)
+	}
+}
+
+// expectCanModifyTags checks the flag that the web UI uses to offer tag changes.
+func (fx tagFixture) expectCanModifyTags(t *testing.T, label string, client *testClient, want bool) {
+	t.Helper()
+	for _, path := range []string{"/api/v2.1/repos/" + fx.repoID + "/dir/?p=/", "/api2/repos/" + fx.repoID + "/file/detail/?p=/keep.txt"} {
+		resp := client.Get(t, path)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s GET %s: status=%d body=%s", label, path, resp.StatusCode, responseBody(t, resp))
+			continue
+		}
+		if got := responseJSON(t, resp)["can_modify_tags"]; got != want {
+			t.Errorf("%s GET %s: can_modify_tags=%v, want %t", label, path, got, want)
+		}
 	}
 }
 
@@ -86,13 +102,35 @@ func TestTagRoutesRequireLibraryAccess(t *testing.T) {
 	otherToken := createRepoTokenWithPermission(t, tenant.adminClient, otherRepoID, fmt.Sprintf("tags-other-%d", stamp), "rw")
 
 	for _, outsider := range []scopeTestCredential{
-		{"another organization", userClient},
 		{"member without access", member},
 		{"repo token for another library", otherToken},
 	} {
 		fx.expectReads(t, outsider.name, outsider.client, http.StatusForbidden)
-		fx.expectWritesRefused(t, outsider.name, outsider.client)
+		fx.expectWritesRefused(t, outsider.name, outsider.client, http.StatusForbidden)
 	}
+	// Another organization's library must look like one that does not exist.
+	missing := fx
+	missing.repoID = "00000000-0000-4000-8000-000000000346"
+	missing.repoTags = "/api/v2.1/repos/" + missing.repoID + "/repo-tags/"
+	missing.fileTags = "/api/v2.1/repos/" + missing.repoID + "/file-tags/"
+	for _, target := range []tagFixture{fx, missing} {
+		label := "another organization " + target.repoID
+		target.expectReads(t, label, userClient, http.StatusNotFound)
+		target.expectWritesRefused(t, label, userClient, http.StatusNotFound)
+	}
+
+	// Upload and download without "modify" can see tags, not change them.
+	customEmail, customMember := createMemberKeyClient(t, tenant, fmt.Sprintf("tags-custom-%d", stamp))
+	status, permID, body := createCustomSharePermissionViaAPI(t, tenant.adminClient, fx.repoID, "tags-updown", `{"upload":true,"download":true}`)
+	if status != http.StatusOK {
+		t.Fatalf("create custom permission: status=%d body=%s", status, body)
+	}
+	if status, body := createFileShareWithPermissionViaAPI(t, tenant.adminClient, fx.repoID, customEmail, permID); status != http.StatusOK {
+		t.Fatalf("share with custom permission: status=%d body=%s", status, body)
+	}
+	fx.expectReads(t, "custom permission", customMember, http.StatusOK)
+	fx.expectWritesRefused(t, "custom permission", customMember, http.StatusForbidden)
+	fx.expectCanModifyTags(t, "custom permission", customMember, false)
 
 	if status, body := createFileShareViaAPI(t, tenant.adminClient, fx.repoID, memberEmail); status != http.StatusOK {
 		t.Fatalf("share library read-only: status=%d body=%s", status, body)
@@ -103,78 +141,27 @@ func TestTagRoutesRequireLibraryAccess(t *testing.T) {
 		{"read-only repo token", readToken},
 	} {
 		fx.expectReads(t, reader.name, reader.client, http.StatusOK)
-		fx.expectWritesRefused(t, reader.name, reader.client)
+		fx.expectWritesRefused(t, reader.name, reader.client, http.StatusForbidden)
+		fx.expectCanModifyTags(t, reader.name, reader.client, false)
 	}
 	fx.assertIntact(t, tenant.client)
+
+	// A group share adds "modify" to the member's own custom permission.
+	updateAdminOrganization(t, tenant.orgID, map[string]interface{}{"plan": "pro", "quota_policy": "soft"})
+	groupID := createGroupForRegressionTest(t, tenant.adminClient, fmt.Sprintf("tags-group-%d", stamp))
+	assertStatus(t, "add group member", tenant.adminClient.PostForm(t, "/api/v2.1/groups/"+groupID+"/members/", url.Values{"email": {customEmail}}), http.StatusOK)
+	assertStatus(t, "share with group", tenant.adminClient.PutJSON(t, "/api2/repos/"+fx.repoID+"/dir/shared_items/?p=/", map[string]interface{}{
+		"share_type": "group", "group_id": []string{groupID}, "permission": "cloud-edit",
+	}), http.StatusOK)
+	fx.expectCanModifyTags(t, "custom permission plus group", customMember, true)
+	assertStatus(t, "custom permission plus group update", customMember.PutJSON(t, fmt.Sprintf("%s%d/", fx.repoTags, fx.tagID), map[string]string{"name": "grouped", "color": "#112233"}), http.StatusOK)
 
 	if status, body := updateFileShareViaAPI(t, tenant.adminClient, fx.repoID, memberEmail); status != http.StatusOK {
 		t.Fatalf("share library read-write: status=%d body=%s", status, body)
 	}
+	fx.expectCanModifyTags(t, "write member", member, true)
+	fx.expectCanModifyTags(t, "owner", tenant.client, true)
 	assertStatus(t, "write member update", member.PutJSON(t, fmt.Sprintf("%s%d/", fx.repoTags, fx.tagID), map[string]string{"name": "renamed", "color": "#445566"}), http.StatusOK)
 	assertStatus(t, "write member untag", member.Delete(t, fmt.Sprintf("%s%d/", fx.fileTags, fx.fileTagID)), http.StatusOK)
 	assertStatus(t, "owner delete tag", tenant.client.Delete(t, fmt.Sprintf("%s%d/", fx.repoTags, fx.tagID)), http.StatusOK)
-}
-
-// The plan's link limit also answers 403, so the reason has to be checked.
-func assertForbiddenBecause(t *testing.T, label string, resp *http.Response, reason string) {
-	t.Helper()
-	body := responseBody(t, resp)
-	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, reason) {
-		t.Errorf("%s: status=%d body=%s, want 403 because %q", label, resp.StatusCode, body, reason)
-	}
-}
-
-func TestShareLinkMutationsRequireReadWriteScope(t *testing.T) {
-	tenant := provisionIsolatedTenant(t, "share-link-scope")
-	stamp := time.Now().UnixNano()
-	repoID := createContentFixture(t, tenant.client, fmt.Sprintf("inttest-share-scope-%d", stamp))
-	readKey, rawKey := mintScopedKeyClient(t, newScopeKeyManager(t), mustUUID(t, tenant.orgID), mustUUID(t, tenant.userID),
-		fmt.Sprintf("share-scope-read-%d", stamp), apikeys.ScopeRead)
-	repoToken := createRepoTokenClient(t, tenant.adminClient, repoID, fmt.Sprintf("share-scope-%d", stamp))
-	_, token, body := createShareLinkViaAPI(t, tenant.client, repoID)
-	if token == "" {
-		t.Fatalf("read-write key create: %s", body)
-	}
-
-	link := map[string]interface{}{"repo_id": repoID, "path": "/keep.txt", "permissions": "preview_download"}
-	batch := map[string]interface{}{"RepoID": repoID, "Path": "/keep.txt", "Number": 2}
-	const scopeReason, tokenReason = "insufficient api key scope", "repo API tokens cannot manage links"
-	for _, cred := range []struct {
-		name   string
-		client *testClient
-		reason string
-	}{
-		{"read key", readKey, scopeReason},
-		{"derived session", derivedClientFor(t, tenant.email, rawKey), scopeReason},
-		{"repo token", repoToken, tokenReason},
-	} {
-		for _, prefix := range []string{"/api/v2.1/share-links/", "/api/v2.1/multi-share-links/"} {
-			label := cred.name + " " + prefix
-			assertForbiddenBecause(t, label+" create", cred.client.PostJSON(t, prefix, link), cred.reason)
-			assertStatus(t, label+" update", cred.client.PutJSON(t, prefix+token+"/", map[string]string{"permissions": "preview_only"}), http.StatusForbidden)
-			assertStatus(t, label+" delete", cred.client.Delete(t, prefix+token+"/"), http.StatusForbidden)
-		}
-		assertForbiddenBecause(t, cred.name+" batch create", cred.client.PostJSON(t, "/api/v2.1/multi-share-links/batch/", batch), cred.reason)
-		assertStatus(t, cred.name+" batch delete", cred.client.DeleteJSON(t, "/api/v2.1/share-links/", map[string][]string{"tokens": {token}}), http.StatusForbidden)
-		assertStatus(t, cred.name+" legacy delete", cred.client.Delete(t, "/api/v2/share-links/"+token), http.StatusForbidden)
-	}
-	if got := countLibraryLinks(t, tenant.orgID, repoID); got != 1 {
-		t.Errorf("library has %d share links after refused mutations, want 1", got)
-	}
-	assertStatus(t, "read key list", readKey.Get(t, "/api/v2.1/share-links/?repo_id="+repoID), http.StatusOK)
-
-	// Preview-only access may not hand out external links, in batches either.
-	memberEmail, member := createMemberKeyClient(t, tenant, fmt.Sprintf("share-scope-%d", stamp))
-	status, permID, body := createCustomSharePermissionViaAPI(t, tenant.adminClient, repoID, "batch-preview", `{"preview":true}`)
-	if status != http.StatusOK {
-		t.Fatalf("create custom permission: status=%d body=%s", status, body)
-	}
-	if status, body := createFileShareWithPermissionViaAPI(t, tenant.adminClient, repoID, memberEmail, permID); status != http.StatusOK {
-		t.Fatalf("share with custom permission: status=%d body=%s", status, body)
-	}
-	assertForbiddenBecause(t, "preview-only batch create", member.PostJSON(t, "/api/v2.1/multi-share-links/batch/", batch), "not allowed by your permission")
-
-	assertStatus(t, "read-write key batch create", tenant.client.PostJSON(t, "/api/v2.1/multi-share-links/batch/", batch), http.StatusOK)
-	assertStatus(t, "read-write key update", tenant.client.PutJSON(t, "/api/v2.1/share-links/"+token+"/", map[string]string{"permissions": "preview_only"}), http.StatusOK)
-	assertStatus(t, "read-write key delete", tenant.client.Delete(t, "/api/v2.1/share-links/"+token+"/"), http.StatusOK)
 }

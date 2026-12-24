@@ -21,6 +21,7 @@ const propTypes = {
   enableDirPrivateShare: PropTypes.bool.isRequired,
   isGroupOwnedRepo: PropTypes.bool.isRequired,
   userPerm: PropTypes.string,
+  canModifyTags: PropTypes.bool,
   // path func
   onTabNavClick: PropTypes.func.isRequired,
   onMainNavBarClick: PropTypes.func.isRequired,
@@ -206,6 +207,7 @@ class LibContentContainer extends React.Component {
                     currentRepoInfo={this.props.currentRepoInfo}
                     isGroupOwnedRepo={this.props.isGroupOwnedRepo}
                     userPerm={this.props.userPerm}
+                    canModifyTags={this.props.canModifyTags}
                     enableDirPrivateShare={this.props.enableDirPrivateShare}
                     isRepoInfoBarShow={isRepoInfoBarShow}
                     repoTags={this.props.repoTags}
@@ -246,6 +248,7 @@ class LibContentContainer extends React.Component {
                     currentRepoInfo={this.props.currentRepoInfo}
                     isGroupOwnedRepo={this.props.isGroupOwnedRepo}
                     userPerm={this.props.userPerm}
+                    canModifyTags={this.props.canModifyTags}
                     enableDirPrivateShare={this.props.enableDirPrivateShare}
                     onRenameNode={this.props.onRenameNode}
                     isRepoInfoBarShow={isRepoInfoBarShow}
@@ -277,6 +280,7 @@ class LibContentContainer extends React.Component {
                     currentRepoInfo={this.props.currentRepoInfo}
                     isGroupOwnedRepo={this.props.isGroupOwnedRepo}
                     userPerm={this.props.userPerm}
+                    canModifyTags={this.props.canModifyTags}
                     enableDirPrivateShare={this.props.enableDirPrivateShare}
                     isTreeDataLoading={this.props.isTreeDataLoading}
                     treeData={this.props.treeData}

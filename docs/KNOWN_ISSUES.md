@@ -1,12 +1,44 @@
 # Known Issues - SesameFS
 
+## Pilot readiness audit (2026-12-22)
+
+[Priorities for the January 2027 pilot](./PILOT-PRIORITIES-2027-01.md) on `main@102c7cbad`:
+data must survive, internal users then invited ones, web and desktop, one geographic domain
+over three regions. One new registration, below; the entries it re-measured carry a dated
+update. No gate closes. PRE-GC/A1 OPEN, GC OFF.
+
+### ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01: A same-file conflict stops the second desktop client for the whole library
+
+**Status:** OPEN (2026-12-22), reproduced with two real `seaf-cli` clients in 2 of 2 runs,
+once across regions and once inside one region. **Severity:** P1 / current runtime;
+pre-existing. **Affected:** `mergeSyncDirectoryEntry` and the HEAD promotion loop in
+`internal/api/sync.go`.
+
+Two clients edit the same file from the same base. The first publishes. For the second,
+`mergeSyncDirectoryEntry` returns `errSyncHeadAutoMergeConflict`, the eight attempts run out
+and `PUT /commit/HEAD` answers `503`. The client reports `Network error` and retries the same
+commit, which can never succeed. In the cross-region run it stayed there for the three minutes
+observed; meanwhile a new file on it was not uploaded and a file added by the other client did
+not arrive. No content is lost, but the user is not told about a conflict.
+
+By reading the code, other conflicts take the same path and end in the same `503`. They are not
+reproduced: one client deletes or renames an entry that the other changed, both create the same
+name with different content, and one leaves a file where the other leaves a folder.
+
+`ISSUE-SYNC-HEAD-RECOVERY-01` records the `503` as the intended fail-closed answer. It
+protects the content; it leaves no way forward for the client. Fix direction: never drop
+content. Publish both versions, the second as a conflict copy, and keep the edited file when
+the other side deleted it, after confirming what the official client expects. Close with two
+real clients in each case above, in one region and across two.
+
 ## Internal deployment readiness verification (2026-11-06)
 
 [Dated verification on main@a21f4203d](./PROD-READINESS-VERIFICATION-20261106.md):
 the application path works on the production compose with GC off; the three-DC rehearsal
 found a failing first bootstrap and, under simulated WAN latency, concurrent uploads failing
 across an organization's libraries; no acknowledged upload was missing from the listings checked. By maintainer decision the next step is a **disposable internal pilot on three DCs**, with backup
-deferred and the two go-live blockers accepted for that pilot and fixed along the way.
+deferred and the two go-live blockers accepted for that pilot and fixed along the way
+([superseded 2026-12-22](./PILOT-PRIORITIES-2027-01.md#premises): pilot data must survive).
 Issues below are new registrations of pre-existing conditions. No existing severity
 changes and nothing closes. PRE-GC/A1 OPEN, GC OFF.
 
@@ -238,8 +270,8 @@ Fix with a real-Cassandra RED/GREEN, alongside `ISSUE-TAG-CLEANUP-COUNTER-BATCH-
 
 ### ISSUE-BACKUP-RESTORE-MISSING-01: No backup or restore procedure exists
 
-**Status:** OPEN (2026-11-06); deferred by maintainer decision while pilot data is
-disposable. **Severity:** P1; pre-existing. Prerequisite as soon as data must survive.
+**Status:** OPEN (2026-11-06). No longer deferred: since 2026-12-22 pilot data must survive,
+so this blocks its first phase. **Severity:** P1; pre-existing.
 **Source of record for scope:** [roadmap §10](./V1-PRODUCTION-ROADMAP.md).
 
 The repository has no backup script, restore runbook, RTO/RPO or restore drill. With the
@@ -252,6 +284,10 @@ not protect against replicated deletes or corruption, operator error, or losing 
 replica; a single-DC deployment has only one copy. S3 blocks alone cannot rebuild libraries. Close with a Cassandra and bucket
 backup, plus a restore actually performed on a clean environment.
 
+**Update (2026-12-22):** a manual [drill](./PILOT-PRIORITIES-2027-01.md#backup-and-restore-drill)
+restored a small data set into a clean one-node cluster with identical files. It shows the
+approach works; the procedure, schedule and off-host copy are still missing.
+
 ### ISSUE-CASSANDRA-REPAIR-RUNBOOK-01: No scheduled repair procedure for multi-DC
 
 **Status:** OPEN (2026-11-06). **Severity:** P2 / operations; applies from the first
@@ -261,6 +297,10 @@ only when adding a DC.
 With RF 1 per DC and `LOCAL_QUORUM`, a DC that misses writes beyond the hint window
 stays stale until repaired, and a delete can resurrect if repair does not complete
 within `gc_grace_seconds`. Define and schedule repair, then record how it was verified.
+
+**Update (2026-12-22):** the same runbook needs the replacement of a lost host. In a
+[drill](./PILOT-PRIORITIES-2027-01.md#losing-a-region), `replace_address_first_boot` failed on
+every attempt (cause not isolated) and `nodetool removenode` plus an empty node worked.
 
 ### ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01: Web login state is held per process
 
@@ -279,7 +319,8 @@ not reach it; one geographic hostname over several regions can
 ### ISSUE-GEO-DNS-PER-PROCESS-STATE-01: One geographic hostname sends a client to another region's process
 
 **Status:** OPEN (2026-11-09), from the deployment design; not reproduced through real DNS.
-**Severity:** P2 / availability for the multi-region deployment; pre-existing.
+**Severity:** P1 since 2026-12-22 (was P2): the pilot will use this topology, and the upload
+case loses the file without an error; pre-existing.
 **Affected:** production topology: one public hostname whose DNS answers by geography, with
 one backend per region behind it.
 
@@ -290,7 +331,8 @@ desktop SSO pending token (`ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`) and chunked-
 chunks (`ISSUE-UPLOAD-CHUNK-MULTINODE-01`). If a client's DNS answer changes region in the
 middle of one of those flows (another resolver, a VPN, a network change, a DNS failover),
 the second half reaches a process that never saw the first: the login fails with
-`state not found`, or the chunked upload fails and must restart. A client that stays on
+`state not found`, or the chunked upload answers `200` and publishes no file (corrected
+2026-12-22: this entry said it failed and had to restart). A client that stays on
 one region is not affected. Retrying works once the answer is stable. The fix is to keep
 that state in Cassandra; the three linked issues track it.
 
@@ -394,6 +436,46 @@ without mutating shared state.
 
 **Status:** OPEN (2026-11-06). **Severity:** P3 / hygiene. `bin/sesamefs`, 49 MB, last
 changed 2026-03-05, is tracked. It is not used by the images, which build from source.
+
+### ISSUE-TEST-TIMING-FLAKES-01: Timing-sensitive Go tests fail intermittently
+
+**Status:** OPEN (2026-12-22), seen in the #345 audits. **Severity:** P3 / test hygiene.
+
+- `TestLibraryProjectionRegression_ReconcilePendingStorageCountersAfterSoftDelete`
+  exceeded its 5 s wait for an asynchronous projection in one full run, then passed 6/6
+  on both #345 and `main`. The same failure is recorded in
+  [E1-15D](./E1-15D-POST-D-CONTRACT-DECISION.md). It failed again on 2026-12-24 in one of
+  two full runs of #346, with other suites running on the same host.
+- `internal/api` failed in 2 of 4 first runs and then passed 6/6 on both versions. The one
+  failure identified was `TestSyncBlockDownloadAdmissionIdleTimeoutBoundsStalledReaderOpen`,
+  which depends on an 80 ms idle timeout. The cause of the other was not recorded. It also
+  failed on `main` in 1 of 3 runs of the whole package, and in 0 of 30 runs on its own.
+- `TestSyncBlockInflightGatesShareOneWaitDeadline` failed once in a full run: it measured
+  189.7 ms against a 200 ms budget. It then passed 30/30 on its own, on `main` too.
+- `TestMultiInstanceSameRepoMovePreservesAllEntries` runs nine concurrent moves. In one full
+  run one of them returned `409 library was modified concurrently; retry the move`; it then
+  passed 20/20 on both #345 and its previous commit. A later audit repeated it and saw it
+  fail 1 of 50 times on `main` and 1 of 70 on #345. Exhausted retries under load are likely,
+  not demonstrated.
+
+No product regression is known. Find the cause before raising the limits: a longer wait can
+hide a projection that never settles.
+
+### ISSUE-SYNC-TEST-SAVES-ERROR-BODY-01: The sync test could compare an error response as the file
+
+**Status:** ✅ Resolved 2026-12-23. **Severity:** P3 / test hygiene.
+
+`verify_api_download_integrity` in `scripts/test-sync.sh` downloaded with `curl -s`, which
+succeeds on an HTTP error, so an error body ended the retry loop and failed the comparison.
+It now uses `curl -fsS`, retries, and compares only a completed download in a new file.
+
+### ISSUE-MOBILE-E2E-LOCKED-BY-ME-TYPE-01: The mobile type check fails
+
+**Status:** OPEN (2026-12-22), reproduced. **Severity:** P3 / test hygiene.
+
+`npm run check` in `mobile-frontend` reports two errors: `sesamefs-locks.spec.ts:81` and
+`:85` read `locked_by_me`, which the `Dirent` type does not declare. `mobile-test` runs the
+check first, so its smoke tests never start. Declare the field if the API returns it.
 
 ## Deferred dependency advisories (2026-10-21)
 
@@ -675,14 +757,14 @@ disabled by the independent X1 gate.
 | **Org Logo Upload** | 🟡 Stub | `UpdateOrgLogo` in org_admin.go accepts the file but does not persist it to storage. Returns a static path from settings. Functional as a route placeholder until an asset storage backend is available. |
 | **Login Analytics History** | 🟡 Partial | `last_login` is now real and persisted in `users.last_login_at`, but there is still no historical login event dataset for trend analysis, login audit timelines, or period-based "users who logged in" charts. See ISSUE-LOGIN-ANALYTICS-01 below. |
 | **File Statistics Pages Are Still Stubbed** | 🟡 Pending | `/sys/statistics/file/` currently returns all-zero series and `/org/statistics-admin/file/` is still unimplemented. Real data depends on new `file_update_logs` and `file_access_logs` tables, not on `login_logs`. See ISSUE-FILE-STATS-01 below. |
-| **Org Admin Statistics Can Leak Platform Scope** | 🔴 Confirmed bug | When org-admin pages are mounted with platform-org context, traffic-based org-admin metrics can resolve to the global aggregate instead of a tenant scope. Affects at least org-admin traffic, org-admin per-user traffic, and org-admin active-users. See ISSUE-ORG-STATS-SCOPE-01 below. |
+| **Org Admin Statistics Can Show Platform Scope To A Superadmin** | 🟡 Open, low (re-read 2026-12-22) | Tenant admins cannot reach it. When org-admin pages are mounted with platform-org context, traffic-based org-admin metrics can resolve to the global aggregate instead of a tenant scope. Affects at least org-admin traffic, org-admin per-user traffic, and org-admin active-users. See ISSUE-ORG-STATS-SCOPE-01 below. |
 | **Per-User Storage Quota Enforcement** | ✅ Fixed (2026-05-14) | `CheckStorageQuota` now evaluates org and per-user storage caps; upload callers pass `userID`; sync validates the published tree delta before advancing HEAD and waits for the matching storage-counter adjust before returning. See ISSUE-USER-STORAGE-ENFORCE-01 below. |
 | **Quota Enforcement Coverage Gaps in V2 Mutations** | ✅ Fixed (2026-05-14) | The affected non-upload mutation handlers now have visible-delta quota wiring. Deleted file/folder restore remains bounded by configured history retention, deleted-library restore remains bounded by trash retention, and cross-repo move still relies on split-phase destination publish plus source removal. Split-phase publish/counter atomicity remains documented as technical debt (§12d/§12e). See ISSUE-QUOTA-COVERAGE-01 below. |
 | **Concurrent Hard-Quota Reservation Hardening** | 🟡 Deferred to separate branch | The existing split pre-check → publish → counter-adjust window is still open. A canonical-row reservation prototype was audited and is not merge-ready for PR61 because it leaks reservations on finalize failure, regresses soft-policy evaluation, races with admin resync, and only hardens `seafhttp`. A smaller safe fix now caches repeated chunk prechecks per upload tracker, but that is not reservation hardening. See ISSUE-QUOTA-RESERVATION-01 below. |
 | **Chunked Upload Traffic Accounting Semantics** | 🟡 Accepted debt | Web chunked uploads now pre-check traffic against the declared `Content-Range` total, and repeated storage prechecks no longer walk HEAD on every chunk, but traffic is still recorded only after successful finalize. Abandoned chunk sessions can consume bandwidth without advancing counters. See ISSUE-CHUNKED-UPLOAD-TRAFFIC-01 below. |
 | **Block Refcount Idempotence After Ambiguous CAS** | ✅ Fixed (2026-05-27) | Replaced mutable `blocks.ref_count` with keyed `block_references`; add/remove is idempotent per referrer. Historical issue retained below. |
 | **`blocks` Hot Partition by `org_id`** | ✅ Fixed (2026-05-26) | `blocks`, `gc_block_candidates`, `gc_s3_orphans`, and the block-id mapping tables now use per-block partitioning so no single org concentrates LWT traffic into one Cassandra partition. The GC scan and S3 orphan recovery paths walk per-day discovery projections instead of partition-scanning by org. See ISSUE-BLOCKS-HOT-PARTITION-01 below. |
-| **Soft-deleted Libraries Still Accept Star Mutations** | 🟡 Pending | `StarFile` still treats a library as live if the canonical row exists, even when `deleted_at` is set. That leaves a real post-soft-delete write window and can reopen cleanup drift during library cascade. See ISSUE-LIB-DELETED-FENCE-01 below. |
+| **Soft-deleted Libraries Still Accept Star Mutations** | 🟡 Pending re-check | Star mutations check the live library state on current `main` (`404` observed 2026-12-22). Other repo-scoped mutations have not been re-checked. See ISSUE-LIB-DELETED-FENCE-01 below. |
 | **Upload S3 PUT Serialized by Metadata Permit** | ✅ Fixed (2026-06-15) | `finalizeUploadBlockMetadataConcurrency = 1` was acquired around the full S3 block PUT, not just the Cassandra LWT. Fixed in `fix/upload-permit-unwrap-s3-put`. See ISSUE-UPLOAD-S3-PERMIT-01 below and `docs/UPLOAD-PERFORMANCE-SECURITY-2026-06.md`. |
 | **Double S3 RTT Per Block (Exists + PUT)** | ✅ Fixed for hot upload paths (2026-06-15) | S3 HEAD replaced by a Cassandra `ProbeBlockReuse` (reuse / direct-PUT / GC-fence) on six server-side upload funnels. NOT global: legacy `BlockStore` Exists+PUT methods remain for unmigrated callers, and the reuse path keeps a canonical-verify HEAD. Fixed in `perf/p2-cassandra-first-hot-reuse`. See ISSUE-UPLOAD-S3-DOUBLE-RTT-01 below and `docs/UPLOAD-PERFORMANCE-SECURITY-2026-06.md`. |
 | **Manual GC Triggers Not Gated on `GC.Enabled`** | ✅ Fixed (2026-08-22) | `TriggerWorker`/`TriggerScanner` checked neither `Enabled` nor `started`, so the `GC_ENABLED=false` kill switch rested on a disabled service having no consumer goroutine rather than on a check where the decision is made — and `POST /api/v2.1/admin/gc/run` answered `{"started":true}` on nodes where nothing ran. Never a live bypass; hardened before a refactor could make it one. See ISSUE-GC-MANUAL-TRIGGER-NOT-GATED-01 below. |
@@ -1006,8 +1088,8 @@ defense-in-depth nicety.
 
 ### ISSUE-ORG-STATS-SCOPE-01: Org-Admin Statistics Can Resolve to Platform-Wide Aggregates
 
-**Status**: 🔴 Confirmed bug (2026-03-26)
-**Severity**: High — tenant-scoped admin views can show platform-wide data under the wrong context
+**Status**: 🟡 Open, narrower than registered (re-read 2026-12-22): `requireOrgAccess` admits only a platform superadmin to the platform organization and refuses a tenant admin any organization but its own, so no tenant sees platform data. The remaining case is a platform superadmin opening `/org/...` and reading platform totals as if they were one organization's
+**Severity**: Low — misleading figures for a platform superadmin (was High)
 **Affected**: `/org/statistics-admin/traffic/`, org-admin user traffic table, `/org/statistics-admin/active-users/`
 
 #### Problem
@@ -1983,6 +2065,25 @@ destructive lifecycle (P4), X1, and destructive-GC activation remain open.
 
 ---
 
+### ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01: Web block upload is not ready to turn on
+
+**Status**: 🔴 Open — registered 2026-12-23; the flow is off in production
+**Severity**: High (P1 — before enabling it; no impact while it is off)
+**Affected**: `web_uploads.enable_web_block_upload`, `internal/db/block_upload_sessions.go`, `frontend/src/components/file-uploader/`
+
+The pilot will use this flow for large web uploads. It survives a region change in the middle
+of an upload, where the chunked flow loses the file
+([evidence](./PILOT-PRIORITIES-2027-01.md#checked-on-three-regions-2026-12-23-main134c6fa3f)).
+Before turning it on:
+
+- An abandoned upload holds one of the user's 8 session slots for 48 hours; after 8, the next
+  one gets `429`. Needs an explicit release on cancel and on failure
+  ([item 19](./WEB-BLOCK-UPLOAD.md#known-issues--deferred-debts-tracked--gated-by-the-flag-being-off-in-prod)).
+- `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01` affects its commit route.
+- The client uses it only from 64 MB, a default that the server never sends. Smaller files,
+  folders, encrypted libraries and public links stay on `ISSUE-UPLOAD-CHUNK-MULTINODE-01`.
+- No real-browser test exists (item 4), and item 20 needs a recheck.
+
 ### ISSUE-UPLOAD-CHUNK-MULTINODE-01: Chunked Upload Chunk State Is Node-Local
 
 **Status**: 🔴 Open — multi-instance production blocker (B1)
@@ -1996,7 +2097,8 @@ destructive lifecycle (P4), X1, and destructive-GC activation remain open.
 `map[string]*ChunkUpload` plus temp files in `os.TempDir()`. Upload state
 is entirely node-local. If a load balancer routes chunks from the same upload
 to different nodes, node B creates an empty tracker and finalization fails
-(live-confirmed 2026-07-24: HTTP 200 `success:true` with no dirent).
+(live-confirmed 2026-07-24, and again across regions on 2026-12-22 and 2026-12-23: every
+chunk answers HTTP 200, the last one `success:true`, with no dirent).
 
 Note: upload *tokens* are Cassandra-backed and multi-node safe
 (`NewCassandraTokenAdapter`). The problem is chunk state only.
@@ -5643,7 +5745,7 @@ There is still ordinary async-cleanup risk if the enqueue or GC worker path is u
 
 ### ISSUE-LIB-DELETED-FENCE-01: Soft-deleted libraries still accept star mutations
 
-**Status**: 🟡 Pending
+**Status**: 🟡 Pending re-check. The star paths described below are fixed on current `main`: both check the live library state (`starred.go`), and starring a deleted library returned `404` on 2026-12-22. What remains is the wider claim about other repo-scoped mutations and the PC-D1A lifecycle note
 **Severity**: Medium-High - lifecycle correctness gap with data-drift risk during GC cascade
 **Affected**: `POST /api/v2.1/starred-items/`, `POST /api2/starredfiles`, and any repo-scoped mutating path that only checks canonical existence
 
@@ -10949,6 +11051,8 @@ tracked rather than left implicit:
 **Severity**: High for `pack-fs` (one request can materialize a multi-GiB response), Medium for `check-fs`
 **Affected**: `PackFS`, `CheckFS` in `internal/api/sync.go`
 **Source of record**: opened 2026-08-12; the fs-id equivalent of `ISSUE-CHECKBLOCKS-WORK-AMPLIFICATION-01` (X11)
+**Update (2026-12-22)**: reproduced on the production images: the backend was OOM-killed at a 4 GiB limit, and requests kept running after their clients disconnected. Blocks invited users in the [pilot priorities](./PILOT-PRIORITIES-2027-01.md#phase-2-before-invited-customers)
+**Update (2026-12-24)**: the maintainer [accepted it with conditions](./PILOT-PRIORITIES-2027-01.md#accepted-for-this-phase) for the internal phase, whose data must survive. This replaces the acceptance above; the issue stays open
 
 #### Problem
 
@@ -12409,7 +12513,7 @@ are tracked separately rather than widened into this fix:
   same PR, because the gap also let repo API tokens delete upload links through
   the organization and platform administration routes.
 - `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` (P1): resolved 2026-12-22 in PR #345.
-- `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): resolved 2026-12-22 in PR #346.
+- `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01` (P1): resolved 2026-12-23 in PR #345.
 - `ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01` (P2): `LeaveShareRepo` removes a
   received share without applying the credential scope ceiling.
 - `ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01` (P2): `FileHandler.GetSmartLink`
@@ -12455,7 +12559,7 @@ Routes that do not use `RequireScope` are not covered; see the other follow-ups.
 
 **Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
 **Severity**: High (P1 — credential scope escape, including deletion)
-**Affected**: folder create/rename/delete/revert, batch delete, batch copy/move, direct upload, upload and update links, file lock, library create, group-library create/delete, trashed-library restore/purge, OnlyOffice edit mode
+**Affected**: folder create/rename/delete/revert, batch delete, batch copy/move, direct upload, upload and update links, file lock, library create, group-library create/delete, trashed-library restore/purge, OnlyOffice edit mode, the sync protocol (`/seafhttp/repo/`)
 
 These handlers checked the user's organization role and library flags, neither of
 which describes the credential. On the real stack, a `read` API key, and a session
@@ -12464,14 +12568,37 @@ libraries. A repo API token issued for one library wrote and deleted in another
 library of the same user and could create libraries, and an `r` token could copy,
 lock and obtain an upload link.
 
+The sync protocol had the same defect. `syncAuthMiddleware` dropped the session's
+scope, and the sync tokens issued by `download-info` and `/api2/repo-tokens`
+recorded only the user, so a `read` session or an `r` repo token published a commit
+that emptied a library, and a repo token obtained sync tokens for other libraries.
+The file viewer's middleware dropped the scope too.
+
 **Resolution:** `contentWriteDenial` (`internal/api/v2/credential_scope.go`)
 requires `read-write` scope or, for a repo API token, `rw` on that same library.
 It runs in `requireWritePermission` and in each handler that did not use it.
 Library create/delete/restore/purge use `requireLibraryOwnerCredential`, which
 refuses repo API tokens. A `read` key opens OnlyOffice in view mode. The user's
-own permission checks are unchanged. Stars and other metadata are
-outside this change. `TestReadAPIKeyCannot*` and
-`TestRepoAPITokenWritesOnlyItsOwnLibrary` failed before and pass after.
+own permission checks are unchanged. The sync and viewer middlewares now keep the
+session's scope, and a sync token stores its limit in `access_tokens.source_id`,
+which sync tokens did not use, so there is no schema change. A limited credential
+sees `"permission": "r"` in `download-info`. Tags
+(`ISSUE-TAG-ROUTES-NO-AUTHORITY-01`), groups (`ISSUE-APIKEY-GROUP-MUTATION-SCOPE-01`),
+stars and other metadata are outside this change. `TestReadAPIKeyCannot*`,
+`TestRepoAPITokenWritesOnlyItsOwnLibrary` and `TestSyncProtocolKeepsCredentialLimits`
+failed before and pass after.
+
+Two more paths were closed after the second audit round. Listings returned links that
+accept uploads to credentials that cannot write: upload-link lists now require
+`read-write`, and share-link lists omit those links for limited credentials
+(`TestLimitedCredentialsCannotListWritableLinks`). A `read` key could also stage
+blocks in an open web upload session of the same user, without publishing a file
+(`TestReadAPIKeyCannotStageBlocks`).
+
+**Upgrading an existing deployment:** sync tokens issued before the upgrade carry no
+limit, and a holder can renew one before it expires, so waiting for the expiry is not
+enough. Once every node runs the new version, run `TRUNCATE access_tokens`. This also
+cancels download and upload URLs already issued. A new deployment needs nothing.
 
 ### ISSUE-FILE-MOVE-COPY-BODY-REPO-01: Move and copy authorized one library and changed another
 
@@ -12501,9 +12628,256 @@ anonymous visitors. This also kept links created through
 `ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01` readable.
 
 **Resolution:** `resolveShareLink` treats a link as unavailable (`404`) when its
-creator has no read access. The row is kept, so the link works again if access is
-restored. `TestShareLinkStopsServingWhenCreatorLosesAccess` covers raw, download,
-preview and listing.
+creator has no access or lacks the `download_external_link` flag that creating it
+requires, for example after being reduced to a preview-only permission. The row is
+kept, so the link works again if access is restored.
+`TestShareLinkStopsServingWhenCreatorLosesAccess` covers raw, download, preview and
+listing. The check adds Cassandra reads to every visit: the median folder listing
+went from 12 to 17 ms on one node (42 samples each); between regions it is unmeasured.
+
+### ISSUE-UPLOADLINK-SERVES-CONTENT-01: An upload link could read the folder it uploads to
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — content disclosure)
+**Affected**: every public share-link route resolved by `resolveShareLink` (`internal/api/v2/sharelink_view.go`)
+
+Share, upload and internal links share one table, and the public share-link routes
+did not check the type. The token of an upload link without a password, given to
+someone who should only send files, listed the folder and served its contents.
+
+**Resolution:** `resolveShareLink` serves only `link_type = "share"` and answers
+`404` otherwise. `TestUploadLinkTokenDoesNotServeContent` failed before and passes after.
+
+### ISSUE-PUBLIC-LINK-ACCEPTS-UPLOADS-01: A read-only public link could upload files
+
+**Status**: ✅ Resolved 2026-12-23 in PR #345 — found by two audits of the PR; pre-existing
+**Severity**: High (P1 — anonymous write)
+**Affected**: public upload-link routes resolved by `resolveUploadLink` (`internal/api/v2/sharelink_view.go`)
+
+This is the inverse of the issue above. The upload-link routes accepted any token of the
+shared table, so an anonymous visitor with a folder's read-only share link, without a
+password, could add files to it as the link's creator. A `read` API key could do the
+same with a smart link. Existing files were not overwritten.
+
+**Resolution:** `resolveUploadLink` accepts only `link_type = "upload"` and answers `404`
+otherwise. `TestOnlyUploadLinksAcceptUploads` failed before and passes after.
+
+### ISSUE-REPO-TOKEN-READS-OTHER-LIBRARIES-01: A repo API token could read other libraries
+
+**Status**: ✅ Resolved 2026-12-23 in PR #345 — found by the second audit round; pre-existing
+**Severity**: High (P1 — a library credential reads outside its library)
+**Affected**: `GetDownloadLink`, `CreateZipTask` (`internal/api/v2/files.go`), `GetEditorConfig` (`internal/api/v2/onlyoffice.go`)
+
+The token runs as the user who generated it. These handlers checked only that user, so
+even an `r` token downloaded files and ZIPs from the user's other libraries.
+
+**Resolution:** `authMiddleware` refuses a repo API token with `403` when the route names
+another library. Routes that take the library in the body keep their own checks. The
+general share-link lists omit links of other libraries, whose token would open them.
+`TestRepoAPITokenReadsOnlyItsOwnLibrary` and `TestRepoAPITokenListsOnlyItsOwnLinks`
+failed before and pass after. Metadata of other libraries is still visible:
+`ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01`.
+
+### ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01: A repo API token sees metadata of other libraries
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: Medium (P2 — metadata disclosure, no content)
+**Affected**: library lists (`/api2/repos/`, `/api/v2.1/repos/`), search (`internal/api/v2/search.go`), starred items (`internal/api/v2/starred.go`)
+
+These routes answer for the user who generated the token, so it also sees names and
+paths from that user's other libraries. Reproduced on the real stack. This is a
+temporary limitation, not part of the intended contract.
+
+**Fix direction:** return only the token's library from the lists and search. Decide
+whether starred items should refuse repo tokens, since they belong to a user.
+
+### ISSUE-ACCOUNT-INFO-UPDATE-NO-SCOPE-01: Limited credentials can rename their user
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: Low (P3 — changes only the user's display name)
+**Affected**: `handleUpdateAccountInfo` (`internal/api/server.go`), `PUT`/`PATCH /api2/account/info/`
+
+A `read` API key and any repo API token can change the display name of the user they run
+as. Reproduced on the real stack. The route accepts no other field.
+
+**Fix direction:** require `read-write` scope with `RequireScope`, which also refuses repo
+API tokens. Do the same on `/api/v2.1/monitored-repos/`, which has the same gap.
+
+### ISSUE-ISSUED-DOWNLOAD-SURVIVES-LINK-LOSS-01: An issued download outlives the right to share externally
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #345 audit; pre-existing
+**Severity**: Low (P3 — bounded by the token's expiry)
+**Affected**: `authorizeSeafHTTPDownload` (`internal/api/seafhttp.go`)
+
+If a link's creator loses only the external-sharing permission, the link returns `404`,
+but a download URL it had already issued works until it expires (1 hour by default). It
+cannot be renewed. Losing read access does stop it.
+
+An upload URL issued by a share link that accepts uploads behaves the same way
+(`HandleUpload`); losing the upload permission does stop it. Both were reproduced on the
+real stack. Upload links are not affected: creating one requires only the upload flag.
+
+**Fix direction:** for tokens issued by a share link, also require the creator's
+`download_external_link` flag. Upload links also use `source = "link"`, so the token must
+tell the two apart.
+
+### ISSUE-UPLOAD-LINK-ESCAPES-FOLDER-01: A public link that accepts uploads was not confined to its folder
+
+**Status**: ✅ Resolved 2026-12-23 — found by the #345 audit; pre-existing
+**Severity**: High (P1 — anonymous write outside the shared folder)
+**Affected**: `HandleUpload` (`internal/api/seafhttp.go`), for upload links and share links that accept uploads
+
+The handler took the destination folder from the request and did not compare it with the
+folder the link was created for. Whoever held the link could add files to any folder of
+the same library, and create folders in it. It stayed inside the library, did not
+overwrite files and did not read content.
+
+**Resolution:** for tokens issued by a public link, the final destination must be the
+link's folder or one below it; otherwise the answer is `403`, before the storage
+quota check, staging and publication. `TestPublicLinkUploadsStayInTheirFolder` failed before and passes after.
+Existing links need no change; files already added elsewhere are not detected.
+
+### ISSUE-UPLOAD-REPLACES-ENTRY-TYPE-01: An upload could replace a file with a folder
+
+**Status**: ✅ Resolved 2026-12-23 in PR #349 — found by its audit; pre-existing
+**Severity**: High (P1 — an anonymous visitor could drop a file from the library)
+**Affected**: `traverseAndAddFile` and the upload publication path (`internal/api/seafhttp.go`)
+
+When a component of the destination path was a file, the upload treated it as an empty
+folder and put a folder in its place, even without permission to overwrite. Through a
+public link this removed files from the shared folder, and also a file above it if the
+folder had been replaced by a file after the link was created. A signed-in upload with
+replace could also turn a folder into a file, dropping its contents. The previous version
+stayed in the library history.
+
+**Resolution:** the upload fails with `400` if a path component is a file, or if it would
+replace a folder with a file. It is checked before storing anything and again on the exact
+root of every publication attempt. `TestUploadsKeepTheTypeOfExistingEntries` failed before
+and passes after. This covers `HandleUpload` only; for the other write routes see
+`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`.
+
+### ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01: Other write routes can damage an existing file or folder
+
+**Status**: 🔴 Open — registered 2026-12-23 from the #349 audit; pre-existing
+**Severity**: Medium (P2 — loses a file's current version; needs a session with write access). Closes, on every route, in [pilot phase 1, item 4](./PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users)
+**Affected**: `CreateDirectory`, `CreateFile` (`internal/api/v2/files.go`) batch copy (`internal/api/v2/batch_operations.go`), and `finalizeStoredUploadMetadataOnce`, used by the v2 `/upload` and `/file-from-blocks` routes; move and restore are not checked yet
+
+`TraverseToPathFromRoot` rejects a file in the middle of a path but not at the end, and
+these handlers do not check the type of the destination. If it is a file, they answer
+`200` or `201` and point the file's entry at a new folder object: the file is still
+listed, but its download answers `503`. Reproduced on the real stack for the first three.
+The web client does not offer this, and the previous version stays in the library history.
+
+`finalizeStoredUploadMetadataOnce` has the same gap and, with replace, also removes a
+folder that has the uploaded file's name. Both reproduced through `/file-from-blocks` on
+2026-12-23; the v2 `/upload` route is confirmed only in the code. Web block upload uses the
+first route, so this closes before that flow is turned on (`ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`).
+
+**Fix direction:** one shared helper that resolves a destination folder and returns `400`
+if it is a file, used by every route that adds entries, including v2 uploads,
+file-from-blocks, move and restore. Replace must also refuse to overwrite a folder.
+
+### ISSUE-UPLOAD-ACCEPTS-DOT-NAMES-01: An upload can create an entry named `..`
+
+**Status**: 🔴 Open — registered 2026-12-23; pre-existing
+**Severity**: Low (P3 — needs write access to the library)
+**Affected**: `HandleUpload` (`internal/api/seafhttp.go`)
+
+The file name can come from `relative_path`, and `.` or `..` is accepted as a name. Seen on
+the real stack through a public link, which now refuses it. Signed-in uploads use the same
+code without that check. The effect on desktop clients is unmeasured.
+
+**Fix direction:** refuse `.` and `..` as a file name for every upload with `400`.
+
+### ISSUE-BATCH-COPY-READONLY-MEMBER-WRITES-01: A read-only member could copy inside the library
+
+**Status**: ✅ Resolved 2026-12-22 in PR #345 — found and fixed the same day; pre-existing
+**Severity**: High (P1 — write beyond the granted permission)
+**Affected**: `handleBatchOperation` (`internal/api/v2/batch_operations.go`), sync and async batch copy
+
+Write permission on the destination was checked only when it differed from the
+source. The `copy` flag that remained is granted to `r` members, so they could
+duplicate items inside a library shared with them as read-only.
+
+**Resolution:** the destination always requires write permission. Copying from a
+read-only library to one's own still works.
+`TestReadOnlyMemberCannotCopyWithinLibrary` failed before and passes after.
+
+### ISSUE-APIKEY-REVOKE-SYNC-TOKEN-SURVIVES-01: Sync tokens survive the revocation of their API key
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: High (P1 — access continues after revocation)
+**Affected**: `CreateSyncToken` (`internal/db/tokens.go`), `syncAuthMiddleware` (`internal/api/server.go`), `SyncHandler.GetDownloadInfo` (`internal/api/sync.go`)
+
+Revoking an API key stops the key and its derived sessions, but sync tokens do not
+record which key they came from. On the real stack, a token obtained before the
+revocation kept working and obtained a new one from `download-info`. Renewing before
+each expiry therefore keeps access to that library with no fixed end. Deactivating
+the user does stop it.
+
+**Fix direction:** store the source key on the sync token, refuse it once that key is
+revoked, and carry it over on renewal. Decide the same for sync tokens obtained from a
+session that is later closed, considering desktop clients that rely on them.
+
+### ISSUE-ONLYOFFICE-SAVE-BOUND-TO-LAST-OPENER-01: Opening a document can make another user's save fail
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: High (P1 — edits can be lost)
+**Affected**: `saveDocKeyMapping`, `EditorCallback` (`internal/api/v2/onlyoffice.go`)
+
+Everyone who opens the same version of a document shares one `doc_key`, and
+`onlyoffice_doc_keys` keeps a single user for it: the last one to open it. The save
+callback checks that user's write permission. On the real stack, once a read-only
+member opened a document after its editor, the save callback was refused; with the
+editor as last opener it passed the check. The callback was simulated with a signed
+request, not a running editor.
+
+**Fix direction:** do not let a viewer replace the mapping. Record it only for users
+who can write, or take the saving user from the signed callback and check that one.
+Test with two users and a real document server.
+
+### ISSUE-ONLYOFFICE-CONFIG-NO-AUTHORITY-01: The editor configuration does not check library access
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: High (P1 — it enables the lost save above)
+**Affected**: `OnlyOfficeHandler.GetEditorConfig` (`internal/api/v2/onlyoffice.go`)
+
+The handler does not check the user's access. A user
+without access gets a configuration whose download is refused, but replaces the
+`doc_key` user (`ISSUE-ONLYOFFICE-SAVE-BOUND-TO-LAST-OPENER-01`) and learns whether
+the file exists. Reproduced on the real stack. #345 closed the part that let a repo API
+token open documents in other libraries.
+
+**Fix direction:** require `HasLibraryAccessCtx` with read permission before
+resolving the file, and add a no-access test.
+
+### ISSUE-ONLYOFFICE-EDIT-MODE-FOR-READERS-01: Read-only members get the editor in edit mode
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: Medium (P2 — the user can type changes that will not be saved)
+**Affected**: `GetEditorConfig` (`internal/api/v2/onlyoffice.go`), `serveOnlyOfficeEditor` (`internal/api/v2/fileview.go`)
+
+The mode depends on the file extension and, since #345, on the credential, but not on
+the user's library permission. A member with `r` receives `"mode": "edit"`, and the
+callback then refuses the save.
+
+**Fix direction:** use `edit` only when the user can write to the library. Fix it
+together with the two issues above.
+
+### ISSUE-LINK-EXPIRY-PLAN-CAP-BYPASS-01: Link creation can exceed the plan's maximum expiry
+
+**Status**: 🔴 Open — registered 2026-12-22 from the #345 audit; pre-existing
+**Severity**: Low (P3 — plan limit not enforced)
+**Affected**: `authorizeShareLinkCreation` (`internal/api/v2/share_links.go`), `CreateUploadLink` (`internal/api/v2/upload_links.go`); `BatchCreateShareLinks` applies no expiry cap
+
+The cap handles only `expire_days` of zero or above the maximum. On the real stack,
+`expire_days: -1` created share and upload links without expiry, and an
+`expiration_time` beyond the maximum was accepted. An `expiration_time` in 2099
+returned `500` instead of a validation error.
+
+**Fix direction:** resolve both fields to one expiry in a shared helper, reject
+negative or unparseable values with `400`, and cap the result. Decide whether an
+excessive `expiration_time` is capped or refused.
 
 ### ISSUE-APIKEY-LEGACY-SHARE-LINK-CREATE-01: Legacy share-link creation lacks authority and scope
 
@@ -12517,20 +12891,22 @@ so any member could create a public link to a library they could not open.
 **Resolution:** both single-link creation routes share
 `authorizeShareLinkCreation`: library read access, the `download_external_link`
 flag, and the plan's feature flag, link limit and expiry cap. The legacy route
-also requires `read-write` scope and refuses repo API tokens; the v2.1 routes
-followed in `ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`. No caller of the legacy
+also requires `read-write` scope and refuses repo API tokens, as do the v2.1 routes
+(`ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01`). No caller of the legacy
 route was found in the frontends or scripts.
 `TestLegacyShareLinkCreationRequiresLibraryAuthority` failed before and passes after.
 
 ### ISSUE-APIKEY-SHARELINK-MUTATION-SCOPE-01: Share-link mutations lack API key scope ceiling
 
-**Status**: ✅ Resolved 2026-12-22 in PR #346 — registered 2026-12-17 from the #342 review; pre-existing
-**Severity**: High (P1 — authorization / least-privilege bypass)
+**Status**: ✅ Resolved 2026-12-23 in PR #345 — registered 2026-12-17 from the #342 review; pre-existing
+**Severity**: High (P1 — a read credential could write content)
 **Affected**: `ShareLinkHandler` create, batch create, update, delete and batch delete, with their `/multi-share-links` aliases; legacy `ShareHandler.DeleteShareLink`
 
 A `read` API key could create, change and delete its user's public share links,
-and a repo API token could do the same as the user who generated it. Batch create
-also skipped the `download_external_link` flag that single create enforces.
+and a repo API token could do the same as the user who generated it. A link created
+with `can_upload` accepts uploads, so both could write content this way, the repo token
+also in other libraries. Batch create also skipped the `download_external_link` flag
+that single create enforces.
 
 **Resolution:** by maintainer decision these mutations require `read-write`, like
 upload links, and refuse repo API tokens. Batch create checks the flag. Listing
@@ -12539,7 +12915,7 @@ failed before and passes after.
 
 ### ISSUE-TAG-ROUTES-NO-AUTHORITY-01: Tag routes did not check library access
 
-**Status**: ✅ Resolved 2026-12-22 in PR #346 — found and fixed the same day; pre-existing
+**Status**: ✅ Resolved 2026-12-24 in PR #346 — found 2026-12-22; pre-existing
 **Severity**: High (P1 — cross-organization disclosure and modification)
 **Affected**: every route in `RegisterTagRoutes` (`internal/api/v2/tags.go`): `repo-tags`, `file-tags` and `tagged-files`
 
@@ -12549,12 +12925,103 @@ tagged files, and create, change or delete tags. File contents were not exposed.
 
 **Resolution:** `requireTagAccess` runs on every tag route. Reads need read access
 to the library; writes need write access and the `modify` flag. It also applies the
-API key scope and the repo API token's library and permission.
-`TestTagRoutesRequireLibraryAccess` failed before and passes after.
+API key scope and the repo API token's library and permission. A library of another
+organization, or one in the trash, answers `404`, like one that does not exist. The
+directory listing and the file details return `can_modify_tags`, computed by the same
+check, and the web UI shows the controls that change tags only when it is true.
+`TestTagRoutesRequireLibraryAccess` and `tag-controls-permission.test.js` failed
+before and pass after.
+
+### ISSUE-TAG-ID-ALLOCATION-RACE-01: Tags created at the same time overwrite each other
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — loses tags that were confirmed as created; file contents are not affected)
+**Affected**: `createRepoTag` (`internal/api/v2/write_helpers.go`)
+
+It reads `next_tag_id`, writes it back plus one and inserts the tag, without a
+compare-and-set. Ten simultaneous creations in one library all answered `200` and left
+two tags. Files tagged with an overwritten tag show the other one's name.
+
+Any read error is also treated as "no counter yet": the counter goes back to 2 and the
+new tag takes ID 1, over the library's first tag. Read in the code, not reproduced.
+
+**Fix direction:** reserve the ID with a conditional write, as `reserveNextFileTagID`
+already does, and return an error when the read fails for any reason other than not found.
+
+### ISSUE-TAG-REPEAT-ADD-COUNTER-01: Adding the same tag twice to a file counts it twice
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — wrong counts and a leftover row; file contents are not affected)
+**Affected**: `AddFileTag`, `addFileTag` (`internal/api/v2/tags.go`, `write_helpers.go`)
+
+The second request gets a new `file_tag_id`, replaces the row in `file_tags` and adds
+one to the counter, but the first row stays in `file_tags_by_id`. The tag shows two
+files instead of one. Removing the first ID then removes the tag from the file and
+leaves the second row behind.
+
+**Fix direction:** return the existing association instead of creating another one.
+
+### ISSUE-TAG-UPDATE-CREATES-ROW-01: Updating a tag that does not exist creates it
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — a later tag can take the same ID and overwrite it)
+**Affected**: `UpdateRepoTag`, `updateRepoTag` (`internal/api/v2/tags.go`, `write_helpers.go`)
+
+A Cassandra `UPDATE` inserts the row when it is missing. The route answers `200`, the tag
+appears in the list, and the ID counter does not know about it. The same happens when
+one user edits a tag that another has just deleted.
+
+**Fix direction:** update only an existing row and answer `404` otherwise.
+
+### ISSUE-TAG-MISSING-PATH-01: A path that does not exist can be tagged
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Low (P3 — wrong count; the web UI does not send such a request)
+**Affected**: `AddFileTag` (`internal/api/v2/tags.go`)
+
+The route does not check the path. The tag's count goes up while its file list, which
+skips missing files, stays the same. **Fix direction:** answer `404` when the path is not
+in the current version of the library.
+
+### ISSUE-TAG-IMPORT-NO-ROUTE-01: "Import tags" calls a route the server does not have
+
+**Status**: 🔴 Open — found 2026-12-24 reading the code; pre-existing
+**Severity**: Low (P3 — the action always fails, with a visible error)
+**Affected**: `tag-list-footer.js` in the web UI; `RegisterTagRoutes` (`internal/api/v2/tags.go`)
+
+The web client sends `PUT /repos/:repo_id/repo-tags/` with a list of tags. The server only
+registers `GET` and `POST` there. **Fix direction:** add the route after
+`ISSUE-TAG-ID-ALLOCATION-RACE-01`, or hide the option.
+
+### ISSUE-UI-SINGLE-SHARE-PERMISSION-01: The web UI hides actions that a user's combined shares allow
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced for tags; pre-existing
+**Severity**: Medium (P2 — permitted actions missing from the web UI; no access is opened)
+**Affected**: `GetLibraryPermissionRaw` (`internal/middleware/permissions.go`) and the `permission` and `user_perm` fields it fills
+
+When a library reaches a user through more than one share, the server allows what any of
+them allows (`GetLibraryPermissionWithFlags`). The web UI receives only one: the highest
+level, or the first one read when two are equal. A custom permission to upload and
+download counts as high as `rw`, so it can hide a group's `cloud-edit` or `rw`, and the
+UI then leaves out actions such as rename or delete. The tag controls no longer depend
+on this: they use `can_modify_tags` (PR #346).
+
+**Fix direction:** send the combined flags to the UI, or return `rw` when together they
+grant everything. Until then, avoid giving one user two different shares of a library.
+
+### ISSUE-REPO-TOKEN-UPPERCASE-ID-01: A repo API token is refused when the library ID is in uppercase
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Low (P3 — refuses a valid request; no access is opened)
+**Affected**: the repo API token branches of the authentication middleware (`internal/api/server.go`)
+
+They compare the ID in the URL with the token's as text, so the token gets `403` with an
+uppercase ID and `200` with the same one in lowercase. User credentials accept both.
+SesameFS returns IDs in lowercase. **Fix direction:** parse both IDs before comparing.
 
 ### ISSUE-GROUP-LIBRARY-DELETE-NO-AUTHORITY-01: Group library delete reached unrelated libraries
 
-**Status**: ✅ Resolved 2026-12-22 in PR #347 — found and fixed the same day; pre-existing
+**Status**: ✅ Resolved 2026-12-24 in PR #347 — found 2026-12-22; pre-existing
 **Severity**: High (P1 — any user can trash any library of the organization)
 **Affected**: `GroupHandler.DeleteGroupOwnedLibrary` (`DELETE /api/v2.1/groups/:group_id/group-owned-libraries/:library_id/`)
 
@@ -12570,7 +13037,7 @@ delete a library that its owner shared `rw` with the group.
 
 ### ISSUE-APIKEY-GROUP-MUTATION-SCOPE-01: Group mutations ignored the credential
 
-**Status**: ✅ Resolved 2026-12-22 in PR #347 — found and fixed the same day; pre-existing
+**Status**: ✅ Resolved 2026-12-24 in PR #347 — found 2026-12-22; pre-existing
 **Severity**: High (P1 — authorization / least-privilege bypass)
 **Affected**: group create, rename, transfer and delete; member add, bulk add, import, role change and remove (`RegisterGroupRoutes`)
 
@@ -12585,7 +13052,7 @@ chosen here because users who are not organization admins cannot hold `admin` ke
 
 ### ISSUE-APIKEY-TRASH-ADMIN-SCOPE-01: Read-write keys administered other users' trash
 
-**Status**: ✅ Resolved 2026-12-22 in PR #347 — found and fixed the same day; pre-existing
+**Status**: ✅ Resolved 2026-12-24 in PR #347 — found 2026-12-22; pre-existing
 **Severity**: Medium (P2 — least-privilege bypass by an organization admin's key)
 **Affected**: `RestoreDeletedRepo` and `PermanentDeleteRepo` (`/repos/deleted/:repo_id`, in `/api2` and `/api/v2.1`)
 
@@ -12598,7 +13065,7 @@ using `read-write` for their own.
 
 ### ISSUE-RESTORE-JOBS-NO-AUTHORITY-01: Restore job routes did not check library access
 
-**Status**: ✅ Resolved 2026-12-22 in PR #347 — found and fixed the same day; pre-existing
+**Status**: ✅ Resolved 2026-12-24 in PR #347 — found 2026-12-22; pre-existing
 **Severity**: Medium (P2 — metadata disclosure and unwanted rows)
 **Affected**: every route in `RegisterRestoreRoutes` (`internal/api/v2/restore.go`)
 
@@ -12627,8 +13094,8 @@ and cover direct and derived credentials in tests.
 ### ISSUE-APIKEY-SMARTLINK-CREATE-SCOPE-01: GetSmartLink creates internal links without scope or library authority
 
 **Status**: 🔴 Open — registered 2026-12-17 from the #342 re-audit; pre-existing
-**Severity**: Medium (P2 — state mutation outside read scope)
-**Affected**: `FileHandler.GetSmartLink` (`internal/api/v2/files.go`), route `GET /api/v2.1/smart-link/`
+**Severity**: Medium (P2 — state mutation outside read scope, metadata disclosure)
+**Affected**: `FileHandler.GetSmartLink`, `ResolveSmartLink` (`internal/api/v2/files.go`), route `GET /api/v2.1/smart-link/`
 
 `GetSmartLink` generates a token and inserts a `share_links` row with
 `link_type = "internal"` when no matching link exists. It does not apply the
@@ -12637,9 +13104,15 @@ does not check library authority before creating the row; `ResolveSmartLink`
 checks `internal` type and caller organization, but that does not protect the
 creation path.
 
+The #345 audit (2026-12-23) confirmed on the real stack that a member without access and
+a repo API token of another library can create one. By code review, opening it reveals the
+library's name and whether the path is a folder, without a library access check. The link
+serves no content.
+
 **Fix direction:** require the appropriate write credential ceiling (at least
 `read-write` for API keys) and verify library authority/org ownership before
 creating the internal link; keep the existing-idempotency and resolution checks.
+Require read access when opening the link too.
 Add direct-key, derived-session and unauthorized-library tests.
 
 ### ISSUE-SHARELINK-LEGACY-GET-READS-ANY-LINK-01: Legacy GetShareLink reads any link by token
@@ -12690,6 +13163,36 @@ library received its recipients' emails and permissions.
 **Fix direction:** require the authority needed to manage shares, or at least
 library access, in the library's organization. Add non-member and
 cross-organization tests.
+
+### ISSUE-CUSTOM-SHARE-PERMISSION-GRANTS-ALL-FLAGS-01: A custom permission with upload and download granted everything
+
+**Status**: ✅ Resolved 2026-12-23 in PR #348 — found by the second #345 audit round; pre-existing
+**Severity**: High (P1 — access beyond the granted permission)
+**Affected**: `GetLibraryPermissionWithFlags` (`internal/middleware/permissions.go`), every check of a permission flag
+
+The search over a user's shares stopped early for full access, but recognised it by the
+`rw` level plus the upload and download flags. A custom permission with those two flags
+met that test and received all eight. On the real stack, such a member deleted a file and
+created a public link with both options disabled.
+
+**Resolution:** the search stops early only when the share has every flag. Otherwise flags
+from the user's shares are combined, as for the other custom permissions.
+`TestCustomSharePermissionGrantsOnlyItsFlags` failed before and passes after.
+
+### ISSUE-SYNC-IGNORES-CUSTOM-PERMISSION-FLAGS-01: The sync protocol ignores custom permission flags
+
+**Status**: 🔴 Open — registered 2026-12-23 while testing #348; pre-existing
+**Severity**: High (P1 — access beyond the granted permission)
+**Affected**: `checkSyncPermission` (`internal/api/sync.go`), sync-token issuance in `GetDownloadInfo` (`internal/api/v2/files.go`)
+
+Sync checks only the coarse level, and a custom permission with upload, modify or delete
+counts as `rw`. On the real stack, a member with only upload and download obtained a sync
+token through `download-info` and published a commit that emptied the library.
+
+**Fix direction:** a commit replaces the whole tree, so single flags cannot be enforced
+cheaply on it. Allow sync writes only when every content flag is set, and give other
+custom permissions with download a read-only sync. Decide how desktop clients should
+show it, and test with a real client.
 
 ### ISSUE-CUSTOM-SHARE-PERMISSION-GET-NO-AUTHORITY-01: Custom share permission is readable by ID
 

@@ -7,6 +7,7 @@ import '../css/repo-info-bar.css';
 
 const propTypes = {
   repoID: PropTypes.string.isRequired,
+  canModifyTags: PropTypes.bool,
   usedRepoTags: PropTypes.array.isRequired,
   updateUsedRepoTags: PropTypes.func,
   onFileTagChanged: PropTypes.func,
@@ -67,6 +68,7 @@ class RepoInfoBar extends React.Component {
               toggleCancel={this.onListTaggedFiles}
               updateUsedRepoTags={this.props.updateUsedRepoTags}
               onFileTagChanged={this.props.onFileTagChanged}
+              canModifyTags={this.props.canModifyTags}
               shareLinkToken={this.props.shareLinkToken}
               enableFileDownload={this.props.enableFileDownload}
             />

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Sesame-Disk/sesamefs/internal/apikeys"
 	"github.com/Sesame-Disk/sesamefs/internal/config"
 	"github.com/Sesame-Disk/sesamefs/internal/crypto"
 	"github.com/Sesame-Disk/sesamefs/internal/db"
@@ -36,7 +37,7 @@ type TokenCreator interface {
 	CreateUploadToken(orgID, repoID, path, userID string) (string, error)
 	CreateUpdateToken(orgID, repoID, path, userID string) (string, error)
 	CreateDownloadToken(orgID, repoID, path, userID string) (string, error)
-	CreateSyncToken(orgID, repoID, userID string) (string, error)
+	CreateSyncToken(orgID, repoID, userID, scope string) (string, error)
 	CreateLinkUploadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 	CreateLinkDownloadToken(orgID, repoID, path, userID, sourceID string) (string, error)
 }
@@ -2263,6 +2264,7 @@ func (h *FileHandler) GetFileDetail(c *gin.Context) {
 		"last_modifier_contact_email": modifier,
 		"can_preview":                 true,
 		"can_edit":                    canEdit,
+		"can_modify_tags":             h.canModifyTags(c, repoID),
 		"encoded_thumbnail_src":       "",
 	})
 }
@@ -3970,6 +3972,12 @@ func (h *FileHandler) GetDownloadInfo(c *gin.Context) {
 	orgID := c.GetString("org_id")
 	userID := c.GetString("user_id")
 
+	scope, ok := SyncTokenScope(c, repoID)
+	if !ok {
+		c.JSON(http.StatusForbidden, gin.H{"error": errRepoAPITokenOtherRepo})
+		return
+	}
+
 	// CUSTOM PERMISSION CHECK: download flag
 	if h.permMiddleware != nil && !h.permMiddleware.RequirePermFlag(c, "download") {
 		c.JSON(http.StatusForbidden, gin.H{"error": "download is not allowed by your permission"})
@@ -3998,7 +4006,7 @@ func (h *FileHandler) GetDownloadInfo(c *gin.Context) {
 	}
 
 	// Generate a sync token for this repo
-	token, err := h.tokenCreator.CreateSyncToken(orgID, repoID, userID)
+	token, err := h.tokenCreator.CreateSyncToken(orgID, repoID, userID, scope)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate sync token"})
 		return
@@ -4024,6 +4032,9 @@ func (h *FileHandler) GetDownloadInfo(c *gin.Context) {
 		if err == nil && rawPerm != "" {
 			perm = rawPerm
 		}
+	}
+	if scope == apikeys.ScopeRead {
+		perm = string(middleware.PermissionR)
 	}
 
 	relayHost := effectiveHostname(c, h.config)
@@ -4068,9 +4079,22 @@ func (h *FileHandler) GetDownloadInfo(c *gin.Context) {
 
 // V21DirectoryResponse represents the v2.1 API response format for directory listing
 type V21DirectoryResponse struct {
-	UserPerm   string   `json:"user_perm"`
-	DirID      string   `json:"dir_id"`
-	DirentList []Dirent `json:"dirent_list"`
+	UserPerm      string   `json:"user_perm"`
+	CanModifyTags bool     `json:"can_modify_tags"`
+	DirID         string   `json:"dir_id"`
+	DirentList    []Dirent `json:"dirent_list"`
+}
+
+// canModifyTags fails closed: on an error the UI hides the tag controls.
+func (h *FileHandler) canModifyTags(c *gin.Context, repoID string) bool {
+	if h.permMiddleware == nil {
+		return true
+	}
+	allowed, err := canModifyTags(c, h.permMiddleware, repoID)
+	if err != nil {
+		log.Printf("[canModifyTags] Failed to check permissions for library %s: %v", repoID, err)
+	}
+	return allowed && err == nil
 }
 
 // ListDirectoryV21 returns directory contents in v2.1 API format
@@ -4121,12 +4145,15 @@ func (h *FileHandler) ListDirectoryV21(c *gin.Context) {
 		return
 	}
 
+	canModifyTags := h.canModifyTags(c, repoID)
+
 	// Check if database is available
 	if h.db == nil {
 		c.JSON(http.StatusOK, V21DirectoryResponse{
-			UserPerm:   perm,
-			DirID:      "",
-			DirentList: []Dirent{},
+			UserPerm:      perm,
+			CanModifyTags: canModifyTags,
+			DirID:         "",
+			DirentList:    []Dirent{},
 		})
 		return
 	}
@@ -4146,9 +4173,10 @@ func (h *FileHandler) ListDirectoryV21(c *gin.Context) {
 	// If no head commit, return empty directory
 	if headCommitID == "" {
 		c.JSON(http.StatusOK, V21DirectoryResponse{
-			UserPerm:   perm,
-			DirID:      "",
-			DirentList: []Dirent{},
+			UserPerm:      perm,
+			CanModifyTags: canModifyTags,
+			DirID:         "",
+			DirentList:    []Dirent{},
 		})
 		return
 	}
@@ -4170,9 +4198,10 @@ func (h *FileHandler) ListDirectoryV21(c *gin.Context) {
 	if rootFSID == "" || rootFSID == strings.Repeat("0", 40) {
 		if dirPath == "/" {
 			c.JSON(http.StatusOK, V21DirectoryResponse{
-				UserPerm:   perm,
-				DirID:      rootFSID,
-				DirentList: []Dirent{},
+				UserPerm:      perm,
+				CanModifyTags: canModifyTags,
+				DirID:         rootFSID,
+				DirentList:    []Dirent{},
 			})
 			return
 		}
@@ -4416,9 +4445,10 @@ func (h *FileHandler) ListDirectoryV21(c *gin.Context) {
 
 	// Return v2.1 format response
 	c.JSON(http.StatusOK, V21DirectoryResponse{
-		UserPerm:   perm,
-		DirID:      currentFSID,
-		DirentList: direntList,
+		UserPerm:      perm,
+		CanModifyTags: canModifyTags,
+		DirID:         currentFSID,
+		DirentList:    direntList,
 	})
 }
 
