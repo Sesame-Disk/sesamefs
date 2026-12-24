@@ -127,7 +127,7 @@ Object data starts with a type byte:
   for the library owner. A `read-write` key, or a session obtained with it through
   `/api2/auth-token/`, receives `403` on those share mutations. Only admin-capable
   users can create `admin` keys; other users share through a web or SSO session.
-- Every content write (folders, files, uploads and upload links, locks, trash) and
+- Every content write (folders, files, uploads and upload links, locks, tags, trash) and
   library create, delete, restore or purge requires `read-write` or `admin`; a
   `read` key opens OnlyOffice documents in view mode. The sync protocol applies the
   same limit: sync tokens issued to a limited credential keep it, and `download-info`
@@ -137,7 +137,7 @@ Object data starts with a type byte:
 - A repo API token opens only the library it was issued for; routes that name another
   one return `403`. Library lists, search and starred items still show metadata of the
   user's other libraries (`ISSUE-REPO-TOKEN-SEES-OTHER-LIBRARIES-METADATA-01`, to be
-  fixed). It writes files and folders only with `rw`, cannot create or delete
+  fixed). It writes files, folders and tags only with `rw`, cannot create or delete
   libraries, and gets sync tokens only for that library.
 - Repo API tokens receive `403` on all of the link and share mutations above, on API-key management and
   on the organization and platform administration routes that require `admin` scope.
@@ -589,7 +589,7 @@ retained and the deferred-orphan retry lifecycle is not implemented.
 
 | Endpoint | Method | Status | Description |
 |----------|--------|--------|-------------|
-| `/api/v2.1/repos/:id/repo-tags/` | GET/POST | ✅ | Manage repo tags |
+| `/api/v2.1/repos/:id/repo-tags/` | GET/POST | ✅ | Manage repo tags. `can_modify_tags` in `GET /api/v2.1/repos/:id/dir/` and in `file/detail/` says whether the caller may change them |
 | `/api/v2.1/repos/:id/file-tags/` | GET/POST/DELETE | ✅ | Tag files |
 
 ### Batch Operations

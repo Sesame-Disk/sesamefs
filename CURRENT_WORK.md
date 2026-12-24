@@ -19,6 +19,14 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
+## In review: library access on tags (2026-12-24, PR #346)
+
+Tag routes require library read or write access instead of only a login. Compatibility:
+members with read-only access can no longer change tags, and the web UI hides those
+controls from them. Seven older defects found by the audits are registered as open. First half of
+[pilot phase 1, item 8](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
 ## Previous merged slice: public links upload only to their own folder (2026-12-23, PR #349)
 
 Uploads through a public link must land in the link's folder or below it; otherwise they get

@@ -18,7 +18,8 @@ const { repoID, filePath } = window.app.pageOptions;
 const propTypes = {
   fileInfo: PropTypes.object.isRequired,
   fileTagList: PropTypes.array.isRequired,
-  onFileTagChanged: PropTypes.func.isRequired
+  onFileTagChanged: PropTypes.func.isRequired,
+  canModifyTags: PropTypes.bool
 };
 
 class DetailListView extends React.Component {
@@ -78,7 +79,9 @@ class DetailListView extends React.Component {
                 <th>{gettext('Tags')}</th>
                 <td>
                   <FileTagList fileTagList={this.props.fileTagList} />
-                  <span onClick={this.onEditFileTagToggle} id='file-tag-container-icon'><Icon symbol='tag' /></span>
+                  {this.props.canModifyTags &&
+                    <span onClick={this.onEditFileTagToggle} id='file-tag-container-icon'><Icon symbol='tag' /></span>
+                  }
                 </td>
               </tr>
             </tbody>

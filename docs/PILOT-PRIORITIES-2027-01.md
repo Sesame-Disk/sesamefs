@@ -13,7 +13,7 @@ Background reading is in [related documents](#related-documents).
 
 **Not ready today, for either phase, and none of the nine items of phase 1 is closed.** The
 pull requests merged since the first version fixed access control, which mostly serves
-phase 2: [what changed](#what-changed-since-the-first-version).
+phase 2 and half of phase 1, item 8: [what changed](#what-changed-since-the-first-version).
 
 The main path works: login, upload, download, sharing, trash and desktop sync across three
 regions. But five defects can lose a file, block a user or leave the data without a way back:
@@ -148,7 +148,7 @@ In this order. D1 comes first because it recreates the keyspaces.
 | 5 | Desktop conflict (`ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, new) | With two real clients, each case of D3 loses no content and both keep syncing | Docker, `seaf-cli`, two edits of one file: stuck in 2 of 2 runs, across regions and inside one region. The other cases reach the same `503` in the code; not reproduced |
 | 6 | Repair and lost-host runbook (`ISSUE-CASSANDRA-REPAIR-RUNBOOK-01`) | Repair scheduled within `gc_grace_seconds`; the replacement steps written and rehearsed on the real deployment | Docker: repair finished; replacing a lost node failed with one method and worked with [another](#losing-a-region) |
 | 7 | Monitoring, alerts and memory limits (`ISSUE-PROD-COMPOSE-NO-MEMORY-LIMIT-01`) | Memory limits for the backend and Cassandra on every host, checked on the real deployment. Alerts on backend restarts, `/ready`, external `/api2/ping` per region, disk, bucket size, backup age, clock offset and 5xx rate. Host clocks disciplined by NTP without steps | Read: metrics exist, no alert stack ships. `/ping` answers 200 with the backend down (`ISSUE-HEALTH-PING-FALSE-OK-01`) and upload failures log at `INFO` (`ISSUE-LOG-PRINTF-LEVEL-01`) |
-| 8 | Access fixes already written: tags ([#346](https://github.com/Sesame-Disk/sesamefs/pull/346)), then groups, trash and restore jobs ([#347](https://github.com/Sesame-Disk/sesamefs/pull/347)) | Both merged, with their tests and the integration suite passing. Their KNOWN_ISSUES entries arrive with them | Read on `main`: deleting a library through a group checks the caller's role in the group, not that the library belongs to it. Tag routes do not check access to the library |
+| 8 | Access fixes already written: tags ([#346](https://github.com/Sesame-Disk/sesamefs/pull/346), **done**, `ISSUE-TAG-ROUTES-NO-AUTHORITY-01`), then groups, trash and restore jobs ([#347](https://github.com/Sesame-Disk/sesamefs/pull/347)) | Both merged, with their tests and the integration suite passing. The KNOWN_ISSUES entries of #347 arrive with it | Read on `main`: deleting a library through a group checks the caller's role in the group, not that the library belongs to it. |
 | 9 | Clean start and acceptance | Keyspaces and buckets recreated, nothing carried over; the acceptance list below passes on the real three regions | Not run |
 
 ### Accepted for this phase
@@ -198,13 +198,13 @@ into phase 1.
 | [#345](https://github.com/Sesame-Disk/sesamefs/pull/345) | Read-only keys and tokens of other libraries could write content; legacy links could be created without access | Phase 2, item 1 and part of 3 |
 | [#348](https://github.com/Sesame-Disk/sesamefs/pull/348) | Custom share permissions granted more than the selected flags | Phase 2, part of 4 |
 | [#349](https://github.com/Sesame-Disk/sesamefs/pull/349) | Public link uploads could land outside the link's folder, and an upload could replace a file with a folder | Data protection; not a listed item |
+| [#346](https://github.com/Sesame-Disk/sesamefs/pull/346) | Any signed-in user with a library ID could read and change its tags | Phase 1, half of item 8 |
 
 ## Open pull requests
 
 | PR | Recommendation |
 |---|---|
-| [#346](https://github.com/Sesame-Disk/sesamefs/pull/346) tags | **Phase 1, item 8.** Resolve its conflicts with `main`, drop what #345 already merged, then merge. Today any signed-in user with a library ID can read and change its tags |
-| [#347](https://github.com/Sesame-Disk/sesamefs/pull/347) groups and trash | **Phase 1, item 8.** Merge after #346: any group admin can send any library of the organization to the trash, given its ID |
+| [#347](https://github.com/Sesame-Disk/sesamefs/pull/347) groups and trash | **Phase 1, item 8.** Update with `main`, then merge: any group admin can send any library of the organization to the trash, given its ID |
 | [#324](https://github.com/Sesame-Disk/sesamefs/pull/324), [#325](https://github.com/Sesame-Disk/sesamefs/pull/325) frontend dependencies | Phase 2, item 6. #324 cannot merge as it is |
 | [#320](https://github.com/Sesame-Disk/sesamefs/pull/320) GC retention report | Not needed for the pilot |
 
@@ -213,7 +213,9 @@ unless an ordinary user can lose data. Otherwise phase 1 keeps waiting.
 
 ## Fix along the way
 
-`ISSUE-TAG-CLEANUP-COUNTER-BATCH-01`, `ISSUE-DEFAULT-REPO-01` (a new user sees no library),
+`ISSUE-TAG-CLEANUP-COUNTER-BATCH-01`, the other open tag issues in
+[KNOWN_ISSUES](./KNOWN_ISSUES.md#issue-tag-id-allocation-race-01-tags-created-at-the-same-time-overwrite-each-other)
+(one PR; `ISSUE-TAG-ID-ALLOCATION-RACE-01` first), `ISSUE-DEFAULT-REPO-01` (a new user sees no library),
 `ISSUE-FRONTEND-SECURITY-HEADERS-01`, `ISSUE-DEPLOY-CENTRAL-NGINX-REFERENCE-01`,
 `ISSUE-LIBRARY-LATE-UPDATE-PARTIAL-ROW-01`, `ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01`, six
 reachable `excelize` advisories without a tagged fix.

@@ -10,6 +10,7 @@ const propTypes = {
   currentRepoInfo: PropTypes.object.isRequired,
   isGroupOwnedRepo: PropTypes.bool.isRequired,
   userPerm: PropTypes.string,
+  canModifyTags: PropTypes.bool,
   enableDirPrivateShare: PropTypes.bool.isRequired,
   isRepoInfoBarShow: PropTypes.bool.isRequired,
   repoTags: PropTypes.array.isRequired,
@@ -63,6 +64,7 @@ class DirListView extends React.Component {
         {this.props.isRepoInfoBarShow && (
           <RepoInfoBar
             repoID={this.props.repoID}
+            canModifyTags={this.props.canModifyTags}
             currentPath={this.props.path}
             usedRepoTags={this.props.usedRepoTags}
             updateUsedRepoTags={this.props.updateUsedRepoTags}

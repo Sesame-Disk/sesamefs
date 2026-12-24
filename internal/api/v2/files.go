@@ -2264,6 +2264,7 @@ func (h *FileHandler) GetFileDetail(c *gin.Context) {
 		"last_modifier_contact_email": modifier,
 		"can_preview":                 true,
 		"can_edit":                    canEdit,
+		"can_modify_tags":             h.canModifyTags(c, repoID),
 		"encoded_thumbnail_src":       "",
 	})
 }
@@ -4078,9 +4079,22 @@ func (h *FileHandler) GetDownloadInfo(c *gin.Context) {
 
 // V21DirectoryResponse represents the v2.1 API response format for directory listing
 type V21DirectoryResponse struct {
-	UserPerm   string   `json:"user_perm"`
-	DirID      string   `json:"dir_id"`
-	DirentList []Dirent `json:"dirent_list"`
+	UserPerm      string   `json:"user_perm"`
+	CanModifyTags bool     `json:"can_modify_tags"`
+	DirID         string   `json:"dir_id"`
+	DirentList    []Dirent `json:"dirent_list"`
+}
+
+// canModifyTags fails closed: on an error the UI hides the tag controls.
+func (h *FileHandler) canModifyTags(c *gin.Context, repoID string) bool {
+	if h.permMiddleware == nil {
+		return true
+	}
+	allowed, err := canModifyTags(c, h.permMiddleware, repoID)
+	if err != nil {
+		log.Printf("[canModifyTags] Failed to check permissions for library %s: %v", repoID, err)
+	}
+	return allowed && err == nil
 }
 
 // ListDirectoryV21 returns directory contents in v2.1 API format
@@ -4131,12 +4145,15 @@ func (h *FileHandler) ListDirectoryV21(c *gin.Context) {
 		return
 	}
 
+	canModifyTags := h.canModifyTags(c, repoID)
+
 	// Check if database is available
 	if h.db == nil {
 		c.JSON(http.StatusOK, V21DirectoryResponse{
-			UserPerm:   perm,
-			DirID:      "",
-			DirentList: []Dirent{},
+			UserPerm:      perm,
+			CanModifyTags: canModifyTags,
+			DirID:         "",
+			DirentList:    []Dirent{},
 		})
 		return
 	}
@@ -4156,9 +4173,10 @@ func (h *FileHandler) ListDirectoryV21(c *gin.Context) {
 	// If no head commit, return empty directory
 	if headCommitID == "" {
 		c.JSON(http.StatusOK, V21DirectoryResponse{
-			UserPerm:   perm,
-			DirID:      "",
-			DirentList: []Dirent{},
+			UserPerm:      perm,
+			CanModifyTags: canModifyTags,
+			DirID:         "",
+			DirentList:    []Dirent{},
 		})
 		return
 	}
@@ -4180,9 +4198,10 @@ func (h *FileHandler) ListDirectoryV21(c *gin.Context) {
 	if rootFSID == "" || rootFSID == strings.Repeat("0", 40) {
 		if dirPath == "/" {
 			c.JSON(http.StatusOK, V21DirectoryResponse{
-				UserPerm:   perm,
-				DirID:      rootFSID,
-				DirentList: []Dirent{},
+				UserPerm:      perm,
+				CanModifyTags: canModifyTags,
+				DirID:         rootFSID,
+				DirentList:    []Dirent{},
 			})
 			return
 		}
@@ -4426,9 +4445,10 @@ func (h *FileHandler) ListDirectoryV21(c *gin.Context) {
 
 	// Return v2.1 format response
 	c.JSON(http.StatusOK, V21DirectoryResponse{
-		UserPerm:   perm,
-		DirID:      currentFSID,
-		DirentList: direntList,
+		UserPerm:      perm,
+		CanModifyTags: canModifyTags,
+		DirID:         currentFSID,
+		DirentList:    direntList,
 	})
 }
 

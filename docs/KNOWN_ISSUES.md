@@ -444,7 +444,8 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
 - `TestLibraryProjectionRegression_ReconcilePendingStorageCountersAfterSoftDelete`
   exceeded its 5 s wait for an asynchronous projection in one full run, then passed 6/6
   on both #345 and `main`. The same failure is recorded in
-  [E1-15D](./E1-15D-POST-D-CONTRACT-DECISION.md).
+  [E1-15D](./E1-15D-POST-D-CONTRACT-DECISION.md). It failed again on 2026-12-24 in one of
+  two full runs of #346, with other suites running on the same host.
 - `internal/api` failed in 2 of 4 first runs and then passed 6/6 on both versions. The one
   failure identified was `TestSyncBlockDownloadAdmissionIdleTimeoutBoundsStalledReaderOpen`,
   which depends on an 80 ms idle timeout. The cause of the other was not recorded. It also
@@ -12581,8 +12582,8 @@ refuses repo API tokens. A `read` key opens OnlyOffice in view mode. The user's
 own permission checks are unchanged. The sync and viewer middlewares now keep the
 session's scope, and a sync token stores its limit in `access_tokens.source_id`,
 which sync tokens did not use, so there is no schema change. A limited credential
-sees `"permission": "r"` in `download-info`. Tags,
-stars, groups and other metadata are outside this change. `TestReadAPIKeyCannot*`,
+sees `"permission": "r"` in `download-info`. Tags
+(`ISSUE-TAG-ROUTES-NO-AUTHORITY-01`), stars, groups and other metadata are outside this change. `TestReadAPIKeyCannot*`,
 `TestRepoAPITokenWritesOnlyItsOwnLibrary` and `TestSyncProtocolKeepsCredentialLimits`
 failed before and pass after.
 
@@ -12910,6 +12911,112 @@ that single create enforces.
 upload links, and refuse repo API tokens. Batch create checks the flag. Listing
 links still works with `read`. `TestShareLinkMutationsRequireReadWriteScope`
 failed before and passes after.
+
+### ISSUE-TAG-ROUTES-NO-AUTHORITY-01: Tag routes did not check library access
+
+**Status**: ✅ Resolved 2026-12-24 in PR #346 — found 2026-12-22; pre-existing
+**Severity**: High (P1 — cross-organization disclosure and modification)
+**Affected**: every route in `RegisterTagRoutes` (`internal/api/v2/tags.go`): `repo-tags`, `file-tags` and `tagged-files`
+
+The routes only required authentication. Anyone with a library's ID, including a
+user of another organization, could list its tags and the names and sizes of its
+tagged files, and create, change or delete tags. File contents were not exposed.
+
+**Resolution:** `requireTagAccess` runs on every tag route. Reads need read access
+to the library; writes need write access and the `modify` flag. It also applies the
+API key scope and the repo API token's library and permission. A library of another
+organization, or one in the trash, answers `404`, like one that does not exist. The
+directory listing and the file details return `can_modify_tags`, computed by the same
+check, and the web UI shows the controls that change tags only when it is true.
+`TestTagRoutesRequireLibraryAccess` and `tag-controls-permission.test.js` failed
+before and pass after.
+
+### ISSUE-TAG-ID-ALLOCATION-RACE-01: Tags created at the same time overwrite each other
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — loses tags that were confirmed as created; file contents are not affected)
+**Affected**: `createRepoTag` (`internal/api/v2/write_helpers.go`)
+
+It reads `next_tag_id`, writes it back plus one and inserts the tag, without a
+compare-and-set. Ten simultaneous creations in one library all answered `200` and left
+two tags. Files tagged with an overwritten tag show the other one's name.
+
+Any read error is also treated as "no counter yet": the counter goes back to 2 and the
+new tag takes ID 1, over the library's first tag. Read in the code, not reproduced.
+
+**Fix direction:** reserve the ID with a conditional write, as `reserveNextFileTagID`
+already does, and return an error when the read fails for any reason other than not found.
+
+### ISSUE-TAG-REPEAT-ADD-COUNTER-01: Adding the same tag twice to a file counts it twice
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — wrong counts and a leftover row; file contents are not affected)
+**Affected**: `AddFileTag`, `addFileTag` (`internal/api/v2/tags.go`, `write_helpers.go`)
+
+The second request gets a new `file_tag_id`, replaces the row in `file_tags` and adds
+one to the counter, but the first row stays in `file_tags_by_id`. The tag shows two
+files instead of one. Removing the first ID then removes the tag from the file and
+leaves the second row behind.
+
+**Fix direction:** return the existing association instead of creating another one.
+
+### ISSUE-TAG-UPDATE-CREATES-ROW-01: Updating a tag that does not exist creates it
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — a later tag can take the same ID and overwrite it)
+**Affected**: `UpdateRepoTag`, `updateRepoTag` (`internal/api/v2/tags.go`, `write_helpers.go`)
+
+A Cassandra `UPDATE` inserts the row when it is missing. The route answers `200`, the tag
+appears in the list, and the ID counter does not know about it. The same happens when
+one user edits a tag that another has just deleted.
+
+**Fix direction:** update only an existing row and answer `404` otherwise.
+
+### ISSUE-TAG-MISSING-PATH-01: A path that does not exist can be tagged
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Low (P3 — wrong count; the web UI does not send such a request)
+**Affected**: `AddFileTag` (`internal/api/v2/tags.go`)
+
+The route does not check the path. The tag's count goes up while its file list, which
+skips missing files, stays the same. **Fix direction:** answer `404` when the path is not
+in the current version of the library.
+
+### ISSUE-TAG-IMPORT-NO-ROUTE-01: "Import tags" calls a route the server does not have
+
+**Status**: 🔴 Open — found 2026-12-24 reading the code; pre-existing
+**Severity**: Low (P3 — the action always fails, with a visible error)
+**Affected**: `tag-list-footer.js` in the web UI; `RegisterTagRoutes` (`internal/api/v2/tags.go`)
+
+The web client sends `PUT /repos/:repo_id/repo-tags/` with a list of tags. The server only
+registers `GET` and `POST` there. **Fix direction:** add the route after
+`ISSUE-TAG-ID-ALLOCATION-RACE-01`, or hide the option.
+
+### ISSUE-UI-SINGLE-SHARE-PERMISSION-01: The web UI hides actions that a user's combined shares allow
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced for tags; pre-existing
+**Severity**: Medium (P2 — permitted actions missing from the web UI; no access is opened)
+**Affected**: `GetLibraryPermissionRaw` (`internal/middleware/permissions.go`) and the `permission` and `user_perm` fields it fills
+
+When a library reaches a user through more than one share, the server allows what any of
+them allows (`GetLibraryPermissionWithFlags`). The web UI receives only one: the highest
+level, or the first one read when two are equal. A custom permission to upload and
+download counts as high as `rw`, so it can hide a group's `cloud-edit` or `rw`, and the
+UI then leaves out actions such as rename or delete. The tag controls no longer depend
+on this: they use `can_modify_tags` (PR #346).
+
+**Fix direction:** send the combined flags to the UI, or return `rw` when together they
+grant everything. Until then, avoid giving one user two different shares of a library.
+
+### ISSUE-REPO-TOKEN-UPPERCASE-ID-01: A repo API token is refused when the library ID is in uppercase
+
+**Status**: 🔴 Open — found 2026-12-24 in the #346 audit; reproduced; pre-existing
+**Severity**: Low (P3 — refuses a valid request; no access is opened)
+**Affected**: the repo API token branches of the authentication middleware (`internal/api/server.go`)
+
+They compare the ID in the URL with the token's as text, so the token gets `403` with an
+uppercase ID and `200` with the same one in lowercase. User credentials accept both.
+SesameFS returns IDs in lowercase. **Fix direction:** parse both IDs before comparing.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 
