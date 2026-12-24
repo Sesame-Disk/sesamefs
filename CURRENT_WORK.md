@@ -1,6 +1,15 @@
 # Current Work
 
-## Active slice: Cassandra topology options (2026-12-09)
+## Active slice: January 2027 pilot priorities (2026-12-22)
+
+Docs only. [Pilot priorities](docs/PILOT-PRIORITIES-2027-01.md) order what must close before
+internal users and then before invited customers, checked on `main@102c7cbad` with the
+three-DC rehearsal, real `seaf-cli` clients, a browser and a backup and restore drill. Not
+ready for either phase. First: the maintainer decisions, starting with option B before any
+real data. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`.
+Updated 2026-12-23 on `main@134c6fa3f`. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous slice: Cassandra topology options (2026-12-09)
 
 Docs only. [Cassandra topology options](docs/CASSANDRA-TOPOLOGY-OPTIONS.md) compares RF
 layouts for three regions (1/1/1, 3/1/1, 3/2/2, 3/3/3) against the consistency levels the
@@ -10,7 +19,7 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: public links upload only to their own folder (2026-12-23, PR #349)
+## Previous merged slice: public links upload only to their own folder (2026-12-23, PR #349)
 
 Uploads through a public link must land in the link's folder or below it; otherwise they get
 `403`. Uploads through `/seafhttp/upload-api/` cannot replace a file with a folder or
@@ -111,7 +120,8 @@ Closes `ISSUE-CASSANDRA-BOOTSTRAP-3DC-ROLE-01` and the settings part of
 
 [Verification on main@a21f4203d](docs/PROD-READINESS-VERIFICATION-20261106.md),
 documentation only. Maintainer decision: **disposable internal pilot on three DCs**,
-to test the real system and close issues while deploying. Backup deferred; the two
+to test the real system and close issues while deploying
+([superseded 2026-12-22](docs/PILOT-PRIORITIES-2027-01.md#premises): data must survive). Backup deferred then; the two
 go-live blockers accepted for the pilot and fixed along the way. The standard runner
 exits 1 under this GC-off posture: integration 555/0/89, API 19 of 20 (`test-gc.sh`
 expects GC on), OIDC suite not run with OIDC enabled.
@@ -157,7 +167,7 @@ once X1 closed. `scripts/schema-baseline-equivalence.sh` proves the fold against
 `14e8d0cfb` on real Cassandra: identical `system_schema` rows and seeds. Every
 existing keyspace must be recreated (`down -v`); after the first production
 deploy `001` is frozen and changes resume at `002` (the disposable pilot does not
-trigger this; see the [schema contract](docs/DATABASE-GUIDE.md#v1-baseline-fold-2026-10-19)).
+trigger this; the first real upload of the January 2027 pilot does; see the [schema contract](docs/DATABASE-GUIDE.md#v1-baseline-fold-2026-10-19)).
 No runtime behaviour change.
 PRE-GC/A1 OPEN, ordinary GC OFF.
 

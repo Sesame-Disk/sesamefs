@@ -223,7 +223,9 @@ and the empty-server precondition already used for Technical Debt #24 in §6.
 There is no production v1 legacy fleet to upgrade. The
 [disposable internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#maintainer-decisions-2026-11-06)
 (2026-11-06) runs with GC OFF and does not carry into A1: activation needs a rebuilt
-environment, or a separate carry-forward assessment. A later incompatible rolling
+environment, or a separate carry-forward assessment. The
+[January 2027 pilot](./PILOT-PRIORITIES-2027-01.md#premises) must keep its data from the first
+real upload, so for it only the assessment remains; it has not started. A later incompatible rolling
 upgrade with active GC is outside this first-production contract; its real
 counterexamples remain recorded as P1 FOLLOW-UP / GENERAL. If that deployment
 model is adopted, compatibility/drain evidence must be supplied before claiming
