@@ -29,7 +29,7 @@ regions. But five defects can lose a file, block a user or leave the data withou
 
 Items 1–4 block the internal phase. Item 5 and the authorization items block invited users.
 
-**Next step:** decide [D1](#d1-in-detail), because everything after it assumes the keyspaces
+**Next step:** the team decides [D1](#d1-in-detail), because everything after it assumes the keyspaces
 will not be recreated again.
 
 ## Premises
@@ -47,7 +47,8 @@ Maintainer decisions, 2026-12-22, and the upload flow, 2026-12-23. They replace 
 
 ## Decisions needed first
 
-**All six are pending.** The maintainer decides; the recommendation is a proposal.
+**All six are pending.** D1 is for the team to decide; the maintainer decides the others. The
+recommendation is a proposal.
 
 | # | Decision | Recommendation and trade-off |
 |---|---|---|
@@ -59,6 +60,9 @@ Maintainer decisions, 2026-12-22, and the upload flow, 2026-12-23. They replace 
 | D6 | Deletion for invited customers while GC is off | **Tell them in writing** that deleted content stays in storage. Erasure needs PRE-GC/A1 or a separate procedure |
 
 ### D1 in detail
+
+**Pending a team decision (2026-12-24).** The question: do we change the key of `libraries` before
+the first real upload, or keep it and accept the errors described below? Work on it has not started.
 
 - **Problem.** Publishing a change to a library updates one row of `libraries` with a Cassandra
   transaction (Paxos), which is serialized per partition. The partition is the organization, so
