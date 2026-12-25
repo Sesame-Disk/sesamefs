@@ -122,7 +122,7 @@ func TestRegisterRestoreRoutes(t *testing.T) {
 	r := gin.New()
 	r.Use(gin.Recovery()) // Prevent nil-db panics from crashing test
 	rg := r.Group("/api/v2.1")
-	RegisterRestoreRoutes(rg, nil, nil)
+	RegisterRestoreRoutes(rg, nil, nil, nil)
 
 	routes := []struct {
 		method string

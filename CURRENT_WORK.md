@@ -19,7 +19,14 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: library access on tags (2026-12-24, PR #346)
+## In review: group, trash and restore-job limits (2026-12-24, PR #347)
+
+Group library delete is limited to the library owner; group changes require a
+`read-write` key, another user's trash an `admin` key, and restore jobs library access.
+Second half of [pilot phase 1, item 8](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous merged slice: library access on tags (2026-12-24, PR #346)
 
 Tag routes require library read or write access instead of only a login. Compatibility:
 members with read-only access can no longer change tags, and the web UI hides those

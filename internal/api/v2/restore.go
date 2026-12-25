@@ -1,11 +1,13 @@
 package v2
 
 import (
+	"log"
 	"net/http"
 	"time"
 
 	"github.com/Sesame-Disk/sesamefs/internal/config"
 	"github.com/Sesame-Disk/sesamefs/internal/db"
+	"github.com/Sesame-Disk/sesamefs/internal/middleware"
 	"github.com/Sesame-Disk/sesamefs/internal/models"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -13,21 +15,47 @@ import (
 
 // RestoreHandler handles Glacier restore-related API requests
 type RestoreHandler struct {
-	db     *db.DB
-	config *config.Config
+	db             *db.DB
+	config         *config.Config
+	permMiddleware *middleware.PermissionMiddleware
 }
 
 // RegisterRestoreRoutes registers restore routes
-func RegisterRestoreRoutes(rg *gin.RouterGroup, database *db.DB, cfg *config.Config) {
-	h := &RestoreHandler{db: database, config: cfg}
+func RegisterRestoreRoutes(rg *gin.RouterGroup, database *db.DB, cfg *config.Config, permMiddleware *middleware.PermissionMiddleware) {
+	h := &RestoreHandler{db: database, config: cfg, permMiddleware: permMiddleware}
+	read := h.requireRestoreAccess(middleware.PermissionR)
+	write := h.requireRestoreAccess(middleware.PermissionRW)
 
 	// Restore operations on files
-	rg.POST("/repos/:repo_id/file/restore", h.InitiateRestore)
-	rg.GET("/repos/:repo_id/file/restore-status", h.GetRestoreStatus)
-	rg.GET("/repos/:repo_id/restore-jobs/:job_id", h.GetRestoreJob)
+	rg.POST("/repos/:repo_id/file/restore", write, h.InitiateRestore)
+	rg.GET("/repos/:repo_id/file/restore-status", read, h.GetRestoreStatus)
+	rg.GET("/repos/:repo_id/restore-jobs/:job_id", read, h.GetRestoreJob)
 
 	// List all restore jobs
 	rg.GET("/restore-jobs", h.ListRestoreJobs)
+}
+
+// requireRestoreAccess checks the caller's access to the library, within the
+// limits of the credential. It answers the same for libraries that do not exist.
+func (h *RestoreHandler) requireRestoreAccess(required middleware.LibraryPermission) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		repoUUID, err := uuid.Parse(c.Param("repo_id"))
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid repo_id"})
+			return
+		}
+		allowed, err := h.permMiddleware.HasLibraryAccessCtx(c, c.GetString("org_id"), c.GetString("user_id"), repoUUID.String(), required)
+		if err != nil {
+			log.Printf("[restore] Failed to check permissions for library %s: %v", repoUUID, err)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
+			return
+		}
+		if !allowed {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "you do not have permission to access restore jobs in this library"})
+			return
+		}
+		c.Next()
+	}
 }
 
 // InitiateRestoreRequest represents the request for initiating a restore
@@ -136,7 +164,7 @@ func (h *RestoreHandler) GetRestoreStatus(c *gin.Context) {
 	})
 }
 
-// ListRestoreJobs returns all restore jobs for the organization
+// ListRestoreJobs returns the restore jobs of the libraries the caller can read
 func (h *RestoreHandler) ListRestoreJobs(c *gin.Context) {
 	orgID := c.GetString("org_id")
 	orgUUID, _ := uuid.Parse(orgID)
@@ -173,11 +201,26 @@ func (h *RestoreHandler) ListRestoreJobs(c *gin.Context) {
 		return
 	}
 
-	if jobs == nil {
-		jobs = []models.RestoreJob{}
+	visible := []models.RestoreJob{}
+	readable := make(map[uuid.UUID]bool)
+	for _, job := range jobs {
+		allowed, checked := readable[job.LibraryID]
+		if !checked {
+			var err error
+			allowed, err = h.permMiddleware.HasLibraryAccessCtx(c, orgID, c.GetString("user_id"), job.LibraryID.String(), middleware.PermissionR)
+			if err != nil {
+				log.Printf("[restore] Failed to check permissions for library %s: %v", job.LibraryID, err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
+				return
+			}
+			readable[job.LibraryID] = allowed
+		}
+		if allowed {
+			visible = append(visible, job)
+		}
 	}
 
-	c.JSON(http.StatusOK, jobs)
+	c.JSON(http.StatusOK, visible)
 }
 
 // GetRestoreJob returns a specific restore job

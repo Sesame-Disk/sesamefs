@@ -34,18 +34,22 @@ func NewGroupHandler(database *db.DB, cfg *config.Config) *GroupHandler {
 func RegisterGroupRoutes(rg *gin.RouterGroup, database *db.DB, cfg *config.Config) *GroupHandler {
 	h := NewGroupHandler(database, cfg)
 
+	// Group roles describe the user, not the credential. Membership decides who
+	// reaches a group's libraries, so changing it needs a write credential.
+	write := apikeys.RequireScope(apikeys.ScopeReadWrite)
+
 	groups := rg.Group("/groups")
 	{
 		groups.GET("", h.ListGroups)
 		groups.GET("/", h.ListGroups)
-		groups.POST("", h.CreateGroup)
-		groups.POST("/", h.CreateGroup)
+		groups.POST("", write, h.CreateGroup)
+		groups.POST("/", write, h.CreateGroup)
 		groups.GET("/:group_id", h.GetGroup)
 		groups.GET("/:group_id/", h.GetGroup)
-		groups.PUT("/:group_id", h.UpdateGroup)
-		groups.PUT("/:group_id/", h.UpdateGroup)
-		groups.DELETE("/:group_id", h.DeleteGroup)
-		groups.DELETE("/:group_id/", h.DeleteGroup)
+		groups.PUT("/:group_id", write, h.UpdateGroup)
+		groups.PUT("/:group_id/", write, h.UpdateGroup)
+		groups.DELETE("/:group_id", write, h.DeleteGroup)
+		groups.DELETE("/:group_id/", write, h.DeleteGroup)
 
 		// Group libraries
 		groups.GET("/:group_id/libraries", h.ListGroupLibraries)
@@ -60,16 +64,16 @@ func RegisterGroupRoutes(rg *gin.RouterGroup, database *db.DB, cfg *config.Confi
 		// Group members
 		groups.GET("/:group_id/members", h.ListGroupMembers)
 		groups.GET("/:group_id/members/", h.ListGroupMembers)
-		groups.POST("/:group_id/members", h.AddGroupMember)
-		groups.POST("/:group_id/members/", h.AddGroupMember)
-		groups.POST("/:group_id/members/bulk", h.BulkAddGroupMembers)
-		groups.POST("/:group_id/members/bulk/", h.BulkAddGroupMembers)
-		groups.POST("/:group_id/members/import", h.ImportGroupMembersViaFile)
-		groups.POST("/:group_id/members/import/", h.ImportGroupMembersViaFile)
-		groups.DELETE("/:group_id/members/:user_email", h.RemoveGroupMember)
-		groups.DELETE("/:group_id/members/:user_email/", h.RemoveGroupMember)
-		groups.PUT("/:group_id/members/:user_email", h.SetGroupAdmin)
-		groups.PUT("/:group_id/members/:user_email/", h.SetGroupAdmin)
+		groups.POST("/:group_id/members", write, h.AddGroupMember)
+		groups.POST("/:group_id/members/", write, h.AddGroupMember)
+		groups.POST("/:group_id/members/bulk", write, h.BulkAddGroupMembers)
+		groups.POST("/:group_id/members/bulk/", write, h.BulkAddGroupMembers)
+		groups.POST("/:group_id/members/import", write, h.ImportGroupMembersViaFile)
+		groups.POST("/:group_id/members/import/", write, h.ImportGroupMembersViaFile)
+		groups.DELETE("/:group_id/members/:user_email", write, h.RemoveGroupMember)
+		groups.DELETE("/:group_id/members/:user_email/", write, h.RemoveGroupMember)
+		groups.PUT("/:group_id/members/:user_email", write, h.SetGroupAdmin)
+		groups.PUT("/:group_id/members/:user_email/", write, h.SetGroupAdmin)
 	}
 
 	return h
@@ -1069,7 +1073,9 @@ func (h *GroupHandler) CreateGroupOwnedLibrary(c *gin.Context) {
 	})
 }
 
-// DeleteGroupOwnedLibrary soft-deletes a group-owned library.
+// DeleteGroupOwnedLibrary soft-deletes a library, for its owner only. A group
+// role is not enough: the schema does not tell a library created for the group
+// from one that its owner only shared with it.
 // DELETE /api/v2.1/groups/:group_id/group-owned-libraries/:library_id/
 func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 	groupID := c.Param("group_id")
@@ -1077,8 +1083,7 @@ func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 	userID := c.GetString("user_id")
 	orgID := c.GetString("org_id")
 
-	groupUUID, err := uuid.Parse(groupID)
-	if err != nil {
+	if _, err := uuid.Parse(groupID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid group_id"})
 		return
 	}
@@ -1090,15 +1095,6 @@ func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 
 	if !requireLibraryOwnerCredential(c, apikeys.ScopeReadWrite) {
 		return
-	}
-
-	// Check if caller is an owner or admin of the group
-	var role string
-	isGroupAdmin := false
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userID).Scan(&role); err == nil && (role == "owner" || role == "admin") {
-		isGroupAdmin = true
 	}
 
 	// Check library exists and is not already deleted; also get owner_id
@@ -1115,9 +1111,8 @@ func (h *GroupHandler) DeleteGroupOwnedLibrary(c *gin.Context) {
 		return
 	}
 
-	// Allow group owner/admin OR the library owner
-	if !isGroupAdmin && libOwnerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
+	if libOwnerID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only library owner can delete the library"})
 		return
 	}
 
