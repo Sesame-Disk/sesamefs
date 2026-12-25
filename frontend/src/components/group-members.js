@@ -80,7 +80,7 @@ class Member extends React.PureComponent {
   }
 
   onChangeUserRole = (roleOption) => {
-    let isAdmin = roleOption.value === 'Admin' ? 'True' : 'False';
+    const isAdmin = roleOption.value === 'Admin';
     seafileAPI.setGroupAdmin(this.props.groupID, this.props.item.email, isAdmin).then((res) => {
       this.props.changeMember(res.data);
     }).catch(error => {

@@ -55,7 +55,7 @@ class MemberItem extends React.Component {
   render() {
     const member = this.props.member;
     const highlight = this.state.highlight;
-    if (member.role === 'Owner') return null;
+    const isOwner = member.role === 'Owner';
     this.roleOptions = this.roleOptions.map(item => {
       item.isSelected = item.value === member.role;
       return item;
@@ -66,17 +66,21 @@ class MemberItem extends React.Component {
         <td><img src={member.avatar_url} alt="member-header" width="24" className="avatar" /></td>
         <td><UserLink email={member.email} name={member.name} /></td>
         <td>
-          <RoleSelector
-            isDropdownToggleShown={highlight}
-            currentSelectedOption={currentSelectedOption}
-            options={this.roleOptions}
-            selectOption={this.onChangeUserRole}
-            toggleItemFreezed={this.props.toggleItemFreezed}
-          />
+          {isOwner ? gettext('Owner') : (
+            <RoleSelector
+              isDropdownToggleShown={highlight}
+              currentSelectedOption={currentSelectedOption}
+              options={this.roleOptions}
+              selectOption={this.onChangeUserRole}
+              toggleItemFreezed={this.props.toggleItemFreezed}
+            />
+          )}
         </td>
-        <td className="cursor-pointer text-center" onClick={this.props.showDeleteMemberDialog.bind(this, member)}>
-          <span className={`sf2-icon-x3 action-icon ${highlight ? '' : 'vh'}`} title="Delete"></span>
-        </td>
+        {isOwner ? <td></td> : (
+          <td className="cursor-pointer text-center" onClick={this.props.showDeleteMemberDialog.bind(this, member)}>
+            <span className={`sf2-icon-x3 action-icon ${highlight ? '' : 'vh'}`} title="Delete"></span>
+          </td>
+        )}
       </tr>
     );
   }

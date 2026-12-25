@@ -247,14 +247,9 @@ func (h *AdminHandler) AdminUpdateGroupMemberRole(c *gin.Context) {
 		return
 	}
 
-	var groupMemberReq struct {
-		IsAdmin bool `json:"is_admin"`
-	}
-	c.ShouldBindJSON(&groupMemberReq) //nolint:errcheck
-	isAdmin := groupMemberReq.IsAdmin
-	newRole := "member"
-	if isAdmin {
-		newRole = "admin"
+	isAdmin, ok := bindGroupRoleChange(c)
+	if !ok {
+		return
 	}
 
 	// Resolve user by email
@@ -264,16 +259,7 @@ func (h *AdminHandler) AdminUpdateGroupMemberRole(c *gin.Context) {
 		return
 	}
 
-	batch := h.db.Session().Batch(gocql.LoggedBatch)
-	batch.Query(`
-		INSERT INTO group_members (group_id, user_id, role, added_at)
-		VALUES (?, ?, ?, toTimestamp(now()))
-	`, groupID, memberID, newRole)
-	batch.Query(`
-		UPDATE groups_by_member SET role = ? WHERE org_id = ? AND user_id = ? AND group_id = ?
-	`, newRole, orgID, memberID, groupID)
-	if err := batch.Exec(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update group member role"})
+	if _, err := changeGroupMemberRole(h.db, orgID, groupID, memberID, isAdmin); respondGroupRoleChangeError(c, err) {
 		return
 	}
 

@@ -8,6 +8,18 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-24 — Check who can add, list and change group members (PR #350)
+
+A group admin could add someone as owner, anyone with a group's ID could list its
+members, groups accepted users of other organizations, and changing a role could
+add a member or leave the group without an owner. All four are closed, also in the
+organization and system administration routes where they applied. A transfer leaves one
+owner and no longer adds back a creator who left the group. The web UI can turn a
+group admin back into a member again, shows the owner of a department, and no longer
+reports a false network error after adding a department member. Closes `ISSUE-GROUP-ADMIN-GRANTS-OWNER-ROLE-01`,
+`ISSUE-GROUP-MEMBERS-LIST-NO-AUTHORITY-01`, `ISSUE-GROUP-MEMBER-OTHER-ORG-01` and
+`ISSUE-GROUP-ROLE-CHANGE-UNCHECKED-01`.
+
 ## 2026-12-24 — Limit group, trash and restore-job routes (PR #347)
 
 Any group admin could move any library of the organization to the trash through the

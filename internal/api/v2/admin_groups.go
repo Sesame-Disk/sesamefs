@@ -2,6 +2,7 @@ package v2
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"sort"
@@ -381,7 +382,6 @@ func (h *AdminHandler) AdminTransferGroup(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "group not found"})
 		return
 	}
-	creatorID := projectionRow.CreatorID
 
 	// Resolve new owner
 	newOwnerID, newOwnerOrgID, err := h.lookupUserByEmail(newOwnerEmail)
@@ -395,30 +395,7 @@ func (h *AdminHandler) AdminTransferGroup(c *gin.Context) {
 	}
 
 	now := time.Now()
-	updatedProjectionRow := projectionRow
-	updatedProjectionRow.CreatorID = newOwnerID
-	updatedProjectionRow.OwnerEmail, updatedProjectionRow.OwnerName = dbpkg.ResolveAdminGroupOwnerFields(h.db.Session(), orgID, newOwnerID)
-
-	batch := h.db.Session().Batch(gocql.LoggedBatch)
-	batch.Query(`
-		UPDATE groups SET creator_id = ?, updated_at = ? WHERE org_id = ? AND group_id = ?
-	`, newOwnerID, now, orgID, groupID)
-	batch.Query(`
-		UPDATE group_members SET role = ? WHERE group_id = ? AND user_id = ?
-	`, "member", groupID, creatorID)
-	batch.Query(`
-		UPDATE groups_by_member SET role = ? WHERE org_id = ? AND user_id = ? AND group_id = ?
-	`, "member", orgID, creatorID, groupID)
-	batch.Query(`
-		INSERT INTO group_members (group_id, user_id, role, added_at)
-		VALUES (?, ?, ?, ?)
-	`, groupID, newOwnerID, "owner", now)
-	batch.Query(`
-		INSERT INTO groups_by_member (org_id, user_id, group_id, group_name, role, added_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, orgID, newOwnerID, groupID, projectionRow.Name, "owner", now)
-	addAdminGroupReadModelUpsertQuery(batch, updatedProjectionRow)
-	if err := batch.Exec(); err != nil {
+	if err := transferGroupOwnership(h.db, orgID, groupID, newOwnerID, projectionRow); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to transfer group ownership"})
 		return
 	}
@@ -579,9 +556,12 @@ func (h *AdminHandler) AdminAddGroupMember(c *gin.Context) {
 			continue
 		}
 
-		now := time.Now()
-
-		if err := upsertGroupMember(h.db, orgID, groupID, memberID, groupName, "member", now); err != nil {
+		err = addNewGroupMember(h.db, orgID, groupID, memberID, groupName, groupRoleMember)
+		if errors.Is(err, errAlreadyGroupMember) {
+			failed = append(failed, failedItem{Email: email, ErrorMsg: err.Error()})
+			continue
+		}
+		if err != nil {
 			failed = append(failed, failedItem{Email: email, ErrorMsg: "failed to add member"})
 			continue
 		}
@@ -643,7 +623,12 @@ func (h *AdminHandler) AdminRemoveGroupMember(c *gin.Context) {
 		return
 	}
 
-	if err := deleteGroupMember(h.db, orgID, groupID, memberID); err != nil {
+	err = removeNonOwnerGroupMember(h.db, orgID, groupID, memberID)
+	if errors.Is(err, errGroupOwnerFixed) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "cannot remove group owner"})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to remove group member"})
 		return
 	}

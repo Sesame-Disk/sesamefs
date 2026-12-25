@@ -133,6 +133,10 @@ Object data starts with a type byte:
   same limit: sync tokens issued to a limited credential keep it, and `download-info`
   reports `"permission": "r"`.
 - Creating, changing or deleting groups and their members requires `read-write` or `admin`.
+- Only members can list a group's members. Its owner and admins can add members of the same
+  organization; only the owner can add an admin (`role: "admin"`) or change a role. Through
+  the API, the owner changes only by transferring the group; OIDC group sync, off by default,
+  [can reset roles](./KNOWN_ISSUES.md#issue-oidc-group-sync-resets-roles-01-oidc-group-sync-resets-group-owners-and-admins-to-member).
 - Restoring or purging another user's trashed library requires `admin`.
 - Share-link lists omit links that accept uploads when the credential cannot write to
   that library, and omit links of other libraries for a repo API token.
