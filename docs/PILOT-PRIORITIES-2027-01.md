@@ -126,10 +126,8 @@ Tracked as `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`; the full checklist is in
 
 1. **Abandoned uploads block the user.** Each one holds one of 8 places for 48 hours, so after 8
    cancelled or failed large uploads that user gets `429` on the next. Seen in this test.
-2. **It can damage an existing folder or file** (`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`):
-   a commit with `replace` and a folder's name removes that folder, and a commit whose
-   destination is a file leaves that file unreadable. Reproduced on 2026-12-23. The web client
-   does not offer either request and the previous version stays in the history.
+2. ✅ **It could damage an existing folder or file** (`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`).
+   Closed in PR #351: both requests now get `400`.
 3. **Make the 64 MB limit configurable** and lower it so that every eligible file above one
    chunk uses blocks.
 4. **Test it in a real browser**: large file, cancel, retry, closed tab, region change.
@@ -144,7 +142,7 @@ In this order. D1 comes first because it recreates the keyspaces.
 | 1 | D1, then freeze `001` (`ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`) | Option B merged with its evidence, or refused in writing; later changes go in `002+` | Docker: with about 80 ms RTT, 28 of 36 uploads from three regions to different libraries succeeded, 8 returned 500; see [limits](#limits) |
 | 2 | Backup and restore (`ISSUE-BACKUP-RESTORE-MISSING-01`) | Scheduled Cassandra and bucket backup stored outside the three hosts, secrets included; a restore from it on a clean environment; an alert when it fails | Docker: [drill](#backup-and-restore-drill) recovered 283 of 283 files. No script or runbook exists |
 | 3 | Login and desktop SSO state in Cassandra (`ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01`, `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`) | Both flows pass when started in one region and finished in another | Docker: web login `401 state not found`; the desktop client waits forever while its browser shows success |
-| 4 | Web uploads (`ISSUE-UPLOAD-CHUNK-MULTINODE-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`, `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`) | No path answers success without a file; block upload is on with its [list](#before-turning-it-on) closed; D2 done for what stays on chunks; no write route, including create folder, create file and batch copy, accepts a file as the destination folder | Docker: chunks lost in 4 of 4 attempts over two days; block upload [survives a region change](#checked-on-three-regions-2026-12-23-main134c6fa3f) |
+| 4 | Web uploads (`ISSUE-UPLOAD-CHUNK-MULTINODE-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`, `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`) | No path answers success without a file; block upload is on with its [list](#before-turning-it-on) closed; D2 done for what stays on chunks; no write route accepts a file as the destination folder (**done**, PR #351) | Docker: chunks lost in 4 of 4 attempts over two days; block upload [survives a region change](#checked-on-three-regions-2026-12-23-main134c6fa3f) |
 | 5 | Desktop conflict (`ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, new) | With two real clients, each case of D3 loses no content and both keep syncing | Docker, `seaf-cli`, two edits of one file: stuck in 2 of 2 runs, across regions and inside one region. The other cases reach the same `503` in the code; not reproduced |
 | 6 | Repair and lost-host runbook (`ISSUE-CASSANDRA-REPAIR-RUNBOOK-01`) | Repair scheduled within `gc_grace_seconds`; the replacement steps written and rehearsed on the real deployment | Docker: repair finished; replacing a lost node failed with one method and worked with [another](#losing-a-region) |
 | 7 | Monitoring, alerts and memory limits (`ISSUE-PROD-COMPOSE-NO-MEMORY-LIMIT-01`) | Memory limits for the backend and Cassandra on every host, checked on the real deployment. Alerts on backend restarts, `/ready`, external `/api2/ping` per region, disk, bucket size, backup age, clock offset and 5xx rate. Host clocks disciplined by NTP without steps | Read: metrics exist, no alert stack ships. `/ping` answers 200 with the backend down (`ISSUE-HEALTH-PING-FALSE-OK-01`) and upload failures log at `INFO` (`ISSUE-LOG-PRINTF-LEVEL-01`) |

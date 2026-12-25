@@ -249,6 +249,9 @@ func batchOperationErrorResponse(err error, opType, itemName string) (int, gin.H
 	case errors.Is(err, ErrBatchDestinationNotFound):
 		msg := "destination directory not found"
 		return http.StatusNotFound, gin.H{"error": msg}, msg
+	case errors.Is(err, errDestinationIsFile):
+		msg := errDestinationIsFile.Error()
+		return http.StatusBadRequest, gin.H{"error": msg}, msg
 	case errors.Is(err, ErrBatchItemLocked):
 		msg := "item is locked by another user"
 		return http.StatusForbidden, gin.H{"error": msg}, msg
@@ -664,17 +667,12 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 			return fmt.Errorf("%w: %v", ErrBatchDestinationNotFound, err)
 		}
 
-		var dstEntries []FSEntry
-		if dstDir == "/" {
-			dstEntries = dstResult.Entries
-		} else {
-			if dstResult.TargetFSID == "" {
-				return ErrBatchDestinationNotFound
-			}
-			dstEntries, err = fsHelper.GetDirectoryEntries(dstRepoID, dstResult.TargetFSID)
-			if err != nil {
-				return fmt.Errorf("failed to read destination directory: %w", err)
-			}
+		dstEntries, err := fsHelper.destinationFolderEntries(dstRepoID, dstDir, dstResult)
+		if errors.Is(err, errParentDirectoryNotFound) {
+			return ErrBatchDestinationNotFound
+		}
+		if err != nil {
+			return err
 		}
 
 		var replacedEntry *FSEntry

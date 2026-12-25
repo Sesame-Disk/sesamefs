@@ -8,6 +8,16 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-25 — Refuse a file as a destination folder; restore to the original folder (PR #351)
+
+Creating, copying, reverting or uploading an item with a file as its destination folder
+answered success and left that file unreadable; it now gets `400`. An upload through the v2
+or block routes with replace can no longer remove a folder that has its name. Restoring
+from the trash used the folder above the original one and could replace an item there; it
+now uses the original folder, or the library root if that folder is gone, and keeps both
+items when the name is in use. Closes `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01` and
+`ISSUE-TRASH-RESTORE-WRONG-FOLDER-01`.
+
 ## 2026-12-24 — Check who can add, list and change group members (PR #350)
 
 A group admin could add someone as owner, anyone with a group's ID could list its

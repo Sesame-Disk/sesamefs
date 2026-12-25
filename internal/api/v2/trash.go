@@ -405,23 +405,16 @@ func (h *TrashHandler) RestoreTrashItem(c *gin.Context) {
 	var deltaFiles int64
 
 	err = retryLibraryHeadMutation("RestoreTrashItem", func() error {
-		result, snapshot, err := fsHelper.TraverseToPathAtHead(repoID, parentPath)
+		target, err := fsHelper.trashRestoreTargetAtHead(repoID, parentPath)
 		if err != nil {
-			result, snapshot, err = fsHelper.TraverseToPathAtHead(repoID, "/")
-			if err != nil {
-				return fmt.Errorf("failed to traverse library: %w", err)
-			}
+			return err
 		}
-
-		var replacedEntry *FSEntry
-		if existing := FindEntryInList(result.Entries, fileName); existing != nil {
-			ent := *existing
-			replacedEntry = &ent
-		}
+		snapshot := target.snapshot
 
 		candidateEntry := oldEntry
 		candidateEntry.Name = fileName
 		candidateEntry.MTime = time.Now().Unix()
+		newEntries, candidateEntry, replacedEntry := target.place(candidateEntry)
 
 		currentDeltaBytes, currentDeltaFiles, err := fsEntryDelta(fsHelper, repoID, candidateEntry, replacedEntry)
 		if err != nil {
@@ -435,19 +428,17 @@ func (h *TrashHandler) RestoreTrashItem(c *gin.Context) {
 			}
 		}
 
-		newEntries := RemoveEntryFromList(result.Entries, fileName)
-		newEntries = AddEntryToList(newEntries, candidateEntry)
 		newParentFSID, err := fsHelper.CreateDirectoryFSObject(repoID, newEntries)
 		if err != nil {
 			return fmt.Errorf("failed to update directory: %w", err)
 		}
 
-		newRootFSID, err := fsHelper.RebuildPathToRoot(repoID, result, newParentFSID)
+		newRootFSID, err := rebuildTraversedDirectoryToRoot(fsHelper, repoID, target.result, target.dir, newParentFSID)
 		if err != nil {
 			return fmt.Errorf("failed to rebuild path: %w", err)
 		}
 
-		description := fmt.Sprintf("Restored \"%s\" from trash", fileName)
+		description := fmt.Sprintf("Restored \"%s\" from trash", candidateEntry.Name)
 		newCommitID, err := fsHelper.CreateCommit(repoID, userID, newRootFSID, snapshot.HeadCommitID, description)
 		if err != nil {
 			return fmt.Errorf("failed to create commit: %w", err)
@@ -773,23 +764,16 @@ func (h *TrashHandler) RevertDirents(c *gin.Context) {
 		var deltaBytes int64
 		var deltaFiles int64
 		err = retryLibraryHeadMutation("RevertDirents", func() error {
-			result, snapshot, err := fsHelper.TraverseToPathAtHead(repoID, parentPath)
+			target, err := fsHelper.trashRestoreTargetAtHead(repoID, parentPath)
 			if err != nil {
-				result, snapshot, err = fsHelper.TraverseToPathAtHead(repoID, "/")
-				if err != nil {
-					return err
-				}
+				return err
 			}
-
-			var replacedEntry *FSEntry
-			if existing := FindEntryInList(result.Entries, fileName); existing != nil {
-				ent := *existing
-				replacedEntry = &ent
-			}
+			snapshot := target.snapshot
 
 			candidateEntry := oldEntry
 			candidateEntry.Name = fileName
 			candidateEntry.MTime = time.Now().Unix()
+			newEntries, candidateEntry, replacedEntry := target.place(candidateEntry)
 
 			currentDeltaBytes, currentDeltaFiles, err := fsEntryDelta(fsHelper, repoID, candidateEntry, replacedEntry)
 			if err != nil {
@@ -803,19 +787,17 @@ func (h *TrashHandler) RevertDirents(c *gin.Context) {
 				}
 			}
 
-			newEntries := RemoveEntryFromList(result.Entries, fileName)
-			newEntries = AddEntryToList(newEntries, candidateEntry)
 			newParentFSID, err := fsHelper.CreateDirectoryFSObject(repoID, newEntries)
 			if err != nil {
 				return err
 			}
 
-			newRootFSID, err := fsHelper.RebuildPathToRoot(repoID, result, newParentFSID)
+			newRootFSID, err := rebuildTraversedDirectoryToRoot(fsHelper, repoID, target.result, target.dir, newParentFSID)
 			if err != nil {
 				return err
 			}
 
-			description := fmt.Sprintf("Restored \"%s\" from trash", fileName)
+			description := fmt.Sprintf("Restored \"%s\" from trash", candidateEntry.Name)
 			newCommitID, err := fsHelper.CreateCommit(repoID, userID, newRootFSID, snapshot.HeadCommitID, description)
 			if err != nil {
 				return err

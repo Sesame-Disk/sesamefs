@@ -456,7 +456,10 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
   which depends on an 80 ms idle timeout. The cause of the other was not recorded. It also
   failed on `main` in 1 of 3 runs of the whole package, and in 0 of 30 runs on its own.
 - `TestSyncBlockInflightGatesShareOneWaitDeadline` failed once in a full run: it measured
-  189.7 ms against a 200 ms budget. It then passed 30/30 on its own, on `main` too.
+  189.7 ms against a 200 ms budget. It then passed 30/30 on its own, on `main` too. It failed again
+  on 2026-12-25 in one full run of #351, with 199.8 ms. Cause (read in the code): the
+  test starts its clock after the budget has already started, so it can measure a little
+  less. Starting the clock before creating the wait fixes it.
 - `TestMultiInstanceSameRepoMovePreservesAllEntries` runs nine concurrent moves. In one full
   run one of them returned `409 library was modified concurrently; retry the move`; it then
   passed 20/20 on both #345 and its previous commit. A later audit repeated it and saw it
@@ -2087,7 +2090,6 @@ Before turning it on:
 - An abandoned upload holds one of the user's 8 session slots for 48 hours; after 8, the next
   one gets `429`. Needs an explicit release on cancel and on failure
   ([item 19](./WEB-BLOCK-UPLOAD.md#known-issues--deferred-debts-tracked--gated-by-the-flag-being-off-in-prod)).
-- `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01` affects its commit route.
 - The client uses it only from 64 MB, a default that the server never sends. Smaller files,
   folders, encrypted libraries and public links stay on `ISSUE-UPLOAD-CHUNK-MULTINODE-01`.
 - No real-browser test exists (item 4), and item 20 needs a recheck.
@@ -12761,29 +12763,44 @@ stayed in the library history.
 **Resolution:** the upload fails with `400` if a path component is a file, or if it would
 replace a folder with a file. It is checked before storing anything and again on the exact
 root of every publication attempt. `TestUploadsKeepTheTypeOfExistingEntries` failed before
-and passes after. This covers `HandleUpload` only; for the other write routes see
+and passes after. This covers `HandleUpload` only; the other write routes were closed by
 `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`.
 
 ### ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01: Other write routes can damage an existing file or folder
 
-**Status**: 🔴 Open — registered 2026-12-23 from the #349 audit; pre-existing
-**Severity**: Medium (P2 — loses a file's current version; needs a session with write access). Closes, on every route, in [pilot phase 1, item 4](./PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users)
-**Affected**: `CreateDirectory`, `CreateFile` (`internal/api/v2/files.go`) batch copy (`internal/api/v2/batch_operations.go`), and `finalizeStoredUploadMetadataOnce`, used by the v2 `/upload` and `/file-from-blocks` routes; move and restore are not checked yet
+**Status**: ✅ Resolved 2026-12-25 in PR #351 — registered 2026-12-23 from the #349 audit; reproduced; pre-existing
+**Severity**: Medium (P2 — loses a file's current version; needs a session with write access)
+**Affected**: create folder, create file, copy, revert file and revert folder (`internal/api/v2/files.go`), batch copy and batch move to another library (`internal/api/v2/batch_operations.go`), and the v2 `/upload` and `/file-from-blocks` routes
 
 `TraverseToPathFromRoot` rejects a file in the middle of a path but not at the end, and
-these handlers do not check the type of the destination. If it is a file, they answer
-`200` or `201` and point the file's entry at a new folder object: the file is still
-listed, but its download answers `503`. Reproduced on the real stack for the first three.
-The web client does not offer this, and the previous version stays in the library history.
+these handlers did not check the type of the destination. If it was a file, they answered
+`200` or `201` and pointed the file's entry at a new folder object: the file was still
+listed, but its download answered `503`. The two upload routes, with replace, also removed
+a folder that had the uploaded file's name. The web client does not offer these requests,
+and the previous version stays in the library history.
 
-`finalizeStoredUploadMetadataOnce` has the same gap and, with replace, also removes a
-folder that has the uploaded file's name. Both reproduced through `/file-from-blocks` on
-2026-12-23; the v2 `/upload` route is confirmed only in the code. Web block upload uses the
-first route, so this closes before that flow is turned on (`ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`).
+**Resolution:** every route above lists its destination through
+`destinationFolderEntries`, which refuses a file with `400`. An upload with replace also
+gets `400` if the name belongs to a folder. A batch move inside one library already
+answered `404` and is unchanged. `TestFileIsRefusedAsDestinationFolder` failed before and
+passes after. Files damaged earlier are not repaired; their previous version is in the
+history. An explicit replace in copy, move or revert can still replace a folder.
 
-**Fix direction:** one shared helper that resolves a destination folder and returns `400`
-if it is a file, used by every route that adds entries, including v2 uploads,
-file-from-blocks, move and restore. Replace must also refuse to overwrite a folder.
+### ISSUE-TRASH-RESTORE-WRONG-FOLDER-01: Restoring from the trash used the wrong folder
+
+**Status**: ✅ Resolved 2026-12-25 in PR #351 — found while preparing it; reproduced; pre-existing
+**Severity**: Medium (P2 — can replace a current item without warning, from the web UI)
+**Affected**: `RestoreTrashItem` and `RevertDirents` (`internal/api/v2/trash.go`)
+
+An item deleted from a subfolder came back in the folder above its original one. If that
+folder had an item with the same name, the restore replaced it without warning. An item
+deleted from the library root came back in the right place, but also replaced a newer item
+with its name (read in the code). The replaced version stays in the library history.
+
+**Resolution:** the item returns to its original folder. If its name is in use there, both
+are kept and the restored one is renamed, as in `report (1).txt`. If the folder no longer
+exists or is now a file, the item goes to the library root under the same rule.
+`TestTrashRestoreUsesTheOriginalFolder` failed before and passes after.
 
 ### ISSUE-UPLOAD-ACCEPTS-DOT-NAMES-01: An upload can create an entry named `..`
 
