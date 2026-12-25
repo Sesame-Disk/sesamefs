@@ -462,6 +462,9 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
   passed 20/20 on both #345 and its previous commit. A later audit repeated it and saw it
   fail 1 of 50 times on `main` and 1 of 70 on #345. Exhausted retries under load are likely,
   not demonstrated.
+- `TestSyncBlockAdmissionReleasesSlotsAfterBurst` failed once in a full run of a #350 audit:
+  one request succeeded but took 305 ms, over the test's limit. It then passed 20/20 on its
+  own. Load on the host is likely, not demonstrated.
 
 No product regression is known. Find the cause before raising the limits: a longer wait can
 hide a projection that never settles.
@@ -13147,6 +13150,9 @@ every current owner instead of the recorded creator, whom the administration rou
 add back after they left the group. It also repairs a group with several owners. The two administration routes also refuse to add an
 existing member again, which reset the owner to member, and to remove the owner.
 In the web UI, choosing "Member" for an admin sent `is_admin: true`; it now sends `false`.
+The department pages now show the owner, without role or removal controls. They hid that
+row, so adding the owner again was refused with no visible reason. In organization
+administration, adding a department member no longer shows a false network error.
 `TestGroupMembershipAuthority` and `group-member-role.test.js` failed before and pass after.
 
 ### ISSUE-GROUP-DETAIL-NO-MEMBERSHIP-01: Group details can be read without being a member
@@ -13178,13 +13184,14 @@ from an administration route.
 
 ### ISSUE-GROUP-TRANSFER-CONCURRENCY-01: Simultaneous group transfers can leave several owners
 
-**Status**: 🔴 Open — found 2026-12-24 in the #350 audit; read in the code, not reproduced; pre-existing
+**Status**: 🔴 Open — found 2026-12-24 in the #350 audit; a later audit reproduced it; pre-existing
 **Severity**: Medium (P2 — needs two changes at the same moment; no data is lost and another transfer repairs it)
 **Affected**: `transferGroupOwnership`, `changeGroupMemberRole`, `removeNonOwnerGroupMember` (`internal/api/v2/group_membership.go`), `RemoveGroupMember` (`internal/api/v2/groups.go`)
 
 They read the current roles and then write, without a lightweight transaction. Two
-transfers at the same moment can both succeed and leave two owners. A role change or a
-removal can also cross with a transfer and leave the group without an owner. The
+transfers at the same moment can both succeed and leave two owners: an audit saw it in 38
+of 40 rounds with PR #350, and `main` failed too, with up to three owners. By code review, a role
+change or a removal can also cross with a transfer and leave the group without an owner. The
 guarantees of PR #350 hold for changes made one after another.
 
 **Fix direction:** make ownership a conditional write on one row, and measure its cost

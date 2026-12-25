@@ -19,7 +19,6 @@ class AddMemberDialog extends React.Component {
     super(props);
     this.state = {
       selectedOption: null,
-      errMessage: '',
     };
     this.Options = [];
   }
@@ -33,16 +32,10 @@ class AddMemberDialog extends React.Component {
     if (!this.state.selectedOption) return;
     const email = this.state.selectedOption.email;
     this.refs.orgSelect.clearSelect();
-    this.setState({ errMessage: [] });
-    seafileAPI.orgAdminAddGroupMember(orgID, this.props.groupID, email).then((res) => {
-      this.setState({ selectedOption: null });
-      if (res.data.failed.length > 0) {
-        this.setState({ errMessage: res.data.failed[0].error_msg });
-      }
-      if (res.data.success.length > 0) {
-        this.props.onMemberChanged();
-        this.props.toggle();
-      }
+    this.setState({ selectedOption: null });
+    seafileAPI.orgAdminAddGroupMember(orgID, this.props.groupID, email).then(() => {
+      this.props.onMemberChanged();
+      this.props.toggle();
     }).catch(error => {
       let errMessage = Utils.getErrorMsg(error);
       toaster.danger(errMessage);
@@ -68,7 +61,6 @@ class AddMemberDialog extends React.Component {
             isMulti={false}
             className='org-add-member-select'
           />
-          { this.state.errMessage && <p className="error">{this.state.errMessage}</p> }
         </div>
         <div className="modal-footer">
           <Button color="primary" onClick={this.handleSubmit}>{gettext('Submit')}</Button>

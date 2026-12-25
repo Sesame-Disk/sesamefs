@@ -15,7 +15,8 @@ members, groups accepted users of other organizations, and changing a role could
 add a member or leave the group without an owner. All four are closed, also in the
 organization and system administration routes where they applied. A transfer leaves one
 owner and no longer adds back a creator who left the group. The web UI can turn a
-group admin back into a member again. Closes `ISSUE-GROUP-ADMIN-GRANTS-OWNER-ROLE-01`,
+group admin back into a member again, shows the owner of a department, and no longer
+reports a false network error after adding a department member. Closes `ISSUE-GROUP-ADMIN-GRANTS-OWNER-ROLE-01`,
 `ISSUE-GROUP-MEMBERS-LIST-NO-AUTHORITY-01`, `ISSUE-GROUP-MEMBER-OTHER-ORG-01` and
 `ISSUE-GROUP-ROLE-CHANGE-UNCHECKED-01`.
 
