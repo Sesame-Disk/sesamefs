@@ -7,6 +7,8 @@ import (
 
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
 	"github.com/gin-gonic/gin"
+
+	dbpkg "github.com/Sesame-Disk/sesamefs/internal/db"
 )
 
 const (
@@ -88,6 +90,69 @@ func changeGroupMemberRole(db sessionProvider, orgID, groupID, userID string, is
 		UPDATE groups_by_member SET role = ? WHERE org_id = ? AND user_id = ? AND group_id = ?
 	`, role, orgID, userID, groupID)
 	return role, batch.Exec()
+}
+
+// bindGroupRoleChange reads is_admin. A missing or null value is an error: as a
+// plain bool it would demote the member. It answers the request when it fails.
+func bindGroupRoleChange(c *gin.Context) (isAdmin, ok bool) {
+	var req struct {
+		IsAdmin *bool `json:"is_admin"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return false, false
+	}
+	if req.IsAdmin == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "is_admin is required"})
+		return false, false
+	}
+	return *req.IsAdmin, true
+}
+
+// transferGroupOwnership makes newOwnerID the only owner. It demotes the members
+// who are owners now instead of the recorded creator, who may have left the group:
+// CQL UPDATE would add them back.
+func transferGroupOwnership(db sessionProvider, orgID, groupID, newOwnerID string, group dbpkg.AdminGroupProjectionRow) error {
+	var previousOwners []string
+	var memberID, role string
+	iter := db.Session().Query(`
+		SELECT user_id, role FROM group_members WHERE group_id = ?
+	`, groupID).Iter()
+	for iter.Scan(&memberID, &role) {
+		if role == groupRoleOwner && memberID != newOwnerID {
+			previousOwners = append(previousOwners, memberID)
+		}
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+
+	now := time.Now()
+	group.CreatorID = newOwnerID
+	group.OwnerEmail, group.OwnerName = dbpkg.ResolveAdminGroupOwnerFields(db.Session(), orgID, newOwnerID)
+
+	batch := db.Session().Batch(gocql.LoggedBatch)
+	batch.Query(`
+		UPDATE groups SET creator_id = ?, updated_at = ? WHERE org_id = ? AND group_id = ?
+	`, newOwnerID, now, orgID, groupID)
+	for _, ownerID := range previousOwners {
+		batch.Query(`
+			UPDATE group_members SET role = ? WHERE group_id = ? AND user_id = ?
+		`, groupRoleMember, groupID, ownerID)
+		batch.Query(`
+			UPDATE groups_by_member SET role = ? WHERE org_id = ? AND user_id = ? AND group_id = ?
+		`, groupRoleMember, orgID, ownerID, groupID)
+	}
+	batch.Query(`
+		INSERT INTO group_members (group_id, user_id, role, added_at)
+		VALUES (?, ?, ?, ?)
+	`, groupID, newOwnerID, groupRoleOwner, now)
+	batch.Query(`
+		INSERT INTO groups_by_member (org_id, user_id, group_id, group_name, role, added_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, orgID, newOwnerID, groupID, group.Name, groupRoleOwner, now)
+	addAdminGroupReadModelUpsertQuery(batch, group)
+	return batch.Exec()
 }
 
 // addNewGroupMember refuses existing members, whose role the insert would reset.

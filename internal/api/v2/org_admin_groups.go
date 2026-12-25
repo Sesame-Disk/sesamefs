@@ -223,13 +223,12 @@ func (h *OrgAdminHandler) TransferOrgGroup(c *gin.Context) {
 		return
 	}
 
-	// Verify group exists and get current owner
+	// Verify group exists
 	projectionRow, err := readAdminGroupReadModelRow(h.db, targetOrgID, groupID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "group not found"})
 		return
 	}
-	creatorID := projectionRow.CreatorID
 
 	// Resolve new owner (must belong to this org)
 	newOwnerID, err := h.lookupOrgUserByEmail(targetOrgID, newOwnerEmail)
@@ -238,35 +237,7 @@ func (h *OrgAdminHandler) TransferOrgGroup(c *gin.Context) {
 		return
 	}
 
-	now := time.Now()
-	updatedProjectionRow := projectionRow
-	updatedProjectionRow.CreatorID = newOwnerID
-	updatedProjectionRow.OwnerEmail, updatedProjectionRow.OwnerName = dbpkg.ResolveAdminGroupOwnerFields(
-		h.db.Session(),
-		targetOrgID,
-		newOwnerID,
-	)
-
-	batch := h.db.Session().Batch(gocql.LoggedBatch)
-	batch.Query(`
-		UPDATE groups SET creator_id = ?, updated_at = ? WHERE org_id = ? AND group_id = ?
-	`, newOwnerID, now, targetOrgID, groupID)
-	batch.Query(`
-		UPDATE group_members SET role = ? WHERE group_id = ? AND user_id = ?
-	`, "member", groupID, creatorID)
-	batch.Query(`
-		UPDATE groups_by_member SET role = ? WHERE org_id = ? AND user_id = ? AND group_id = ?
-	`, "member", targetOrgID, creatorID, groupID)
-	batch.Query(`
-		INSERT INTO group_members (group_id, user_id, role, added_at)
-		VALUES (?, ?, ?, ?)
-	`, groupID, newOwnerID, "owner", now)
-	batch.Query(`
-		INSERT INTO groups_by_member (org_id, user_id, group_id, group_name, role, added_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, targetOrgID, newOwnerID, groupID, projectionRow.Name, "owner", now)
-	addAdminGroupReadModelUpsertQuery(batch, updatedProjectionRow)
-	if err := batch.Exec(); err != nil {
+	if err := transferGroupOwnership(h.db, targetOrgID, groupID, newOwnerID, projectionRow); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to transfer group ownership"})
 		return
 	}
@@ -530,11 +501,8 @@ func (h *OrgAdminHandler) UpdateOrgGroupMember(c *gin.Context) {
 	groupID := c.Param("gid")
 	email := c.Param("email")
 
-	var req struct {
-		IsAdmin bool `json:"is_admin"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+	isAdmin, ok := bindGroupRoleChange(c)
+	if !ok {
 		return
 	}
 
@@ -553,7 +521,7 @@ func (h *OrgAdminHandler) UpdateOrgGroupMember(c *gin.Context) {
 		return
 	}
 
-	if _, err := changeGroupMemberRole(h.db, targetOrgID, groupID, memberID, req.IsAdmin); respondGroupRoleChangeError(c, err) {
+	if _, err := changeGroupMemberRole(h.db, targetOrgID, groupID, memberID, isAdmin); respondGroupRoleChangeError(c, err) {
 		return
 	}
 

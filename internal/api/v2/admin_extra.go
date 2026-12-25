@@ -247,14 +247,10 @@ func (h *AdminHandler) AdminUpdateGroupMemberRole(c *gin.Context) {
 		return
 	}
 
-	var groupMemberReq struct {
-		IsAdmin bool `json:"is_admin"`
-	}
-	if err := c.ShouldBindJSON(&groupMemberReq); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+	isAdmin, ok := bindGroupRoleChange(c)
+	if !ok {
 		return
 	}
-	isAdmin := groupMemberReq.IsAdmin
 
 	// Resolve user by email
 	memberID, _, err := h.lookupUserByEmail(email)

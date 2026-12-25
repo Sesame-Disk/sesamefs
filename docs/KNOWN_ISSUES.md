@@ -13124,8 +13124,10 @@ does not see it and could not open its libraries. A transfer would leave the gro
 with an owner who cannot manage it (read in the code).
 
 **Resolution:** the email must belong to the caller's organization; otherwise the
-answer is the one for an unknown user. A member that the defect left behind has no
-authority, and the owner or an admin can remove them.
+answer is the one for an unknown user. Removing a member no longer tells whether an
+account exists either. A member that the defect left behind has no authority. The owner or
+an admin can remove them through the API with their email; the web UI cannot, because the
+member list has no email for them (read in the code).
 `TestGroupMembershipAuthority` failed before and passes after.
 
 ### ISSUE-GROUP-ROLE-CHANGE-UNCHECKED-01: Changing a role can add a member or remove the last owner
@@ -13140,7 +13142,9 @@ role and become a plain member, and then nobody can transfer or delete the group
 
 **Resolution:** the group, organization-admin and system-admin routes had the
 defect. They now answer `404` for a non-member, `403` for the owner and `400` for an
-invalid body, which used to demote. The two administration routes also refuse to add an
+invalid body or a missing or null `is_admin`, which used to demote. A transfer demotes
+every current owner instead of the recorded creator, whom the administration routes could
+add back after they left the group. It also repairs a group with several owners. The two administration routes also refuse to add an
 existing member again, which reset the owner to member, and to remove the owner.
 In the web UI, choosing "Member" for an admin sent `is_admin: true`; it now sends `false`.
 `TestGroupMembershipAuthority` and `group-member-role.test.js` failed before and pass after.
@@ -13155,6 +13159,36 @@ With the group's ID, any user of the same organization gets its name, member cou
 the emails of its owner and admins. Groups of other organizations answer `404`.
 
 **Fix direction:** require membership, as the member list does.
+
+### ISSUE-OIDC-GROUP-SYNC-RESETS-ROLES-01: OIDC group sync resets group owners and admins to member
+
+**Status**: 🔴 Open — found 2026-12-24 in the #350 audit; reproduced there for groups, read in the code for departments; pre-existing
+**Severity**: Medium (P2 — a group can be left without an owner; only with OIDC group or department sync enabled, which is off by default)
+**Affected**: `syncGroupMembership`, `syncDepartmentMembership` (`internal/auth/oidc.go`)
+
+With `sync_groups_on_login` or `sync_departments_on_login`, each login writes the role
+`member` without reading the current one. With `full_sync_groups`, it also removes
+memberships missing from the claims, including the owner's and those of groups created in
+SesameFS.
+
+**Fix direction:** decide first whether the identity provider or manual changes win, as in
+[ISSUE-OIDC-ROLE-RECONCILIATION-01](#issue-oidc-role-reconciliation-01-oidc-claims-vs-manual-role-overrides-undefined).
+Until then keep both settings off. A group that lost its owner is repaired by transferring it
+from an administration route.
+
+### ISSUE-GROUP-TRANSFER-CONCURRENCY-01: Simultaneous group transfers can leave several owners
+
+**Status**: 🔴 Open — found 2026-12-24 in the #350 audit; read in the code, not reproduced; pre-existing
+**Severity**: Medium (P2 — needs two changes at the same moment; no data is lost and another transfer repairs it)
+**Affected**: `transferGroupOwnership`, `changeGroupMemberRole`, `removeNonOwnerGroupMember` (`internal/api/v2/group_membership.go`), `RemoveGroupMember` (`internal/api/v2/groups.go`)
+
+They read the current roles and then write, without a lightweight transaction. Two
+transfers at the same moment can both succeed and leave two owners. A role change or a
+removal can also cross with a transfer and leave the group without an owner. The
+guarantees of PR #350 hold for changes made one after another.
+
+**Fix direction:** make ownership a conditional write on one row, and measure its cost
+across regions first.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 

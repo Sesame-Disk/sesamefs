@@ -22,8 +22,9 @@ No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 ## In review: group membership authority (2026-12-24, PR #350)
 
 Only the owner can add a group admin or change roles, only members can list members,
-groups accept only users of their organization, and a group keeps its owner until it is
-transferred. Follow-up to the #347 audit. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+groups accept only users of their organization, and through the API a group keeps its owner
+until it is transferred. Open: OIDC group sync can reset roles (off by default), and changes
+at the same moment as a transfer can cross. Follow-up to the #347 audit. No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
 ## Previous merged slice: group, trash and restore-job limits (2026-12-24, PR #347)
 

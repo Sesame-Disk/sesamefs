@@ -503,35 +503,7 @@ func (h *GroupHandler) UpdateGroup(c *gin.Context) {
 			return
 		}
 
-		now := time.Now()
-		updatedProjectionRow := projectionRow
-		updatedProjectionRow.CreatorID = newOwnerID
-		updatedProjectionRow.OwnerEmail, updatedProjectionRow.OwnerName = dbpkg.ResolveAdminGroupOwnerFields(
-			h.db.Session(),
-			orgUUID.String(),
-			newOwnerID,
-		)
-
-		batch := h.db.Session().Batch(gocql.LoggedBatch)
-		batch.Query(`
-			UPDATE groups SET creator_id = ?, updated_at = ? WHERE org_id = ? AND group_id = ?
-		`, newOwnerID, now, orgUUID.String(), groupUUID.String())
-		batch.Query(`
-			UPDATE group_members SET role = ? WHERE group_id = ? AND user_id = ?
-		`, "member", groupUUID.String(), userID)
-		batch.Query(`
-			UPDATE groups_by_member SET role = ? WHERE org_id = ? AND user_id = ? AND group_id = ?
-		`, "member", orgUUID.String(), userID, groupUUID.String())
-		batch.Query(`
-			INSERT INTO group_members (group_id, user_id, role, added_at)
-			VALUES (?, ?, ?, ?)
-		`, groupUUID.String(), newOwnerID, "owner", now)
-		batch.Query(`
-			INSERT INTO groups_by_member (org_id, user_id, group_id, group_name, role, added_at)
-			VALUES (?, ?, ?, ?, ?, ?)
-		`, orgUUID.String(), newOwnerID, groupUUID.String(), projectionRow.Name, "owner", now)
-		addAdminGroupReadModelUpsertQuery(batch, updatedProjectionRow)
-		if err := batch.Exec(); err != nil {
+		if err := transferGroupOwnership(h.db, orgUUID.String(), groupUUID.String(), newOwnerID, projectionRow); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to transfer group"})
 			return
 		}
@@ -784,31 +756,38 @@ func (h *GroupHandler) RemoveGroupMember(c *gin.Context) {
 	// Looked up across organizations, so that a member left over from another
 	// one can still be removed.
 	var memberID string
-	if err := h.db.Session().Query(`
+	lookupErr := h.db.Session().Query(`
 		SELECT user_id FROM users_by_email WHERE email = ?
-	`, userEmail).Scan(&memberID); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+	`, userEmail).Scan(&memberID)
+	if lookupErr != nil && !errors.Is(lookupErr, gocql.ErrNotFound) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to remove member"})
 		return
 	}
 
-	isSelf := memberID == userUUID.String()
-
-	// Regular members may only remove themselves; owner/admin can remove others
-	if !isSelf && role != "owner" && role != "admin" {
+	// Regular members may only remove themselves; owner/admin can remove others.
+	// An unknown email gets the same answers as an account outside the group, so
+	// they do not tell whether the account exists.
+	if memberID != userUUID.String() && !canManageGroup(role) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
 		return
 	}
-
-	// Don't allow removing the owner
-	var memberRole string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), memberID).Scan(&memberRole); err != nil {
+	if lookupErr != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "member not found"})
 		return
 	}
 
-	if memberRole == "owner" {
+	// Don't allow removing the owner
+	memberRole, err := groupMemberRole(h.db, groupUUID.String(), memberID)
+	if errors.Is(err, errNotGroupMember) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "member not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to remove member"})
+		return
+	}
+
+	if memberRole == groupRoleOwner {
 		c.JSON(http.StatusForbidden, gin.H{"error": "cannot remove group owner"})
 		return
 	}
@@ -1375,15 +1354,12 @@ func (h *GroupHandler) SetGroupAdmin(c *gin.Context) {
 	}
 
 	// Determine new role from is_admin param
-	var req struct {
-		IsAdmin bool `json:"is_admin"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+	isAdmin, ok := bindGroupRoleChange(c)
+	if !ok {
 		return
 	}
 
-	newRole, err := changeGroupMemberRole(h.db, orgID, groupUUID.String(), memberID, req.IsAdmin)
+	newRole, err := changeGroupMemberRole(h.db, orgID, groupUUID.String(), memberID, isAdmin)
 	if respondGroupRoleChangeError(c, err) {
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -128,6 +129,9 @@ func TestGroupMembershipAuthority(t *testing.T) {
 			expectRole(route.name+" route: promote", memberEmail, "admin")
 			assertStatus(t, route.name+" route: text instead of a boolean", set(memberEmail, "True"), http.StatusBadRequest)
 			expectRole(route.name+" route: text instead of a boolean", memberEmail, "admin")
+			assertStatus(t, route.name+" route: null", set(memberEmail, nil), http.StatusBadRequest)
+			assertStatus(t, route.name+" route: empty body", route.client.PutJSON(t, route.base+memberPath(memberEmail), map[string]interface{}{}), http.StatusBadRequest)
+			expectRole(route.name+" route: no value", memberEmail, "admin")
 			assertStatus(t, route.name+" route: demote", set(memberEmail, false), http.StatusOK)
 			expectRole(route.name+" route: demote", memberEmail, "member")
 		}
@@ -164,6 +168,24 @@ func TestGroupMembershipAuthority(t *testing.T) {
 		expectRole("refused transfer", tenant.email, "owner")
 	})
 
+	t.Run("removal does not reveal accounts", func(t *testing.T) {
+		unknownEmail := fmt.Sprintf("group-unknown-%d@example.com", stamp)
+		remove := func(c *testClient, email string) string {
+			resp := c.Delete(t, group+memberPath(email))
+			return fmt.Sprintf("%d %s", resp.StatusCode, responseBody(t, resp))
+		}
+		for _, c := range []struct {
+			name   string
+			client *testClient
+			status string
+		}{{"member", member, "403"}, {"admin", groupAdmin, "404"}, {"owner", tenant.client, "404"}} {
+			unknown, foreign := remove(c.client, unknownEmail), remove(c.client, defaultUserEmail)
+			if unknown != foreign || !strings.HasPrefix(foreign, c.status) {
+				t.Errorf("%s: unknown account %q, another organization's account %q, want the same %s", c.name, unknown, foreign, c.status)
+			}
+		}
+	})
+
 	// Rows that the defect may have left behind must give no authority.
 	t.Run("leftover member of another organization", func(t *testing.T) {
 		userID, _ := lookupUserIDByEmail(t, defaultUserEmail)
@@ -177,6 +199,42 @@ func TestGroupMembershipAuthority(t *testing.T) {
 		assertStatus(t, "remove a member", userClient.Delete(t, group+memberPath(memberEmail)), http.StatusForbidden)
 		assertStatus(t, "owner removes the leftover", tenant.client.Delete(t, group+memberPath(defaultUserEmail)), http.StatusOK)
 		expectRole("owner removes the leftover", defaultUserEmail, "")
+	})
+
+	t.Run("transfer leaves one owner", func(t *testing.T) {
+		userID, _ := lookupUserIDByEmail(t, memberEmail)
+		outsiderID, _ := lookupUserIDByEmail(t, outsiderEmail)
+		session := shareProjectionDBForTest(t).Session()
+		exec := func(query string, args ...interface{}) {
+			t.Helper()
+			if err := session.Query(query, args...).Exec(); err != nil {
+				t.Fatalf("prepare group: %v", err)
+			}
+		}
+		if resp := tenant.client.Delete(t, group+memberPath(outsiderEmail)); resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("remove outsider: status=%d", resp.StatusCode)
+		}
+		for _, route := range []struct {
+			name, path, field string
+			client            *testClient
+		}{
+			{"group", group, "owner", tenant.client},
+			{"organization admin", "/api/v2.1/org/" + tenant.orgID + "/admin/groups/" + groupID + "/transfer/", "new_owner", tenant.adminClient},
+			{"system admin", "/api/v2.1/admin/groups/" + groupID + "/", "new_owner", superadminClient},
+		} {
+			// The recorded creator has left, and a second owner remains: states
+			// that OIDC group sync and older versions can leave.
+			exec(`UPDATE groups SET creator_id = ? WHERE org_id = ? AND group_id = ?`, outsiderID, tenant.orgID, groupID)
+			exec(`UPDATE group_members SET role = 'owner' WHERE group_id = ? AND user_id = ?`, groupID, userID)
+			assertStatus(t, route.name+" route", route.client.PutJSON(t, route.path, map[string]string{route.field: adminEmail}), http.StatusOK)
+			expectRole(route.name+" route: new owner", adminEmail, "owner")
+			expectRole(route.name+" route: previous owner", tenant.email, "member")
+			expectRole(route.name+" route: second owner", memberEmail, "member")
+			expectRole(route.name+" route: creator who left", outsiderEmail, "")
+			assertStatus(t, route.name+" route: libraries for the creator who left", outsider.Get(t, group+"libraries/"), http.StatusForbidden)
+			assertStatus(t, route.name+" route: transfer back", groupAdmin.PutJSON(t, group, map[string]string{"owner": tenant.email}), http.StatusOK)
+			expectRole(route.name+" route: transfer back", tenant.email, "owner")
+		}
 	})
 
 	assertStatus(t, "transfer to a member", tenant.client.PutJSON(t, group, map[string]string{"owner": memberEmail}), http.StatusOK)
