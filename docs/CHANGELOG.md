@@ -15,7 +15,8 @@ answered success and left that file unreadable; it now gets `400`. An upload thr
 or block routes with replace can no longer remove a folder that has its name. Restoring
 from the trash used the folder above the original one and could replace an item there; it
 now uses the original folder, or the library root if that folder is gone, and keeps both
-items when the name is in use. Closes `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01` and
+items when the name is in use. It fails if it cannot read a folder on the way, instead of
+taking it as empty. Closes `ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01` and
 `ISSUE-TRASH-RESTORE-WRONG-FOLDER-01`.
 
 ## 2026-12-24 — Check who can add, list and change group members (PR #350)

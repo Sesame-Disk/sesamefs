@@ -23,7 +23,8 @@ No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
 Write routes refuse a file as the destination folder with `400`, and v2 and block uploads
 cannot replace a folder. A trash restore returns an item to its original folder and keeps
-both when the name is in use. Part of
+both when the name is in use. Its audit found `ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01` (P1, open).
+Part of
 [pilot phase 1, item 4](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
 No gate closes; PRE-GC/A1 OPEN, GC OFF.
 

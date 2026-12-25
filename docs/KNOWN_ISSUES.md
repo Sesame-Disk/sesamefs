@@ -457,7 +457,7 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
   failed on `main` in 1 of 3 runs of the whole package, and in 0 of 30 runs on its own.
 - `TestSyncBlockInflightGatesShareOneWaitDeadline` failed once in a full run: it measured
   189.7 ms against a 200 ms budget. It then passed 30/30 on its own, on `main` too. It failed again
-  on 2026-12-25 in one full run of #351, with 199.8 ms. Cause (read in the code): the
+  on 2026-12-25 in two runs of #351, with 199.8 and 199.2 ms. Cause (read in the code): the
   test starts its clock after the budget has already started, so it can measure a little
   less. Starting the clock before creating the wait fixes it.
 - `TestMultiInstanceSameRepoMovePreservesAllEntries` runs nine concurrent moves. In one full
@@ -2090,6 +2090,7 @@ Before turning it on:
 - An abandoned upload holds one of the user's 8 session slots for 48 hours; after 8, the next
   one gets `429`. Needs an explicit release on cancel and on failure
   ([item 19](./WEB-BLOCK-UPLOAD.md#known-issues--deferred-debts-tracked--gated-by-the-flag-being-off-in-prod)).
+- `ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01` affects its commit route.
 - The client uses it only from 64 MB, a default that the server never sends. Smaller files,
   folders, encrypted libraries and public links stay on `ISSUE-UPLOAD-CHUNK-MULTINODE-01`.
 - No real-browser test exists (item 4), and item 20 needs a recheck.
@@ -12798,9 +12799,39 @@ deleted from the library root came back in the right place, but also replaced a 
 with its name (read in the code). The replaced version stays in the library history.
 
 **Resolution:** the item returns to its original folder. If its name is in use there, both
-are kept and the restored one is renamed, as in `report (1).txt`. If the folder no longer
-exists or is now a file, the item goes to the library root under the same rule.
+are kept and the restored one is renamed, as in `report (1).txt`; if the item there has the
+same content, nothing changes. If the folder no longer exists or is now a file, the item
+goes to the library root under the same rule. Both places are read from the same library
+version. If a folder on the way cannot be read, the restore fails instead of taking it as
+empty (`ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01`).
 `TestTrashRestoreUsesTheOriginalFolder` failed before and passes after.
+
+### ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01: A write can drop a folder's content if it cannot read the folder
+
+**Status**: 🔴 Open — found 2026-12-25 in the #351 audit; reproduced by deleting the folder's row; pre-existing
+**Severity**: High (P1 — files disappear from the current version with a success answer; they stay in the history)
+**Affected**: `GetDirectoryEntries` (`internal/api/v2/fs_helpers.go`) and the v2 routes that write with it
+
+When a folder's `fs_object` is not found, `GetDirectoryEntries` returns an empty list. It was
+added to repair libraries whose root was never saved. A write then publishes the folder
+with only the new item. Create folder, create file, copy, v2 upload and block upload
+(`/file-from-blocks`) did this in a test; the other v2 writes share the reader (read in the
+code). With several regions, a region could see a new HEAD before the folder's row reaches
+it; that delay has not been reproduced. Uploads through `/seafhttp/upload-api/` fail with
+`500` and change nothing. Trash restore is fixed in PR #351.
+
+**Fix direction:** make every write use `readDirectoryStrict`, which looks in the other
+regions and then fails. Decide what to do with a library whose root was never saved. Close
+it before turning on web block upload.
+
+### ISSUE-TRASH-RESTORE-NO-FINAL-PATH-01: A trash restore does not say where it put the item
+
+**Status**: 🔴 Open — found 2026-12-25 in the #351 audit; read in the code
+**Severity**: Low (P3 — the user may have to look for the item)
+**Affected**: `RestoreTrashItem`, `RevertDirents` (`internal/api/v2/trash.go`)
+
+The item can be renamed or go to the library root, and the answer does not include its final
+path. **Fix direction:** return it and show it in the web trash page.
 
 ### ISSUE-UPLOAD-ACCEPTS-DOT-NAMES-01: An upload can create an entry named `..`
 

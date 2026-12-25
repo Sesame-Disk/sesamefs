@@ -405,18 +405,24 @@ func (h *TrashHandler) RestoreTrashItem(c *gin.Context) {
 	var deltaFiles int64
 
 	err = retryLibraryHeadMutation("RestoreTrashItem", func() error {
-		target, err := fsHelper.trashRestoreTargetAtHead(repoID, parentPath)
+		snapshot, err := fsHelper.GetLibraryHeadSnapshot(repoID)
 		if err != nil {
 			return err
 		}
-		snapshot := target.snapshot
+		target, err := findTrashRestoreTarget(repoID, snapshot.RootFSID, parentPath, fsHelper.readDirectoryStrict)
+		if err != nil {
+			return err
+		}
 
 		candidateEntry := oldEntry
 		candidateEntry.Name = fileName
 		candidateEntry.MTime = time.Now().Unix()
-		newEntries, candidateEntry, replacedEntry := target.place(candidateEntry)
+		newEntries, candidateEntry, restored := target.add(candidateEntry)
+		if !restored {
+			return nil
+		}
 
-		currentDeltaBytes, currentDeltaFiles, err := fsEntryDelta(fsHelper, repoID, candidateEntry, replacedEntry)
+		currentDeltaBytes, currentDeltaFiles, err := fsEntryDelta(fsHelper, repoID, candidateEntry, nil)
 		if err != nil {
 			return fmt.Errorf("failed to compute storage delta: %w", err)
 		}
@@ -433,7 +439,7 @@ func (h *TrashHandler) RestoreTrashItem(c *gin.Context) {
 			return fmt.Errorf("failed to update directory: %w", err)
 		}
 
-		newRootFSID, err := rebuildTraversedDirectoryToRoot(fsHelper, repoID, target.result, target.dir, newParentFSID)
+		newRootFSID, err := fsHelper.rebuildTrashRestoreToRoot(repoID, target, newParentFSID)
 		if err != nil {
 			return fmt.Errorf("failed to rebuild path: %w", err)
 		}
@@ -764,18 +770,24 @@ func (h *TrashHandler) RevertDirents(c *gin.Context) {
 		var deltaBytes int64
 		var deltaFiles int64
 		err = retryLibraryHeadMutation("RevertDirents", func() error {
-			target, err := fsHelper.trashRestoreTargetAtHead(repoID, parentPath)
+			snapshot, err := fsHelper.GetLibraryHeadSnapshot(repoID)
 			if err != nil {
 				return err
 			}
-			snapshot := target.snapshot
+			target, err := findTrashRestoreTarget(repoID, snapshot.RootFSID, parentPath, fsHelper.readDirectoryStrict)
+			if err != nil {
+				return err
+			}
 
 			candidateEntry := oldEntry
 			candidateEntry.Name = fileName
 			candidateEntry.MTime = time.Now().Unix()
-			newEntries, candidateEntry, replacedEntry := target.place(candidateEntry)
+			newEntries, candidateEntry, restored := target.add(candidateEntry)
+			if !restored {
+				return nil
+			}
 
-			currentDeltaBytes, currentDeltaFiles, err := fsEntryDelta(fsHelper, repoID, candidateEntry, replacedEntry)
+			currentDeltaBytes, currentDeltaFiles, err := fsEntryDelta(fsHelper, repoID, candidateEntry, nil)
 			if err != nil {
 				return err
 			}
@@ -792,7 +804,7 @@ func (h *TrashHandler) RevertDirents(c *gin.Context) {
 				return err
 			}
 
-			newRootFSID, err := rebuildTraversedDirectoryToRoot(fsHelper, repoID, target.result, target.dir, newParentFSID)
+			newRootFSID, err := fsHelper.rebuildTrashRestoreToRoot(repoID, target, newParentFSID)
 			if err != nil {
 				return err
 			}

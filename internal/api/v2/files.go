@@ -156,6 +156,10 @@ func errorMessageOrFallback(err error, fallback string) string {
 }
 
 func rebuildTraversedDirectoryToRoot(fsHelper *FSHelper, repoID string, result *PathTraverseResult, dirPath, newDirFSID string) (string, error) {
+	return rebuildDirectoryToRootWithHooks(repoID, result, dirPath, newDirFSID, fsHelper.GetDirectoryEntries, fsHelper.CreateDirectoryFSObject)
+}
+
+func rebuildDirectoryToRootWithHooks(repoID string, result *PathTraverseResult, dirPath, newDirFSID string, readDir directoryReader, createDir func(string, []FSEntry) (string, error)) (string, error) {
 	if dirPath == "/" {
 		return newDirFSID, nil
 	}
@@ -174,11 +178,11 @@ func rebuildTraversedDirectoryToRoot(fsHelper *FSHelper, repoID string, result *
 		return "", fmt.Errorf("directory %q not found in parent", dirName)
 	}
 
-	newParentFSID, err := fsHelper.CreateDirectoryFSObject(repoID, updatedParentEntries)
+	newParentFSID, err := createDir(repoID, updatedParentEntries)
 	if err != nil {
 		return "", fmt.Errorf("failed to update parent directory: %w", err)
 	}
-	return fsHelper.RebuildPathToRoot(repoID, result, newParentFSID)
+	return rebuildPathToRootWithHooks(repoID, result, newParentFSID, readDir, createDir)
 }
 
 // Upload-finalize retry shares libraryHeadMutationRetryBackoff for per-attempt

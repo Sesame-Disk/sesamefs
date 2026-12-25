@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	v2 "github.com/Sesame-Disk/sesamefs/internal/api/v2"
 )
 
 func uploadThroughV2Route(t *testing.T, c *testClient, repoID, parentDir, filename, content, replace string) *http.Response {
@@ -174,21 +176,28 @@ func TestFileIsRefusedAsDestinationFolder(t *testing.T) {
 func TestTrashRestoreUsesTheOriginalFolder(t *testing.T) {
 	tenant := provisionIsolatedTenant(t, "trash-restore-folder")
 	c := tenant.client
-	restoreFile := func(t *testing.T, repoID, commit, path string) {
-		assertStatus(t, "restore "+path, c.PostJSON(t, "/api/v2.1/repos/"+repoID+"/file/restore/",
-			map[string]string{"commit_id": commit, "p": path}), http.StatusOK)
+	restoreFile := func(t *testing.T, repoID, commit, path string) bool {
+		resp := c.PostJSON(t, "/api/v2.1/repos/"+repoID+"/file/restore/", map[string]string{"commit_id": commit, "p": path})
+		t.Logf("restore %s: status=%d body=%s", path, resp.StatusCode, responseBody(t, resp))
+		return resp.StatusCode == http.StatusOK
 	}
-	revertDirents := func(t *testing.T, repoID, commit, path string) {
+	revertDirents := func(t *testing.T, repoID, commit, path string) bool {
 		resp := c.PostForm(t, "/api/v2.1/repos/"+repoID+"/trash/revert-dirents/", url.Values{"commit_id": {commit}, "path": {path}})
+		body := responseBody(t, resp)
+		t.Logf("revert %s: status=%d body=%s", path, resp.StatusCode, body)
 		var result struct{ Success, Failed []struct{ Path string } }
-		if body := responseBody(t, resp); json.Unmarshal([]byte(body), &result) != nil || len(result.Success) != 1 || len(result.Failed) != 0 {
-			t.Errorf("revert %s: status=%d body=%s", path, resp.StatusCode, body)
-		}
+		return json.Unmarshal([]byte(body), &result) == nil && len(result.Success) == 1 && len(result.Failed) == 0
 	}
 	for _, route := range []struct {
-		name    string
-		restore func(t *testing.T, repoID, commit, path string)
+		name string
+		send func(t *testing.T, repoID, commit, path string) bool
 	}{{"restore", restoreFile}, {"revert-dirents", revertDirents}} {
+		restore := func(t *testing.T, repoID, commit, path string) {
+			t.Helper()
+			if !route.send(t, repoID, commit, path) {
+				t.Errorf("%s was not restored", path)
+			}
+		}
 		// A library with /folder/sub/report.txt, and its HEAD at that point.
 		fixture := func(t *testing.T) (string, string) {
 			repoID := createContentFixture(t, c, fmt.Sprintf("inttest-trash-folder-%d", time.Now().UnixNano()))
@@ -216,7 +225,7 @@ func TestTrashRestoreUsesTheOriginalFolder(t *testing.T) {
 			repoID, commit := fixture(t)
 			batchDeleteFiles(t, c, repoID, "/folder/sub", []string{"report.txt"})
 			uploadTestFile(t, c, repoID, "/folder", "report.txt", "another report")
-			route.restore(t, repoID, commit, "/folder/sub/report.txt")
+			restore(t, repoID, commit, "/folder/sub/report.txt")
 			expect(t, repoID, map[string]string{"/": "folder/ keep.txt", "/folder": "report.txt sub/", "/folder/sub": "report.txt"},
 				map[string]string{"/folder/report.txt": "another report", "/folder/sub/report.txt": "deleted"})
 		})
@@ -224,7 +233,7 @@ func TestTrashRestoreUsesTheOriginalFolder(t *testing.T) {
 			repoID, commit := fixture(t)
 			batchDeleteFiles(t, c, repoID, "/folder/sub", []string{"report.txt"})
 			uploadTestFile(t, c, repoID, "/folder/sub", "report.txt", "newer")
-			route.restore(t, repoID, commit, "/folder/sub/report.txt")
+			restore(t, repoID, commit, "/folder/sub/report.txt")
 			expect(t, repoID, map[string]string{"/folder/sub": "report (1).txt report.txt"},
 				map[string]string{"/folder/sub/report.txt": "newer", "/folder/sub/report (1).txt": "deleted"})
 		})
@@ -232,7 +241,7 @@ func TestTrashRestoreUsesTheOriginalFolder(t *testing.T) {
 			repoID, commit := fixture(t)
 			uploadTestFile(t, c, repoID, "/", "report.txt", "root report")
 			batchDeleteFiles(t, c, repoID, "/folder", []string{"sub"})
-			route.restore(t, repoID, commit, "/folder/sub/report.txt")
+			restore(t, repoID, commit, "/folder/sub/report.txt")
 			expect(t, repoID, map[string]string{"/": "folder/ keep.txt report (1).txt report.txt", "/folder": ""},
 				map[string]string{"/report.txt": "root report", "/report (1).txt": "deleted"})
 		})
@@ -240,9 +249,44 @@ func TestTrashRestoreUsesTheOriginalFolder(t *testing.T) {
 			repoID, commit := fixture(t)
 			batchDeleteFiles(t, c, repoID, "/folder", []string{"sub"})
 			uploadTestFile(t, c, repoID, "/folder", "sub", "a file")
-			route.restore(t, repoID, commit, "/folder/sub/report.txt")
+			restore(t, repoID, commit, "/folder/sub/report.txt")
 			expect(t, repoID, map[string]string{"/": "folder/ keep.txt report.txt", "/folder": "sub"},
 				map[string]string{"/folder/sub": "a file", "/report.txt": "deleted"})
 		})
+		t.Run(route.name+"/same content is back", func(t *testing.T) {
+			repoID, commit := fixture(t)
+			batchDeleteFiles(t, c, repoID, "/folder/sub", []string{"report.txt"})
+			uploadTestFile(t, c, repoID, "/folder/sub", "report.txt", "deleted")
+			head := libraryHeadCommit(t, tenant.orgID, repoID)
+			restore(t, repoID, commit, "/folder/sub/report.txt")
+			if after := libraryHeadCommit(t, tenant.orgID, repoID); after != head {
+				t.Errorf("restoring over the same content changed the library: HEAD %s -> %s", head, after)
+			}
+		})
+		// A folder object that has not reached this region yet must not read as empty:
+		// the restore would publish the folder without its current content.
+		for _, dir := range []string{"/", "/folder", "/folder/sub"} {
+			t.Run(route.name+"/unreadable "+dir, func(t *testing.T) {
+				repoID, commit := fixture(t)
+				batchDeleteFiles(t, c, repoID, "/folder/sub", []string{"report.txt"})
+				uploadTestFile(t, c, repoID, "/folder/sub", "current.txt", "current")
+				database := shareProjectionDBForTest(t)
+				helper := v2.NewFSHelper(database)
+				current, err := helper.TraverseToPath(repoID, dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := database.Session().Query(`DELETE FROM fs_objects WHERE library_id = ? AND fs_id = ?`, repoID, current.TargetFSID).Exec(); err != nil {
+					t.Fatal(err)
+				}
+				head := libraryHeadCommit(t, tenant.orgID, repoID)
+				if route.send(t, repoID, commit, "/folder/sub/report.txt") {
+					t.Error("the restore succeeded without reading the current folder")
+				}
+				if after := libraryHeadCommit(t, tenant.orgID, repoID); after != head {
+					t.Errorf("a failed restore changed the library: HEAD %s -> %s", head, after)
+				}
+			})
+		}
 	}
 }

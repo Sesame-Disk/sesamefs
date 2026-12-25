@@ -310,11 +310,18 @@ func (h *FSHelper) TraverseToPath(repoID, targetPath string) (*PathTraverseResul
 // TraverseToPathFromRoot traverses from a specific root FS ID to the specified path
 // This is useful for traversing historical commits where the root differs from HEAD
 func (h *FSHelper) TraverseToPathFromRoot(repoID, rootFSID, targetPath string) (*PathTraverseResult, error) {
+	return traversePath(repoID, rootFSID, targetPath, h.GetDirectoryEntries)
+}
+
+// directoryReader lists the entries of a directory fs_object.
+type directoryReader func(repoID, fsID string) ([]FSEntry, error)
+
+func traversePath(repoID, rootFSID, targetPath string, readDir directoryReader) (*PathTraverseResult, error) {
 	targetPath = normalizePath(targetPath)
 
 	// Handle root path
 	if targetPath == "/" {
-		entries, err := h.GetDirectoryEntries(repoID, rootFSID)
+		entries, err := readDir(repoID, rootFSID)
 		if err != nil {
 			return nil, err
 		}
@@ -344,7 +351,7 @@ func (h *FSHelper) TraverseToPathFromRoot(repoID, rootFSID, targetPath string) (
 			continue
 		}
 
-		entries, err := h.GetDirectoryEntries(repoID, currentFSID)
+		entries, err := readDir(repoID, currentFSID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get directory %s: %w", currentPath, err)
 		}
@@ -374,7 +381,7 @@ func (h *FSHelper) TraverseToPathFromRoot(repoID, rootFSID, targetPath string) (
 	}
 
 	// Get parent directory entries
-	entries, err := h.GetDirectoryEntries(repoID, currentFSID)
+	entries, err := readDir(repoID, currentFSID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get parent directory: %w", err)
 	}
@@ -417,6 +424,10 @@ var (
 // to. result must come from traversing to dirPath. Reading a file as a folder gives
 // an empty list, not an error, so every route that adds entries must use this.
 func (h *FSHelper) destinationFolderEntries(repoID, dirPath string, result *PathTraverseResult) ([]FSEntry, error) {
+	return listDestinationFolder(repoID, dirPath, result, h.GetDirectoryEntries)
+}
+
+func listDestinationFolder(repoID, dirPath string, result *PathTraverseResult, readDir directoryReader) ([]FSEntry, error) {
 	if dirPath == "/" {
 		return result.Entries, nil
 	}
@@ -426,34 +437,47 @@ func (h *FSHelper) destinationFolderEntries(repoID, dirPath string, result *Path
 	if !isDirectoryEntry(result.TargetEntry) {
 		return nil, errDestinationIsFile
 	}
-	entries, err := h.GetDirectoryEntries(repoID, result.TargetFSID)
+	entries, err := readDir(repoID, result.TargetFSID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read destination directory: %w", err)
 	}
 	return entries, nil
 }
 
-// trashRestoreTarget is where a trash restore writes, read from one HEAD snapshot.
-type trashRestoreTarget struct {
-	dir      string
-	result   *PathTraverseResult
-	snapshot *LibraryHeadSnapshot
-	entries  []FSEntry
+// emptyDirectoryFSID is what desktop clients use for an empty directory. It is never
+// stored as an fs_object.
+const emptyDirectoryFSID = "0000000000000000000000000000000000000000"
+
+// readDirectoryStrict fails when a directory object is not visible in any region.
+// GetDirectoryEntries reads it as empty, and publishing over that would drop content.
+func (h *FSHelper) readDirectoryStrict(repoID, fsID string) ([]FSEntry, error) {
+	if fsID == emptyDirectoryFSID {
+		return nil, nil
+	}
+	return h.readRetainedHistoricalDirectory(repoID, fsID)
 }
 
-// trashRestoreTargetAtHead finds the item's original folder, or the library root
-// when that folder no longer exists or is now a file.
-func (h *FSHelper) trashRestoreTargetAtHead(repoID, originalDir string) (*trashRestoreTarget, error) {
+// trashRestoreTarget is the folder a trash restore writes to, in one HEAD snapshot.
+type trashRestoreTarget struct {
+	dir     string
+	result  *PathTraverseResult
+	entries []FSEntry
+}
+
+// findTrashRestoreTarget finds the item's original folder, or the library root when
+// that folder no longer exists or is now a file. Both are read from the same root, so
+// the HEAD update detects a folder that comes back in the meantime.
+func findTrashRestoreTarget(repoID, rootFSID, originalDir string, readDir directoryReader) (*trashRestoreTarget, error) {
 	target := &trashRestoreTarget{dir: originalDir}
 	var err error
-	target.result, target.snapshot, err = h.TraverseToPathAtHead(repoID, originalDir)
+	target.result, err = traversePath(repoID, rootFSID, originalDir, readDir)
 	if err == nil {
-		target.entries, err = h.destinationFolderEntries(repoID, originalDir, target.result)
+		target.entries, err = listDestinationFolder(repoID, originalDir, target.result, readDir)
 	}
 	gone := errors.Is(err, errDirectoryNotFound) || errors.Is(err, errNotADirectory) ||
 		errors.Is(err, errParentDirectoryNotFound) || errors.Is(err, errDestinationIsFile)
 	if gone && originalDir != "/" {
-		return h.trashRestoreTargetAtHead(repoID, "/")
+		return findTrashRestoreTarget(repoID, rootFSID, "/", readDir)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to traverse library: %w", err)
@@ -461,20 +485,22 @@ func (h *FSHelper) trashRestoreTargetAtHead(repoID, originalDir string) (*trashR
 	return target, nil
 }
 
-// place adds the restored entry. An item that took its name meanwhile is kept and
-// the restored one is renamed; only an entry with the same content is replaced.
-func (t *trashRestoreTarget) place(entry FSEntry) (entries []FSEntry, placed FSEntry, replaced *FSEntry) {
-	entries = t.entries
-	if existing := FindEntryInList(entries, entry.Name); existing != nil {
-		if existing.ID == entry.ID {
-			same := *existing
-			replaced = &same
-			entries = RemoveEntryFromList(entries, entry.Name)
-		} else {
-			entry.Name = GenerateUniqueName(entries, entry.Name)
+// add returns the folder's entries with the restored one and the name it got. An item
+// that took its name meanwhile is kept and the restored one is renamed. If that item
+// has the same content, there is nothing to restore and restored is false.
+func (t *trashRestoreTarget) add(entry FSEntry) (entries []FSEntry, placed FSEntry, restored bool) {
+	if existing := FindEntryInList(t.entries, entry.Name); existing != nil {
+		if existing.ID == entry.ID && isDirectoryEntry(existing) == isDirectoryEntry(&entry) {
+			return nil, *existing, false
 		}
+		entry.Name = GenerateUniqueName(t.entries, entry.Name)
 	}
-	return AddEntryToList(entries, entry), entry, replaced
+	return AddEntryToList(t.entries, entry), entry, true
+}
+
+// rebuildTrashRestoreToRoot writes the new version of the folder up to a new library root.
+func (h *FSHelper) rebuildTrashRestoreToRoot(repoID string, t *trashRestoreTarget, newDirFSID string) (string, error) {
+	return rebuildDirectoryToRootWithHooks(repoID, t.result, t.dir, newDirFSID, h.readDirectoryStrict, h.CreateDirectoryFSObject)
 }
 
 // TraverseToParent traverses to the parent of the given path
