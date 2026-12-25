@@ -13087,7 +13087,7 @@ and repo-token limits apply. Unknown libraries get the same `403`.
 
 ### ISSUE-GROUP-ADMIN-GRANTS-OWNER-ROLE-01: A group admin can add a member as owner
 
-**Status**: 🔴 Open — found 2026-12-24 in the #347 audit; reproduced; pre-existing
+**Status**: ✅ Resolved 2026-12-24 in PR #350 — found in the #347 audit; reproduced; pre-existing
 **Severity**: High (P1 — a group admin grants more authority than they have)
 **Affected**: `GroupHandler.AddGroupMember` (`internal/api/v2/groups.go`)
 
@@ -13095,11 +13095,12 @@ The route stores the `role` in the request without checking it. A group admin ca
 another user as `owner`, who can then transfer or delete the group. Changing the role of
 an existing member is reserved to the owner.
 
-**Fix direction:** accept only `member` and `admin`, and `admin` only from the owner.
+**Resolution:** the route accepts only `member` and `admin`, and `admin` only from
+the owner. `TestGroupMembershipAuthority` failed before and passes after.
 
 ### ISSUE-GROUP-MEMBERS-LIST-NO-AUTHORITY-01: Group members can be listed from outside the group
 
-**Status**: 🔴 Open — found 2026-12-24 in the #347 audit; reproduced; pre-existing
+**Status**: ✅ Resolved 2026-12-24 in PR #350 — found in the #347 audit; reproduced; pre-existing
 **Severity**: Medium (P2 — metadata disclosure across organizations)
 **Affected**: `GroupHandler.ListGroupMembers` (`internal/api/v2/groups.go`)
 
@@ -13107,12 +13108,14 @@ The route checks neither the caller's membership nor the group's organization. W
 group's ID, a user of another organization gets its members' IDs, roles and dates, with
 empty names and emails. A user of the same organization gets those too (read in the code).
 
-**Fix direction:** require membership, or organization administration, and look the group
-up in the caller's organization.
+**Resolution:** only members can list; others get `403`, and `404` for a group of
+another organization. Administrators keep their own route. Every role check in these
+routes now looks the group up in the caller's organization first.
+`TestGroupMembershipAuthority` failed before and passes after.
 
 ### ISSUE-GROUP-MEMBER-OTHER-ORG-01: Users of another organization can be added to a group
 
-**Status**: 🔴 Open — found 2026-12-24 in the #347 audit; reproduced for adding one member; pre-existing
+**Status**: ✅ Resolved 2026-12-24 in PR #350 — found in the #347 audit; reproduced for adding one member; pre-existing
 **Severity**: Medium (P2 — confirms that an account exists, and leaves a wrong member; no library access was obtained)
 **Affected**: `AddGroupMember`, `BulkAddGroupMembers`, `ImportGroupMembersViaFile` and the transfer in `UpdateGroup` (`internal/api/v2/groups.go`)
 
@@ -13120,12 +13123,14 @@ They look the email up across all organizations. The added user appears in the g
 does not see it and could not open its libraries. A transfer would leave the group
 with an owner who cannot manage it (read in the code).
 
-**Fix direction:** resolve the email within the caller's organization, and answer as for
-an unknown user otherwise.
+**Resolution:** the email must belong to the caller's organization; otherwise the
+answer is the one for an unknown user. A member that the defect left behind has no
+authority, and the owner or an admin can remove them.
+`TestGroupMembershipAuthority` failed before and passes after.
 
 ### ISSUE-GROUP-ROLE-CHANGE-UNCHECKED-01: Changing a role can add a member or remove the last owner
 
-**Status**: 🔴 Open — found 2026-12-24 in the #347 audit; reproduced; pre-existing
+**Status**: ✅ Resolved 2026-12-24 in PR #350 — found in the #347 audit; reproduced; pre-existing
 **Severity**: Medium (P2 — a group can be left without an owner)
 **Affected**: `GroupHandler.SetGroupAdmin` (`internal/api/v2/groups.go`)
 
@@ -13133,8 +13138,23 @@ Only the owner can call it, but it does not read the target's current role. A us
 not a member becomes one, without a joining date. The owner can also change their own
 role and become a plain member, and then nobody can transfer or delete the group from it.
 
-**Fix direction:** answer `404` for a non-member and refuse to change the owner's role;
-ownership changes only through a transfer.
+**Resolution:** the group, organization-admin and system-admin routes had the
+defect. They now answer `404` for a non-member, `403` for the owner and `400` for an
+invalid body, which used to demote. The two administration routes also refuse to add an
+existing member again, which reset the owner to member, and to remove the owner.
+In the web UI, choosing "Member" for an admin sent `is_admin: true`; it now sends `false`.
+`TestGroupMembershipAuthority` and `group-member-role.test.js` failed before and pass after.
+
+### ISSUE-GROUP-DETAIL-NO-MEMBERSHIP-01: Group details can be read without being a member
+
+**Status**: 🔴 Open — found 2026-12-24 while preparing #350; reproduced; pre-existing
+**Severity**: Low (P3 — metadata within one organization)
+**Affected**: `GroupHandler.GetGroup` (`internal/api/v2/groups.go`)
+
+With the group's ID, any user of the same organization gets its name, member count and
+the emails of its owner and admins. Groups of other organizations answer `404`.
+
+**Fix direction:** require membership, as the member list does.
 
 ### ISSUE-APIKEY-LEAVE-SHARE-REPO-SCOPE-01: LeaveShareRepo lacks API key scope ceiling
 

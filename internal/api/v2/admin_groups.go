@@ -2,6 +2,7 @@ package v2
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"sort"
@@ -579,9 +580,12 @@ func (h *AdminHandler) AdminAddGroupMember(c *gin.Context) {
 			continue
 		}
 
-		now := time.Now()
-
-		if err := upsertGroupMember(h.db, orgID, groupID, memberID, groupName, "member", now); err != nil {
+		err = addNewGroupMember(h.db, orgID, groupID, memberID, groupName, groupRoleMember)
+		if errors.Is(err, errAlreadyGroupMember) {
+			failed = append(failed, failedItem{Email: email, ErrorMsg: err.Error()})
+			continue
+		}
+		if err != nil {
 			failed = append(failed, failedItem{Email: email, ErrorMsg: "failed to add member"})
 			continue
 		}
@@ -643,7 +647,12 @@ func (h *AdminHandler) AdminRemoveGroupMember(c *gin.Context) {
 		return
 	}
 
-	if err := deleteGroupMember(h.db, orgID, groupID, memberID); err != nil {
+	err = removeNonOwnerGroupMember(h.db, orgID, groupID, memberID)
+	if errors.Is(err, errGroupOwnerFixed) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "cannot remove group owner"})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to remove group member"})
 		return
 	}

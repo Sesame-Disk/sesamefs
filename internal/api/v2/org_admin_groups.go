@@ -467,9 +467,12 @@ func (h *OrgAdminHandler) AddOrgGroupMember(c *gin.Context) {
 		return
 	}
 
-	now := time.Now()
-
-	if err := upsertGroupMember(h.db, targetOrgID, groupID, memberID, groupName, "member", now); err != nil {
+	err = addNewGroupMember(h.db, targetOrgID, groupID, memberID, groupName, groupRoleMember)
+	if errors.Is(err, errAlreadyGroupMember) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to add group member"})
 		return
 	}
@@ -503,7 +506,12 @@ func (h *OrgAdminHandler) DeleteOrgGroupMember(c *gin.Context) {
 		return
 	}
 
-	if err := deleteGroupMember(h.db, targetOrgID, groupID, memberID); err != nil {
+	err = removeNonOwnerGroupMember(h.db, targetOrgID, groupID, memberID)
+	if errors.Is(err, errGroupOwnerFixed) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "cannot remove group owner"})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete group member"})
 		return
 	}
@@ -529,7 +537,14 @@ func (h *OrgAdminHandler) UpdateOrgGroupMember(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-	isAdmin := req.IsAdmin
+
+	// Verify group exists
+	if err := h.db.Session().Query(`
+		SELECT name FROM groups WHERE org_id = ? AND group_id = ?
+	`, targetOrgID, groupID).Scan(new(string)); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "group not found"})
+		return
+	}
 
 	// Resolve user
 	memberID, err := h.lookupOrgUserByEmail(targetOrgID, email)
@@ -538,17 +553,7 @@ func (h *OrgAdminHandler) UpdateOrgGroupMember(c *gin.Context) {
 		return
 	}
 
-	newRole := "member"
-	if isAdmin {
-		newRole = "admin"
-	}
-
-	// Update lookup table
-	var groupName string
-	h.db.Session().Query(`SELECT name FROM groups WHERE org_id = ? AND group_id = ?`,
-		targetOrgID, groupID).Scan(&groupName)
-	if err := upsertGroupMember(h.db, targetOrgID, groupID, memberID, groupName, newRole, time.Now()); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update group member"})
+	if _, err := changeGroupMemberRole(h.db, targetOrgID, groupID, memberID, req.IsAdmin); respondGroupRoleChangeError(c, err) {
 		return
 	}
 

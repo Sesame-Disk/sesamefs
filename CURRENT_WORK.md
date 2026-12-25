@@ -19,7 +19,13 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: group, trash and restore-job limits (2026-12-24, PR #347)
+## In review: group membership authority (2026-12-24, PR #350)
+
+Only the owner can add a group admin or change roles, only members can list members,
+groups accept only users of their organization, and a group keeps its owner until it is
+transferred. Follow-up to the #347 audit. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous merged slice: group, trash and restore-job limits (2026-12-24, PR #347)
 
 Group library delete is limited to the library owner; group changes require a
 `read-write` key, another user's trash an `admin` key, and restore jobs library access.

@@ -485,19 +485,14 @@ func (h *GroupHandler) UpdateGroup(c *gin.Context) {
 	// Transfer ownership
 	if req.Owner != "" {
 		// Only the current owner can transfer
-		var callerRole string
-		if err := h.db.Session().Query(`
-			SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-		`, groupUUID.String(), userID).Scan(&callerRole); err != nil || callerRole != "owner" {
+		if _, callerRole, err := callerGroupRole(h.db, orgUUID.String(), groupUUID.String(), userID); err != nil || callerRole != groupRoleOwner {
 			c.JSON(http.StatusForbidden, gin.H{"error": "only group owner can transfer the group"})
 			return
 		}
 
 		// Resolve new owner by email
-		var newOwnerID string
-		if err := h.db.Session().Query(`
-			SELECT user_id FROM users_by_email WHERE email = ?
-		`, req.Owner).Scan(&newOwnerID); err != nil {
+		newOwnerID, err := orgUserIDByEmail(h.db, orgUUID.String(), req.Owner)
+		if err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 			return
 		}
@@ -547,10 +542,7 @@ func (h *GroupHandler) UpdateGroup(c *gin.Context) {
 
 	// Rename group
 	// Verify user is owner or admin
-	var role string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userID).Scan(&role); err != nil || (role != "owner" && role != "admin") {
+	if _, role, err := callerGroupRole(h.db, orgUUID.String(), groupUUID.String(), userID); err != nil || !canManageGroup(role) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
 		return
 	}
@@ -585,18 +577,11 @@ func (h *GroupHandler) DeleteGroup(c *gin.Context) {
 	userUUID, _ := uuid.Parse(userID)
 
 	// Verify user is owner
-	var role string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userUUID.String()).Scan(&role); err != nil || role != "owner" {
+	groupName, role, err := callerGroupRole(h.db, orgUUID.String(), groupUUID.String(), userUUID.String())
+	if err != nil || role != groupRoleOwner {
 		c.JSON(http.StatusForbidden, gin.H{"error": "only group owner can delete the group"})
 		return
 	}
-
-	// Get group name before deletion (for audit log)
-	var groupName string
-	h.db.Session().Query(`SELECT name FROM groups WHERE org_id = ? AND group_id = ?`,
-		orgUUID.String(), groupUUID.String()).Scan(&groupName)
 
 	deleteState, err := loadGroupDeleteState(h.db, orgUUID.String(), groupUUID.String())
 	if err != nil {
@@ -643,6 +628,18 @@ func (h *GroupHandler) ListGroupMembers(c *gin.Context) {
 	// Check if database is available
 	if h.db == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "database not available"})
+		return
+	}
+
+	if _, _, err := callerGroupRole(h.db, orgID, groupUUID.String(), c.GetString("user_id")); err != nil {
+		switch {
+		case errors.Is(err, gocql.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "group not found"})
+		case errors.Is(err, errNotGroupMember):
+			c.JSON(http.StatusForbidden, gin.H{"error": "not a member of this group"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list members"})
+		}
 		return
 	}
 
@@ -702,7 +699,11 @@ func (h *GroupHandler) AddGroupMember(c *gin.Context) {
 
 	// Default role
 	if req.Role == "" {
-		req.Role = "member"
+		req.Role = groupRoleMember
+	}
+	if req.Role != groupRoleMember && req.Role != groupRoleAdmin {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "role must be member or admin"})
+		return
 	}
 
 	groupUUID, err := uuid.Parse(groupID)
@@ -720,39 +721,29 @@ func (h *GroupHandler) AddGroupMember(c *gin.Context) {
 	orgUUID, _ := uuid.Parse(orgID)
 
 	// Verify user is owner or admin
-	var role string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userID).Scan(&role); err != nil || (role != "owner" && role != "admin") {
+	groupName, role, err := callerGroupRole(h.db, orgUUID.String(), groupUUID.String(), userID)
+	if err != nil || !canManageGroup(role) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
+		return
+	}
+	if req.Role == groupRoleAdmin && role != groupRoleOwner {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only group owner can add an admin"})
 		return
 	}
 
 	// Get user ID by email
-	var newMemberID string
-	if err := h.db.Session().Query(`
-		SELECT user_id FROM users_by_email WHERE email = ?
-	`, req.Email).Scan(&newMemberID); err != nil {
+	newMemberID, err := orgUserIDByEmail(h.db, orgUUID.String(), req.Email)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
 
-	// Check if user is already a member of this group
-	var existingRole string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), newMemberID).Scan(&existingRole); err == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "User is already a member of this group."})
+	err = addNewGroupMember(h.db, orgUUID.String(), groupUUID.String(), newMemberID, groupName, req.Role)
+	if errors.Is(err, errAlreadyGroupMember) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
-	now := time.Now()
-
-	// Get group name
-	var groupName string
-	h.db.Session().Query(`SELECT name FROM groups WHERE org_id = ? AND group_id = ?`, orgUUID.String(), groupUUID.String()).Scan(&groupName)
-
-	if err := upsertGroupMember(h.db, orgUUID.String(), groupUUID.String(), newMemberID, groupName, req.Role, now); err != nil {
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to add member"})
 		return
 	}
@@ -783,7 +774,15 @@ func (h *GroupHandler) RemoveGroupMember(c *gin.Context) {
 	orgUUID, _ := uuid.Parse(orgID)
 	userUUID, _ := uuid.Parse(userID)
 
-	// Resolve the target member's ID first so we can check for self-removal
+	// Get caller's role in the group
+	_, role, err := callerGroupRole(h.db, orgUUID.String(), groupUUID.String(), userUUID.String())
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
+		return
+	}
+
+	// Looked up across organizations, so that a member left over from another
+	// one can still be removed.
 	var memberID string
 	if err := h.db.Session().Query(`
 		SELECT user_id FROM users_by_email WHERE email = ?
@@ -793,16 +792,6 @@ func (h *GroupHandler) RemoveGroupMember(c *gin.Context) {
 	}
 
 	isSelf := memberID == userUUID.String()
-
-	// Get caller's role in the group
-	var role string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userUUID.String()).Scan(&role); err != nil {
-		// Caller is not a member of this group
-		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
-		return
-	}
 
 	// Regular members may only remove themselves; owner/admin can remove others
 	if !isSelf && role != "owner" && role != "admin" {
@@ -852,10 +841,7 @@ func (h *GroupHandler) ListGroupLibraries(c *gin.Context) {
 	}
 
 	// Verify caller is a member of the group
-	var role string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userID).Scan(&role); err != nil {
+	if _, _, err := callerGroupRole(h.db, orgID, groupUUID.String(), userID); err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"error": "not a member of this group"})
 		return
 	}
@@ -928,18 +914,11 @@ func (h *GroupHandler) CreateGroupOwnedLibrary(c *gin.Context) {
 	}
 
 	// Verify caller is an owner or admin of the group
-	var role string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userID).Scan(&role); err != nil || (role != "owner" && role != "admin") {
+	groupName, role, err := callerGroupRole(h.db, orgID, groupUUID.String(), userID)
+	if err != nil || !canManageGroup(role) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
 		return
 	}
-
-	// Resolve group name
-	var groupName string
-	h.db.Session().Query(`SELECT name FROM groups WHERE org_id = ? AND group_id = ?`,
-		orgID, groupUUID.String()).Scan(&groupName)
 
 	// ENFORCEMENT CHECK: feature flag + numeric limit
 	if h.config != nil {
@@ -1144,10 +1123,8 @@ func (h *GroupHandler) BulkAddGroupMembers(c *gin.Context) {
 	}
 
 	// Verify caller is an owner or admin of the group
-	var role string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userID).Scan(&role); err != nil || (role != "owner" && role != "admin") {
+	groupName, role, err := callerGroupRole(h.db, orgID, groupUUID.String(), userID)
+	if err != nil || !canManageGroup(role) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
 		return
 	}
@@ -1160,11 +1137,6 @@ func (h *GroupHandler) BulkAddGroupMembers(c *gin.Context) {
 		return
 	}
 	emailsRaw := strings.Join(bulkMembersReq.Emails, ",")
-
-	// Get group name once for lookup inserts
-	var groupName string
-	h.db.Session().Query(`SELECT name FROM groups WHERE org_id = ? AND group_id = ?`,
-		orgID, groupUUID.String()).Scan(&groupName)
 
 	type failedItem struct {
 		Email    string `json:"email"`
@@ -1199,10 +1171,8 @@ func (h *GroupHandler) BulkAddGroupMembers(c *gin.Context) {
 			continue
 		}
 
-		var memberID string
-		if err := h.db.Session().Query(`
-			SELECT user_id FROM users_by_email WHERE email = ?
-		`, email).Scan(&memberID); err != nil {
+		memberID, err := orgUserIDByEmail(h.db, orgID, email)
+		if err != nil {
 			failed = append(failed, failedItem{Email: email, ErrorMsg: "user not found"})
 			continue
 		}
@@ -1275,10 +1245,8 @@ func (h *GroupHandler) ImportGroupMembersViaFile(c *gin.Context) {
 	}
 
 	// Verify caller is an owner or admin of the group
-	var callerRole string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), userID).Scan(&callerRole); err != nil || (callerRole != "owner" && callerRole != "admin") {
+	groupName, role, err := callerGroupRole(h.db, orgID, groupUUID.String(), userID)
+	if err != nil || !canManageGroup(role) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
 		return
 	}
@@ -1292,10 +1260,6 @@ func (h *GroupHandler) ImportGroupMembersViaFile(c *gin.Context) {
 
 	var buf strings.Builder
 	io.Copy(&buf, file) //nolint:errcheck
-
-	var groupName string
-	h.db.Session().Query(`SELECT name FROM groups WHERE org_id = ? AND group_id = ?`,
-		orgID, groupUUID.String()).Scan(&groupName)
 
 	type failedItem struct {
 		Email    string `json:"email"`
@@ -1334,10 +1298,8 @@ func (h *GroupHandler) ImportGroupMembersViaFile(c *gin.Context) {
 			continue
 		}
 
-		var memberID string
-		if err := h.db.Session().Query(`
-			SELECT user_id FROM users_by_email WHERE email = ?
-		`, email).Scan(&memberID); err != nil {
+		memberID, err := orgUserIDByEmail(h.db, orgID, email)
+		if err != nil {
 			failed = append(failed, failedItem{Email: email, ErrorMsg: "user not found"})
 			continue
 		}
@@ -1381,7 +1343,7 @@ func (h *GroupHandler) ImportGroupMembersViaFile(c *gin.Context) {
 
 // SetGroupAdmin promotes or demotes a group member to/from admin role.
 // PUT /api/v2.1/groups/:group_id/members/:user_email/
-// Body (JSON): { "is_admin": "True" | "False" }
+// Body (JSON): { "is_admin": true | false }
 func (h *GroupHandler) SetGroupAdmin(c *gin.Context) {
 	groupID := c.Param("group_id")
 	userEmail := c.Param("user_email")
@@ -1400,19 +1362,14 @@ func (h *GroupHandler) SetGroupAdmin(c *gin.Context) {
 	}
 
 	// Verify caller is owner
-	var callerRole string
-	if err := h.db.Session().Query(`
-		SELECT role FROM group_members WHERE group_id = ? AND user_id = ?
-	`, groupUUID.String(), callerID).Scan(&callerRole); err != nil || callerRole != "owner" {
+	if _, callerRole, err := callerGroupRole(h.db, orgID, groupUUID.String(), callerID); err != nil || callerRole != groupRoleOwner {
 		c.JSON(http.StatusForbidden, gin.H{"error": "only group owner can change member roles"})
 		return
 	}
 
 	// Resolve target member by email
-	var memberID string
-	if err := h.db.Session().Query(`
-		SELECT user_id FROM users_by_email WHERE email = ?
-	`, userEmail).Scan(&memberID); err != nil {
+	memberID, err := orgUserIDByEmail(h.db, orgID, userEmail)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
@@ -1421,21 +1378,13 @@ func (h *GroupHandler) SetGroupAdmin(c *gin.Context) {
 	var req struct {
 		IsAdmin bool `json:"is_admin"`
 	}
-	c.ShouldBindJSON(&req) //nolint:errcheck
-	newRole := "member"
-	if req.IsAdmin {
-		newRole = "admin"
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
 	}
 
-	batch := h.db.Session().Batch(gocql.LoggedBatch)
-	batch.Query(`
-		UPDATE group_members SET role = ? WHERE group_id = ? AND user_id = ?
-	`, newRole, groupUUID.String(), memberID)
-	batch.Query(`
-		UPDATE groups_by_member SET role = ? WHERE org_id = ? AND user_id = ? AND group_id = ?
-	`, newRole, orgID, memberID, groupUUID.String())
-	if err := batch.Exec(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update member role"})
+	newRole, err := changeGroupMemberRole(h.db, orgID, groupUUID.String(), memberID, req.IsAdmin)
+	if respondGroupRoleChangeError(c, err) {
 		return
 	}
 
