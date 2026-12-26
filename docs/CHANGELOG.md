@@ -15,7 +15,9 @@ published it without its current content. The reader now looks in the other regi
 fails; creating, uploading, copying, moving, renaming, deleting, reverting and restoring
 answer `503` if they have published nothing. A batch that stops halfway lists what it
 completed, and a move between libraries that could not remove the original says so. Empty
-folders and files from desktop clients can be restored and copied to another library. Closes
+folders and files from desktop clients can be restored and copied to another library, and
+used there; empty files are counted when copied and deleted. A library emptied from a desktop
+client accepts web uploads again. Closes
 `ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01` and `ISSUE-DESKTOP-EMPTY-ITEM-RESTORE-01`.
 
 ## 2026-12-25 — Refuse a file as a destination folder; restore to the original folder (PR #351)

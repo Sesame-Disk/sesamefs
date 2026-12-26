@@ -272,8 +272,8 @@ func (h *FSHelper) TraverseToPathFromSnapshot(repoID string, snapshot *LibraryHe
 // is unknown. It is retryable: the row may not have reached this region yet.
 var errDirectoryUnavailable = errors.New("folder is temporarily unavailable; retry")
 
-// emptyFSID is what desktop clients use for an empty directory or file. It is never
-// stored as an fs_object.
+// emptyFSID is what desktop clients use for an empty directory or file. They never upload
+// an fs_object for it, and a row with this ID may exist without a type or content.
 const emptyFSID = "0000000000000000000000000000000000000000"
 
 // GetDirectoryEntries lists a directory fs_object. A missing row is an error, never an
@@ -1737,6 +1737,10 @@ func (h *FSHelper) collectDirStats(repoID, fsID string) (blockIDs []string, tota
 	}
 
 	for _, entry := range entries {
+		if entry.ID == emptyFSID && !isDirectoryEntry(&entry) {
+			fileCount++
+			continue
+		}
 		childBlocks, childSize, childCount, err := h.collectDirStats(repoID, entry.ID)
 		if err != nil {
 			continue

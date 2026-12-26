@@ -16,6 +16,7 @@ import (
 
 	v2 "github.com/Sesame-Disk/sesamefs/internal/api/v2"
 	"github.com/Sesame-Disk/sesamefs/internal/config"
+	"github.com/Sesame-Disk/sesamefs/internal/traffic"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -207,22 +208,38 @@ func TestWritesRefuseAnUnreadableFolder(t *testing.T) {
 func TestWritesAcceptTheEmptyRootOfDesktopClients(t *testing.T) {
 	tenant := provisionIsolatedTenant(t, "empty-desktop-root")
 	c := tenant.client
-	repoID := createContentFixture(t, c, fmt.Sprintf("inttest-empty-root-%d", time.Now().UnixNano()))
-	session := shareProjectionDBForTest(t).Session()
-	head := libraryHeadCommit(t, tenant.orgID, repoID)
-	empty := fmt.Sprintf("%040x", uuid.New().ID())
-	if err := session.Query(`INSERT INTO commits (library_id, commit_id, parent_id, root_fs_id, creator_id, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		repoID, empty, head, fmt.Sprintf("%040d", 0), tenant.userID, "all files deleted", time.Now()).Exec(); err != nil {
-		t.Fatal(err)
-	}
-	applied, err := session.Query(`UPDATE libraries SET head_commit_id = ? WHERE org_id = ? AND library_id = ? IF head_commit_id = ?`,
-		empty, tenant.orgID, repoID, head).MapScanCAS(map[string]interface{}{})
-	if err != nil || !applied {
-		t.Fatalf("publish the empty root: applied=%v err=%v", applied, err)
-	}
-	assertStatus(t, "create folder", c.PostJSON(t, "/api2/repos/"+repoID+"/dir/?p=/new", nil), http.StatusCreated)
-	if got := folderNames(t, c, repoID, "/"); got != "new/" {
-		t.Errorf("library root = %q, want %q", got, "new/")
+	for _, tc := range []struct {
+		name, want string
+		request    func(t *testing.T, repoID string)
+	}{
+		{"create folder", "new/", func(t *testing.T, repoID string) {
+			assertStatus(t, "create folder", c.PostJSON(t, "/api2/repos/"+repoID+"/dir/?p=/new", nil), http.StatusCreated)
+		}},
+		{"upload", "new.txt", func(t *testing.T, repoID string) {
+			if status, body := uploadFileThroughLinkStatus(t, c, getUploadLink(t, c, repoID, "/"), "new.txt", "/", "new"); status != http.StatusOK {
+				t.Errorf("upload: %d %s", status, body)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repoID := createContentFixture(t, c, fmt.Sprintf("inttest-empty-root-%d", time.Now().UnixNano()))
+			session := shareProjectionDBForTest(t).Session()
+			head := libraryHeadCommit(t, tenant.orgID, repoID)
+			empty := fmt.Sprintf("%040x", uuid.New().ID())
+			if err := session.Query(`INSERT INTO commits (library_id, commit_id, parent_id, root_fs_id, creator_id, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				repoID, empty, head, fmt.Sprintf("%040d", 0), tenant.userID, "all files deleted", time.Now()).Exec(); err != nil {
+				t.Fatal(err)
+			}
+			applied, err := session.Query(`UPDATE libraries SET head_commit_id = ? WHERE org_id = ? AND library_id = ? IF head_commit_id = ?`,
+				empty, tenant.orgID, repoID, head).MapScanCAS(map[string]interface{}{})
+			if err != nil || !applied {
+				t.Fatalf("publish the empty root: applied=%v err=%v", applied, err)
+			}
+			tc.request(t, repoID)
+			if got := folderNames(t, c, repoID, "/"); got != tc.want {
+				t.Errorf("library root = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -406,6 +423,9 @@ func TestEmptyItemsOfDesktopClientsCanBeRestoredAndCopied(t *testing.T) {
 	helper := v2.NewFSHelper(shareProjectionDBForTest(t))
 	id, now := fmt.Sprintf("%040d", 0), time.Now().Unix()
 	empty := []v2.FSEntry{{Name: "empty", ID: id, Mode: v2.ModeDir, MTime: now}, {Name: "empty.txt", ID: id, Mode: v2.ModeFile, MTime: now}}
+	storedFiles := func(repoID string) int64 {
+		return traffic.ReadStorageSnapshot(shareProjectionDBForTest(t), traffic.LibraryStorageScope(tenant.orgID, repoID)).FileCount
+	}
 	for _, item := range []string{"parent", "empty", "empty.txt"} {
 		newFixture := func(t *testing.T) string {
 			repoID := createContentFixture(t, c, fmt.Sprintf("inttest-empty-folder-%d", time.Now().UnixNano()))
@@ -466,10 +486,48 @@ func TestEmptyItemsOfDesktopClientsCanBeRestoredAndCopied(t *testing.T) {
 		}
 		t.Run("copy to another library "+item, func(t *testing.T) {
 			src, dst := newFixture(t), createContentFixture(t, c, fmt.Sprintf("inttest-empty-target-%d", time.Now().UnixNano()))
-			assertStatus(t, "copy", c.PostJSON(t, "/api/v2.1/repos/sync-batch-copy-item/", map[string]interface{}{
-				"src_repo_id": src, "src_parent_dir": "/", "src_dirents": []string{item}, "dst_repo_id": dst, "dst_parent_dir": "/",
-			}), http.StatusOK)
+			before, copied := storedFiles(dst), map[string]int64{"parent": 1, "empty.txt": 1}[item]
+			copyItem := func() {
+				t.Helper()
+				assertStatus(t, "copy", c.PostJSON(t, "/api/v2.1/repos/sync-batch-copy-item/", map[string]interface{}{
+					"src_repo_id": src, "src_parent_dir": "/", "src_dirents": []string{item}, "dst_repo_id": dst, "dst_parent_dir": "/",
+				}), http.StatusOK)
+			}
+			// The counters change after the answer to a delete.
+			waitForCount := func() {
+				t.Helper()
+				for deadline := time.Now().Add(10 * time.Second); storedFiles(dst) != before; time.Sleep(100 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("%d files counted after deleting the copy, want %d", storedFiles(dst), before)
+					}
+				}
+			}
+			copyItem()
 			check(t, dst)
+			if got := storedFiles(dst) - before; got != copied {
+				t.Errorf("the copy counted %d files, want %d", got, copied)
+			}
+			if item != "empty.txt" {
+				folder := map[string]string{"parent": "/parent/empty", "empty": "/empty"}[item]
+				if got := folderNames(t, c, dst, folder); got != "" {
+					t.Errorf("%s = %q, want an empty folder", folder, got)
+				}
+				resp := c.Get(t, "/api/v2.1/repos/"+dst+"/dir/?p="+folder)
+				assertStatus(t, "open "+folder, resp, http.StatusOK)
+				if status, body := uploadFileThroughLinkStatus(t, c, getUploadLink(t, c, dst, folder), "new.txt", folder, "new"); status != http.StatusOK {
+					t.Errorf("upload into %s: %d %s", folder, status, body)
+				}
+				if got := folderNames(t, c, dst, folder); got != "new.txt" {
+					t.Errorf("%s after the upload = %q", folder, got)
+				}
+			}
+			batchDeleteFiles(t, c, dst, "/", []string{item})
+			waitForCount()
+			if item == "empty.txt" {
+				copyItem()
+				assertStatus(t, "delete one", c.Delete(t, "/api/v2.1/repos/"+dst+"/file/?p=/empty.txt"), http.StatusOK)
+				waitForCount()
+			}
 		})
 	}
 }

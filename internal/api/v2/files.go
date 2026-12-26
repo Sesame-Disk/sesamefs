@@ -654,10 +654,12 @@ func (h *FileHandler) ListDirectory(c *gin.Context) {
 
 	// Get the target directory's entries
 	var entriesJSON string
-	err = h.db.Session().Query(`
-		SELECT dir_entries FROM fs_objects
-		WHERE library_id = ? AND fs_id = ?
-	`, repoID, currentFSID).Scan(&entriesJSON)
+	if currentFSID != emptyFSID {
+		err = h.db.Session().Query(`
+			SELECT dir_entries FROM fs_objects
+			WHERE library_id = ? AND fs_id = ?
+		`, repoID, currentFSID).Scan(&entriesJSON)
+	}
 	if err != nil {
 		log.Printf("ListDirectory: failed to get target fs_object %s: %v", currentFSID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "library data is unavailable"})
@@ -2670,9 +2672,7 @@ func (h *FileHandler) DeleteFile(c *gin.Context) {
 	clearLocksAfterDelete(h, repoID, filePath, userID)
 
 	// Decrement storage counters for the deleted file — fire-and-forget.
-	if fileSize := result.TargetEntry.Size; fileSize > 0 {
-		traffic.DecrementStorageCounters(h.db, orgID, userID, repoID, fileSize, 1)
-	}
+	traffic.DecrementStorageCounters(h.db, orgID, userID, repoID, result.TargetEntry.Size, 1)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success":   true,
@@ -4322,10 +4322,12 @@ func (h *FileHandler) ListDirectoryV21(c *gin.Context) {
 
 	// Get the target directory's entries
 	var entriesJSON string
-	err = h.db.Session().Query(`
-		SELECT dir_entries FROM fs_objects
-		WHERE library_id = ? AND fs_id = ?
-	`, repoID, currentFSID).Scan(&entriesJSON)
+	if currentFSID != emptyFSID {
+		err = h.db.Session().Query(`
+			SELECT dir_entries FROM fs_objects
+			WHERE library_id = ? AND fs_id = ?
+		`, repoID, currentFSID).Scan(&entriesJSON)
+	}
 	if err != nil {
 		log.Printf("ListDirectoryV21: failed to get target fs_object %s: %v", currentFSID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "library data is unavailable"})
@@ -5734,7 +5736,7 @@ func (h *FileHandler) BatchDeleteItems(c *gin.Context) {
 			}
 
 			// Update storage-quota counters for the deletion.
-			_, totalSize, fileCount, err := fsHelper.collectDirStats(req.RepoID, entry.ID)
+			totalSize, fileCount, err := fsEntryStats(fsHelper, req.RepoID, entry)
 			if err == nil && (totalSize > 0 || fileCount > 0) {
 				traffic.DecrementStorageCounters(h.db, orgID, userID, req.RepoID, totalSize, fileCount)
 			}

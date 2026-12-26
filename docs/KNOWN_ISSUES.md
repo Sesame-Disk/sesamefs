@@ -12855,10 +12855,43 @@ clients use for an empty library is still accepted.
 **Severity**: Medium (P2 — the operation failed for the whole parent folder; nothing was lost)
 **Affected**: trash restore, revert, and copy or move to another library (`internal/api/v2`)
 
-Desktop clients publish an empty folder or file with an all-zeros ID that is never stored
-as an `fs_object`. These routes looked for its row and failed, also for any folder that
-contained one. They now take that ID as empty.
-`TestEmptyItemsOfDesktopClientsCanBeRestoredAndCopied` failed before and passes after.
+Desktop clients publish an empty folder or file with an all-zeros ID and never upload an
+`fs_object` for it. These routes looked for its row and failed, also for any folder that
+contained one. They now take that ID as empty. Three defects with the same cause are also
+fixed:
+
+- An empty folder copied to another library could not be opened or receive an upload (`500`).
+  In the source library a partial row hid this: after a sync, `UPDATE fs_objects SET
+  obj_name, full_path` (`internal/api/sync.go`) creates it with no type.
+- An upload through `/seafhttp/upload-api/` to a library whose files were all deleted from a
+  desktop client answered `500`.
+- Empty files were not counted when their folder was copied, and deleting one, from any
+  client, did not lower the file counter. Bytes were not affected.
+
+`TestEmptyItemsOfDesktopClientsCanBeRestoredAndCopied` and
+`TestWritesAcceptTheEmptyRootOfDesktopClients` failed before and pass after.
+
+### ISSUE-DESKTOP-EMPTY-FILE-DOWNLOAD-01: Empty files from desktop clients cannot be downloaded from the web
+
+**Status**: 🔴 Open — found 2026-12-26 in the #352 audit; reproduced with a real `seaf-cli` client; pre-existing
+**Severity**: Medium (P2 — one empty file blocks the ZIP of its whole folder; no content is lost). Close before the pilot
+**Affected**: file download and ZIP in `internal/api/seafhttp.go`; to check: previews
+(`internal/api/v2/fileview.go`) and public links (`internal/api/v2/sharelink_view.go`)
+
+These readers look for the row of the all-zeros ID described above, which is missing or has no
+type. The download and the ZIP answer `503` with `Retry-After`, so a client retries for
+nothing. Sync is not affected. **Fix:** take that ID as a file with no blocks in every reader,
+and test each one with a file created by a desktop client.
+
+### ISSUE-WEB-ASYNC-COPY-MOVE-REASON-01: The web does not say why a copy or move to another library failed
+
+**Status**: 🔴 Open — found 2026-12-26 in the #352 audit; read in the code; pre-existing
+**Severity**: Medium (P2 — after a move that kept the original, the user can repeat it and get two copies)
+**Affected**: `frontend/src/pages/lib-content-view/lib-content-view.js`, `frontend/src/shared-dir-view.js`
+
+The progress answer carries `failed_reason`, but the web shows only a generic message. Since
+PR #352 that reason can say that the item was copied and the original is still there.
+**Fix:** show the reason.
 
 ### ISSUE-DIR-STATS-IGNORES-ERRORS-01: Folder size skips the folders it cannot read
 
