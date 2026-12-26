@@ -754,6 +754,19 @@ func (h *FSHelper) confirmLibraryHeadCommitVisible(orgID, repoID, commitID strin
 	return currentHead, currentHead == commitID, nil
 }
 
+// confirmSnapshotIsHead is for a mutation that finds nothing to publish: no HEAD
+// update will detect that its snapshot, read in one region, is out of date.
+func (h *FSHelper) confirmSnapshotIsHead(repoID string, snapshot *LibraryHeadSnapshot) error {
+	currentHead, isHead, err := h.confirmLibraryHeadCommitVisible(snapshot.OrgID, repoID, snapshot.HeadCommitID)
+	if err != nil {
+		return fmt.Errorf("failed to confirm library head: %w", err)
+	}
+	if !isHead {
+		return fmt.Errorf("%w: expected %s but found %s", ErrLibraryHeadConflict, snapshot.HeadCommitID, currentHead)
+	}
+	return nil
+}
+
 func resolveLibraryHeadUpdateError(repoID, commitID string, updateErr error, confirmVisible func() (string, bool, error)) error {
 	wrapped := fmt.Errorf("conditional library head update failed: %w", updateErr)
 	if !isAmbiguousLibraryHeadUpdateError(updateErr) {

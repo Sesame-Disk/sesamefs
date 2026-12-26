@@ -419,7 +419,8 @@ func (h *TrashHandler) RestoreTrashItem(c *gin.Context) {
 		candidateEntry.MTime = time.Now().Unix()
 		newEntries, candidateEntry, restored := target.add(candidateEntry)
 		if !restored {
-			return nil
+			restoreTrashBeforeHeadBarrier(repoID)
+			return fsHelper.confirmSnapshotIsHead(repoID, snapshot)
 		}
 
 		currentDeltaBytes, currentDeltaFiles, err := fsEntryDelta(fsHelper, repoID, candidateEntry, nil)
@@ -784,7 +785,8 @@ func (h *TrashHandler) RevertDirents(c *gin.Context) {
 			candidateEntry.MTime = time.Now().Unix()
 			newEntries, candidateEntry, restored := target.add(candidateEntry)
 			if !restored {
-				return nil
+				revertDirentsBeforeHeadBarrier(repoID, filePath)
+				return fsHelper.confirmSnapshotIsHead(repoID, snapshot)
 			}
 
 			currentDeltaBytes, currentDeltaFiles, err := fsEntryDelta(fsHelper, repoID, candidateEntry, nil)

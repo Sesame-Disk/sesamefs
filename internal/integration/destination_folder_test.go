@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"sort"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	v2 "github.com/Sesame-Disk/sesamefs/internal/api/v2"
+	"github.com/gin-gonic/gin"
 )
 
 func uploadThroughV2Route(t *testing.T, c *testClient, repoID, parentDir, filename, content, replace string) *http.Response {
@@ -262,6 +264,41 @@ func TestTrashRestoreUsesTheOriginalFolder(t *testing.T) {
 			if after := libraryHeadCommit(t, tenant.orgID, repoID); after != head {
 				t.Errorf("restoring over the same content changed the library: HEAD %s -> %s", head, after)
 			}
+		})
+		// The restore finds the same content in an old version of the library, and the
+		// item was deleted since then: it must restore it, not answer that it is there.
+		t.Run(route.name+"/same content in an old version", func(t *testing.T) {
+			repoID, commit := fixture(t)
+			visits := 0
+			deleteOnce := func() {
+				if visits++; visits == 1 {
+					batchDeleteFiles(t, c, repoID, "/folder/sub", []string{"report.txt"})
+				}
+			}
+			t.Cleanup(v2.SetRestoreTrashPublicationBarriersForTest(repoID, nil, deleteOnce))
+			t.Cleanup(v2.SetRevertDirentsPublicationBarriersForTest(repoID, nil, func(string) { deleteOnce() }))
+			handler := v2.NewTrashHandler(shareProjectionDBForTest(t))
+			rec := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(rec)
+			ctx.Params = gin.Params{{Key: "repo_id", Value: repoID}}
+			ctx.Set("org_id", tenant.orgID)
+			ctx.Set("user_id", tenant.userID)
+			if route.name == "restore" {
+				body := fmt.Sprintf(`{"commit_id":%q,"p":"/folder/sub/report.txt"}`, commit)
+				ctx.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+				ctx.Request.Header.Set("Content-Type", "application/json")
+				handler.RestoreTrashItem(ctx)
+			} else {
+				form := url.Values{"commit_id": {commit}, "path": {"/folder/sub/report.txt"}}
+				ctx.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
+				ctx.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				handler.RevertDirents(ctx)
+			}
+			t.Logf("status=%d body=%s", rec.Code, rec.Body.String())
+			if rec.Code != http.StatusOK || visits != 2 {
+				t.Errorf("status = %d after %d attempts, want 200 after 2", rec.Code, visits)
+			}
+			expect(t, repoID, map[string]string{"/folder/sub": "report.txt"}, map[string]string{"/folder/sub/report.txt": "deleted"})
 		})
 		// A folder object that has not reached this region yet must not read as empty:
 		// the restore would publish the folder without its current content.

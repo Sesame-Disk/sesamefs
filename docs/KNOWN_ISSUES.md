@@ -12800,7 +12800,8 @@ with its name (read in the code). The replaced version stays in the library hist
 
 **Resolution:** the item returns to its original folder. If its name is in use there, both
 are kept and the restored one is renamed, as in `report (1).txt`; if the item there has the
-same content, nothing changes. If the folder no longer exists or is now a file, the item
+same content, nothing changes, after confirming with a global read that this is the current
+version of the library. If the folder no longer exists or is now a file, the item
 goes to the library root under the same rule. Both places are read from the same library
 version. If a folder on the way cannot be read, the restore fails instead of taking it as
 empty (`ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01`).
