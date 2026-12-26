@@ -222,6 +222,8 @@ func TestBatchOperationErrorResponse_MapsKnownErrors(t *testing.T) {
 		{name: "cross representation", err: ErrBatchCrossRepresentationUnsupported, wantStatus: http.StatusBadRequest, wantError: "source and destination libraries use different block representations", wantReason: "source and destination libraries use different block representations"},
 		{name: "quota exceeded", err: ErrStorageQuotaExceeded, wantStatus: http.StatusForbidden, wantError: "storage quota exceeded", wantReason: "storage quota exceeded"},
 		{name: "conflict", err: &ConflictError{ItemName: "renamed.txt"}, wantStatus: http.StatusConflict, wantError: "conflict", wantReason: "conflict", wantConflict: []string{"renamed.txt"}},
+		{name: "original kept", err: fmt.Errorf("%w: %w", errMoveSourceKept, errDirectoryUnavailable), wantStatus: http.StatusInternalServerError, wantError: errMoveSourceKept.Error(), wantReason: errMoveSourceKept.Error()},
+		{name: "original kept after a conflict", err: fmt.Errorf("%w: %w", errMoveSourceKept, ErrLibraryHeadConflict), wantStatus: http.StatusConflict, wantError: errMoveSourceKept.Error(), wantReason: errMoveSourceKept.Error()},
 		{name: "generic", err: errors.New("boom"), wantStatus: http.StatusInternalServerError, wantError: "failed to move file.txt", wantReason: "failed to move file.txt"},
 	}
 

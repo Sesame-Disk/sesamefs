@@ -238,8 +238,40 @@ func enqueueZeroRefBlocks(database *db.DB, orgID, repoID string, blockIDs []stri
 	}
 }
 
+// errMoveSourceKept means a move between libraries published the item in the destination
+// and then failed to remove the original. Repeating the move would add another copy.
+var errMoveSourceKept = errors.New("the item was copied to the destination library, but the original could not be removed; do not repeat the move, check the original and delete it")
+
+// writeBatchItemError answers for a batch that stops at one item. Earlier items are
+// already done, so they are listed in "completed", and a folder that cannot be read no
+// longer gets the 503 that invites the client to repeat the whole request.
+func writeBatchItemError(c *gin.Context, err error, status int, payload gin.H, completed []string) {
+	unavailable := errors.Is(err, errDirectoryUnavailable) && !errors.Is(err, errMoveSourceKept)
+	if len(completed) == 0 {
+		if unavailable && writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
+	} else {
+		payload["completed"] = completed
+		if unavailable {
+			status = http.StatusInternalServerError
+			payload["error"] = "a folder could not be read; the items in \"completed\" are done, repeat only the others"
+		}
+	}
+	c.JSON(status, payload)
+}
+
 func batchOperationErrorResponse(err error, opType, itemName string) (int, gin.H, string) {
 	switch {
+	case errors.Is(err, errMoveSourceKept):
+		msg, status := errMoveSourceKept.Error(), http.StatusInternalServerError
+		if errors.Is(err, ErrLibraryHeadConflict) {
+			status = http.StatusConflict
+		}
+		return status, gin.H{"error": msg}, msg
+	case errors.Is(err, errDirectoryUnavailable):
+		msg := errDirectoryUnavailable.Error()
+		return http.StatusServiceUnavailable, gin.H{"error": msg}, msg
 	case errors.Is(err, ErrLibraryHeadConflict), errors.Is(err, ErrBlockDeleteInProgress):
 		msg := fmt.Sprintf("library was modified concurrently; retry the %s", opType)
 		return http.StatusConflict, gin.H{"error": msg}, msg
@@ -466,15 +498,17 @@ func (h *BatchOperationHandler) handleBatchOperation(c *gin.Context, opType stri
 	}
 
 	// Synchronous operation (no conflicts, or explicit conflict policy)
+	var completed []string
 	for _, direntName := range req.SrcDirents {
 		srcPath := path.Join(req.SrcParentDir, direntName)
 		err := h.processSingleItem(orgID, userID, req.SrcRepoID, req.DstRepoID, srcPath, req.DstParentDir, opType, fsHelper, req.ConflictPolicy)
 		if err != nil {
 			log.Printf("[BatchOperation] Failed to %s %s: %v", opType, srcPath, err)
 			status, payload, _ := batchOperationErrorResponse(err, opType, direntName)
-			c.JSON(status, payload)
+			writeBatchItemError(c, err, status, payload, completed)
 			return
 		}
+		completed = append(completed, direntName)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true})
@@ -599,7 +633,7 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 
 		srcResult, err := fsHelper.TraverseToPathFromSnapshot(srcRepoID, srcSnapshot, srcPath)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBatchSourceNotFound, err)
+			return fmt.Errorf("%w: %w", ErrBatchSourceNotFound, err)
 		}
 		if srcResult.TargetEntry == nil {
 			return ErrBatchSourceNotFound
@@ -651,7 +685,7 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 
 		srcResult, err := fsHelper.TraverseToPathFromSnapshot(srcRepoID, srcSnapshot, srcPath)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBatchSourceNotFound, err)
+			return fmt.Errorf("%w: %w", ErrBatchSourceNotFound, err)
 		}
 		if srcResult.TargetEntry == nil {
 			return ErrBatchSourceNotFound
@@ -664,7 +698,7 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 
 		dstResult, err := fsHelper.TraverseToPathFromSnapshot(dstRepoID, dstSnapshot, dstDir)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBatchDestinationNotFound, err)
+			return fmt.Errorf("%w: %w", ErrBatchDestinationNotFound, err)
 		}
 
 		dstEntries, err := fsHelper.destinationFolderEntries(dstRepoID, dstDir, dstResult)
@@ -892,6 +926,9 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 			}
 
 			srcResult, err := fsHelper.TraverseToPathFromSnapshot(srcRepoID, srcSnapshot, srcPath)
+			if errors.Is(err, errDirectoryUnavailable) {
+				return fmt.Errorf("failed to check the source: %w", err)
+			}
 			if shouldSkipSourceRemovalAfterMove(srcResult, err, copiedSourceFSID) {
 				if err == nil && srcResult != nil && srcResult.TargetEntry != nil {
 					log.Printf("[processSingleItem] source %s now holds %s, not the copied %s; leaving it in place", srcPath, srcResult.TargetEntry.ID, copiedSourceFSID)
@@ -960,7 +997,7 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 			return nil
 		})
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errMoveSourceKept, err)
 		}
 		if !sourceRemovalPublished {
 			return nil
@@ -1021,7 +1058,7 @@ func (h *BatchOperationHandler) processSameRepoMove(orgID, userID, repoID, srcPa
 
 		srcResult, err := fsHelper.TraverseToPathFromSnapshot(repoID, snapshot, srcPath)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBatchSourceNotFound, err)
+			return fmt.Errorf("%w: %w", ErrBatchSourceNotFound, err)
 		}
 		if srcResult.TargetEntry == nil {
 			return ErrBatchSourceNotFound

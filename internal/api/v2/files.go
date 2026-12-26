@@ -155,11 +155,18 @@ func errorMessageOrFallback(err error, fallback string) string {
 	return err.Error()
 }
 
-func rebuildTraversedDirectoryToRoot(fsHelper *FSHelper, repoID string, result *PathTraverseResult, dirPath, newDirFSID string) (string, error) {
-	return rebuildDirectoryToRootWithHooks(repoID, result, dirPath, newDirFSID, fsHelper.GetDirectoryEntries, fsHelper.CreateDirectoryFSObject)
+// writeDirectoryUnavailable answers 503 if err comes from a directory that could not
+// be read. Call it before mapping other errors, which can wrap this one.
+func writeDirectoryUnavailable(c *gin.Context, err error, errorKey string) bool {
+	if !errors.Is(err, errDirectoryUnavailable) {
+		return false
+	}
+	c.Header("Retry-After", "1")
+	c.JSON(http.StatusServiceUnavailable, gin.H{errorKey: errDirectoryUnavailable.Error()})
+	return true
 }
 
-func rebuildDirectoryToRootWithHooks(repoID string, result *PathTraverseResult, dirPath, newDirFSID string, readDir directoryReader, createDir func(string, []FSEntry) (string, error)) (string, error) {
+func rebuildTraversedDirectoryToRoot(fsHelper *FSHelper, repoID string, result *PathTraverseResult, dirPath, newDirFSID string) (string, error) {
 	if dirPath == "/" {
 		return newDirFSID, nil
 	}
@@ -178,11 +185,11 @@ func rebuildDirectoryToRootWithHooks(repoID string, result *PathTraverseResult, 
 		return "", fmt.Errorf("directory %q not found in parent", dirName)
 	}
 
-	newParentFSID, err := createDir(repoID, updatedParentEntries)
+	newParentFSID, err := fsHelper.CreateDirectoryFSObject(repoID, updatedParentEntries)
 	if err != nil {
 		return "", fmt.Errorf("failed to update parent directory: %w", err)
 	}
-	return rebuildPathToRootWithHooks(repoID, result, newParentFSID, readDir, createDir)
+	return fsHelper.RebuildPathToRoot(repoID, result, newParentFSID)
 }
 
 // Upload-finalize retry shares libraryHeadMutationRetryBackoff for per-attempt
@@ -804,7 +811,7 @@ func (h *FileHandler) CreateDirectory(c *gin.Context) {
 
 		result, err := fsHelper.TraverseToPathFromSnapshot(repoID, snapshot, parentPath)
 		if err != nil {
-			return fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
+			return fmt.Errorf("%w: %w", errParentDirectoryNotFound, err)
 		}
 
 		parentEntries, err := fsHelper.destinationFolderEntries(repoID, parentPath, result)
@@ -874,6 +881,9 @@ func (h *FileHandler) CreateDirectory(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		switch {
 		case errors.Is(err, errLibraryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
@@ -1002,6 +1012,9 @@ func (h *FileHandler) RenameDirectory(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		switch {
 		case errors.Is(err, errDirectoryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "directory not found"})
@@ -1201,6 +1214,9 @@ func (h *FileHandler) RenameFile(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		switch {
 		case errors.Is(err, errFileNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
@@ -1337,7 +1353,7 @@ func (h *FileHandler) CreateFile(c *gin.Context) {
 
 		result, err := fsHelper.TraverseToPathFromSnapshot(repoID, snapshot, parentPath)
 		if err != nil {
-			return fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
+			return fmt.Errorf("%w: %w", errParentDirectoryNotFound, err)
 		}
 
 		parentEntries, err := fsHelper.destinationFolderEntries(repoID, parentPath, result)
@@ -1663,6 +1679,9 @@ func (h *FileHandler) DeleteDirectory(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		switch {
 		case errors.Is(err, errDirectoryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "directory not found"})
@@ -2623,6 +2642,9 @@ func (h *FileHandler) DeleteFile(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		switch {
 		case errors.Is(err, errFileNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
@@ -2815,6 +2837,9 @@ func (h *FileHandler) MoveFile(c *gin.Context) {
 	fileName := path.Base(srcPath)
 	sourceResult, err := fsHelper.TraverseToPath(repoID, srcPath)
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		c.JSON(http.StatusNotFound, gin.H{"error": "source not found: " + err.Error()})
 		return
 	}
@@ -2859,6 +2884,9 @@ func (h *FileHandler) MoveFile(c *gin.Context) {
 }
 
 func writeMoveFileError(c *gin.Context, err error, srcPath string) {
+	if writeDirectoryUnavailable(c, err, "error") {
+		return
+	}
 	switch {
 	case errors.Is(err, ErrLibraryHeadConflict), errors.Is(err, ErrBlockDeleteInProgress):
 		c.JSON(http.StatusConflict, gin.H{"error": "library was modified concurrently; retry the move"})
@@ -2950,13 +2978,16 @@ func copyItemWithinRepoWithRetry(label string, fsHelper *FSHelper, orgID, userID
 		}
 
 		srcResult, err := fsHelper.TraverseToPathFromSnapshot(repoID, snapshot, srcPath)
-		if err != nil || srcResult.TargetEntry == nil {
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrBatchSourceNotFound, err)
+		}
+		if srcResult.TargetEntry == nil {
 			return ErrBatchSourceNotFound
 		}
 
 		dstResult, err := fsHelper.TraverseToPathFromSnapshot(repoID, snapshot, dstDir)
 		if err != nil {
-			return ErrBatchDestinationNotFound
+			return fmt.Errorf("%w: %w", ErrBatchDestinationNotFound, err)
 		}
 
 		dstDirEntries, err := fsHelper.destinationFolderEntries(repoID, dstDir, dstResult)
@@ -3192,6 +3223,9 @@ func (h *FileHandler) CopyFile(c *gin.Context) {
 
 	copyResult, err := copyItemWithinRepoWithRetry("CopyFile", fsHelper, orgID, userID, repoID, srcPath, dstDir, req.ConflictPolicy)
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		switch {
 		case errors.Is(err, errLibraryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
@@ -3437,6 +3471,9 @@ func (h *FileHandler) UploadFile(c *gin.Context) {
 	// enforced against the live directory state (replace vs autorename).
 	storageDeltaBytes, storageDeltaFiles, err := currentUploadStorageDelta(fsHelper, repoID, parentDir, filename, fileSize, replace)
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		if errors.Is(err, errLibraryNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
 		} else if errors.Is(err, errParentDirectoryNotFound) {
@@ -3582,6 +3619,9 @@ func (h *FileHandler) UploadFile(c *gin.Context) {
 // are exactly the ones that regress silently, since removing a case only changes a
 // status code and never breaks a build.
 func writeCreateFileError(c *gin.Context, err error) {
+	if writeDirectoryUnavailable(c, err, "error") {
+		return
+	}
 	switch {
 	case errors.Is(err, errLibraryNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
@@ -3607,6 +3647,9 @@ func writeCreateFileError(c *gin.Context, err error) {
 }
 
 func writeUploadFileError(c *gin.Context, err error) {
+	if writeDirectoryUnavailable(c, err, "error") {
+		return
+	}
 	switch {
 	case errors.Is(err, ErrLibraryHeadConflict):
 		// CLIENT_CONTRACT: the 409 status is the authoritative signal, but
@@ -3642,7 +3685,7 @@ func currentUploadStorageDelta(fsHelper *FSHelper, repoID, parentDir, filename s
 
 	parentResult, err := fsHelper.TraverseToPath(repoID, parentDir)
 	if err != nil {
-		return 0, 0, fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
+		return 0, 0, fmt.Errorf("%w: %w", errParentDirectoryNotFound, err)
 	}
 
 	dirEntries, err := fsHelper.destinationFolderEntries(repoID, parentDir, parentResult)
@@ -3709,7 +3752,7 @@ func (h *FileHandler) finalizeStoredUploadMetadataOnce(fsHelper *FSHelper, orgID
 	// compare at publish time uses the exact same HEAD the tree was built from.
 	parentResult, snapshot, err := fsHelper.TraverseToPathAtHead(repoID, parentDir)
 	if err != nil {
-		return "", 0, 0, fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
+		return "", 0, 0, fmt.Errorf("%w: %w", errParentDirectoryNotFound, err)
 	}
 
 	dirEntries, err := fsHelper.destinationFolderEntries(repoID, parentDir, parentResult)
@@ -3875,46 +3918,41 @@ func (h *FileHandler) copyBatchFiles(c *gin.Context, srcPaths []string, srcRepoI
 		Path string `json:"path"`
 	}
 	var results []copyResult
+	var completed []string
 
 	for _, rawSrcPath := range srcPaths {
 		srcPath := normalizePath(rawSrcPath)
 
 		copyOutcome, err := copyItemWithinRepoWithRetry("CopyFileBatch", fsHelper, orgID, userID, repoID, srcPath, dstDir, conflictPolicy)
 		if err != nil {
+			status, message := http.StatusInternalServerError, "failed to copy file"
+			var conflictErr *ConflictError
 			switch {
+			case errors.Is(err, errDirectoryUnavailable):
+				// writeBatchItemError chooses the answer.
 			case errors.Is(err, ErrBatchSourceNotFound):
 				log.Printf("[copyBatchFiles] source not found, skipping: %s", srcPath)
 				continue
 			case errors.Is(err, errLibraryNotFound):
-				c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
-				return
+				status, message = http.StatusNotFound, "library not found"
 			case errors.Is(err, ErrBatchDestinationNotFound):
-				c.JSON(http.StatusNotFound, gin.H{"error": "destination directory not found"})
-				return
+				status, message = http.StatusNotFound, "destination directory not found"
 			case errors.Is(err, errDestinationIsFile):
-				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-				return
+				status, message = http.StatusBadRequest, err.Error()
 			case errors.Is(err, ErrBatchItemLocked):
-				c.JSON(http.StatusForbidden, gin.H{"error": "file is locked by another user"})
-				return
+				status, message = http.StatusForbidden, "file is locked by another user"
 			case errors.Is(err, ErrBatchLockStatusUnavailable):
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to verify file lock"})
-				return
+				status, message = http.StatusServiceUnavailable, "failed to verify file lock"
 			case errors.Is(err, ErrStorageQuotaExceeded):
-				c.JSON(http.StatusForbidden, gin.H{"error": "storage quota exceeded"})
-				return
+				status, message = http.StatusForbidden, "storage quota exceeded"
 			case errors.Is(err, ErrLibraryHeadConflict):
-				c.JSON(http.StatusConflict, gin.H{"error": "library was modified concurrently; retry the copy"})
-				return
-			default:
-				var conflictErr *ConflictError
-				if errors.As(err, &conflictErr) {
-					log.Printf("[copyBatchFiles] skipping %s: conflict and no policy", srcPath)
-					continue
-				}
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to copy file"})
-				return
+				status, message = http.StatusConflict, "library was modified concurrently; retry the copy"
+			case errors.As(err, &conflictErr):
+				log.Printf("[copyBatchFiles] skipping %s: conflict and no policy", srcPath)
+				continue
 			}
+			writeBatchItemError(c, err, status, gin.H{"error": message}, completed)
+			return
 		}
 
 		if !copyOutcome.skipped {
@@ -3924,6 +3962,7 @@ func (h *FileHandler) copyBatchFiles(c *gin.Context, srcPaths []string, srcRepoI
 		}
 
 		results = append(results, copyResult{Name: copyOutcome.itemName, Path: path.Join(dstDir, copyOutcome.itemName)})
+		completed = append(completed, rawSrcPath)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -4513,6 +4552,9 @@ func (h *FileHandler) RevertFile(c *gin.Context) {
 
 	// Traverse the old commit to find the file
 	oldResult, err := fsHelper.TraverseToPathFromRoot(repoID, oldRootFSID, filePath)
+	if writeDirectoryUnavailable(c, err, "error") {
+		return
+	}
 	if err != nil || oldResult.TargetEntry == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found in specified commit"})
 		return
@@ -4547,7 +4589,7 @@ func (h *FileHandler) RevertFile(c *gin.Context) {
 
 		result, err := fsHelper.TraverseToPathFromSnapshot(repoID, snapshot, parentDir)
 		if err != nil {
-			return fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
+			return fmt.Errorf("%w: %w", errParentDirectoryNotFound, err)
 		}
 
 		parentEntries, err := fsHelper.destinationFolderEntries(repoID, parentDir, result)
@@ -4629,6 +4671,9 @@ func (h *FileHandler) RevertFile(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		switch {
 		case errors.Is(err, errLibraryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
@@ -4731,6 +4776,9 @@ func (h *FileHandler) RevertDirectory(c *gin.Context) {
 
 	// Traverse the old commit to find the directory
 	oldResult, err := fsHelper.TraverseToPathFromRoot(repoID, oldRootFSID, dirPath)
+	if writeDirectoryUnavailable(c, err, "error") {
+		return
+	}
 	if err != nil || oldResult.TargetEntry == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "directory not found in specified commit"})
 		return
@@ -4747,6 +4795,9 @@ func (h *FileHandler) RevertDirectory(c *gin.Context) {
 	retained, err := fsHelper.captureRetainedHistoricalEntry(orgID, repoID, oldEntry)
 	if err != nil {
 		log.Printf("[RevertDirectory] historical source not admitted repo=%s path=%s fs_id=%s: %v", repoID, dirPath, oldEntry.ID, err)
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to revert directory"})
 		return
 	}
@@ -4769,7 +4820,7 @@ func (h *FileHandler) RevertDirectory(c *gin.Context) {
 
 		result, err := fsHelper.TraverseToPathFromSnapshot(repoID, snapshot, parentDir)
 		if err != nil {
-			return fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
+			return fmt.Errorf("%w: %w", errParentDirectoryNotFound, err)
 		}
 
 		parentEntries, err := fsHelper.destinationFolderEntries(repoID, parentDir, result)
@@ -4850,6 +4901,9 @@ func (h *FileHandler) RevertDirectory(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		switch {
 		case errors.Is(err, errLibraryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
@@ -5565,7 +5619,7 @@ func (h *FileHandler) BatchDeleteItems(c *gin.Context) {
 
 		result, err := fsHelper.TraverseToPathFromSnapshot(req.RepoID, snapshot, parentDir)
 		if err != nil {
-			return fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
+			return fmt.Errorf("%w: %w", errParentDirectoryNotFound, err)
 		}
 
 		var currentEntries []FSEntry
@@ -5575,9 +5629,12 @@ func (h *FileHandler) BatchDeleteItems(c *gin.Context) {
 			if result.TargetFSID == "" {
 				return errParentDirectoryNotFound
 			}
-			currentEntries, err = fsHelper.GetDirectoryEntries(req.RepoID, result.TargetFSID)
-			if err != nil {
-				return fmt.Errorf("failed to read parent directory: %w", err)
+			// A file has nothing to delete inside it.
+			if isDirectoryEntry(result.TargetEntry) {
+				currentEntries, err = fsHelper.GetDirectoryEntries(req.RepoID, result.TargetFSID)
+				if err != nil {
+					return fmt.Errorf("failed to read parent directory: %w", err)
+				}
 			}
 		}
 
@@ -5633,6 +5690,9 @@ func (h *FileHandler) BatchDeleteItems(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		switch {
 		case errors.Is(err, errLibraryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})

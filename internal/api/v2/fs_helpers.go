@@ -268,33 +268,22 @@ func (h *FSHelper) TraverseToPathFromSnapshot(repoID string, snapshot *LibraryHe
 	return h.TraverseToPathFromRoot(repoID, snapshot.RootFSID, targetPath)
 }
 
-// GetDirectoryEntries gets the entries from a directory fs_object
+// errDirectoryUnavailable means a directory object could not be read, so its content
+// is unknown. It is retryable: the row may not have reached this region yet.
+var errDirectoryUnavailable = errors.New("folder is temporarily unavailable; retry")
+
+// emptyFSID is what desktop clients use for an empty directory or file. It is never
+// stored as an fs_object.
+const emptyFSID = "0000000000000000000000000000000000000000"
+
+// GetDirectoryEntries lists a directory fs_object. A missing row is an error, never an
+// empty directory: a write based on that would publish the folder without its content.
 func (h *FSHelper) GetDirectoryEntries(repoID, fsID string) ([]FSEntry, error) {
-	var entriesJSON string
-	err := h.db.Session().Query(`
-		SELECT dir_entries FROM fs_objects WHERE library_id = ? AND fs_id = ?
-	`, repoID, fsID).Scan(&entriesJSON)
+	entries, err := h.readRetainedHistoricalDirectory(repoID, fsID)
 	if err != nil {
-		if err == gocql.ErrNotFound {
-			// Self-heal: missing fs_object is treated as an empty directory.
-			// This can happen when the root fs_object was never persisted at library
-			// creation time (e.g. a silent Cassandra write failure). Returning an
-			// empty slice lets write operations (create file, mkdir…) proceed and
-			// correct the state on the next commit.
-			log.Printf("[GetDirectoryEntries] WARNING: fs_object not found for library=%s fs_id=%s, treating as empty directory", repoID, fsID)
-			return []FSEntry{}, nil
-		}
-		return nil, fmt.Errorf("fs_object not found: %w", err)
+		log.Printf("[GetDirectoryEntries] cannot read directory library=%s fs_id=%s: %v", repoID, fsID, err)
 	}
-
-	var entries []FSEntry
-	if entriesJSON != "" && entriesJSON != "[]" {
-		if err := json.Unmarshal([]byte(entriesJSON), &entries); err != nil {
-			return nil, fmt.Errorf("invalid directory data: %w", err)
-		}
-	}
-
-	return entries, nil
+	return entries, err
 }
 
 // TraverseToPath traverses from root to the specified path, collecting ancestors
@@ -444,19 +433,6 @@ func listDestinationFolder(repoID, dirPath string, result *PathTraverseResult, r
 	return entries, nil
 }
 
-// emptyDirectoryFSID is what desktop clients use for an empty directory. It is never
-// stored as an fs_object.
-const emptyDirectoryFSID = "0000000000000000000000000000000000000000"
-
-// readDirectoryStrict fails when a directory object is not visible in any region.
-// GetDirectoryEntries reads it as empty, and publishing over that would drop content.
-func (h *FSHelper) readDirectoryStrict(repoID, fsID string) ([]FSEntry, error) {
-	if fsID == emptyDirectoryFSID {
-		return nil, nil
-	}
-	return h.readRetainedHistoricalDirectory(repoID, fsID)
-}
-
 // trashRestoreTarget is the folder a trash restore writes to, in one HEAD snapshot.
 type trashRestoreTarget struct {
 	dir     string
@@ -496,11 +472,6 @@ func (t *trashRestoreTarget) add(entry FSEntry) (entries []FSEntry, placed FSEnt
 		entry.Name = GenerateUniqueName(t.entries, entry.Name)
 	}
 	return AddEntryToList(t.entries, entry), entry, true
-}
-
-// rebuildTrashRestoreToRoot writes the new version of the folder up to a new library root.
-func (h *FSHelper) rebuildTrashRestoreToRoot(repoID string, t *trashRestoreTarget, newDirFSID string) (string, error) {
-	return rebuildDirectoryToRootWithHooks(repoID, t.result, t.dir, newDirFSID, h.readDirectoryStrict, h.CreateDirectoryFSObject)
 }
 
 // TraverseToParent traverses to the parent of the given path
@@ -1738,6 +1709,9 @@ func (h *FSHelper) fsObjectExists(repoID, fsID string) (bool, error) {
 // collectDirStats recursively collects block IDs, total size in bytes, and file count
 // for a directory tree rooted at the given fs_object.
 func (h *FSHelper) collectDirStats(repoID, fsID string) (blockIDs []string, totalSize int64, fileCount int64, err error) {
+	if fsID == emptyFSID {
+		return nil, 0, 0, nil
+	}
 	var objType string
 	var dirEntries string
 	var blockIDsList []string
@@ -1906,6 +1880,9 @@ func (h *FSHelper) promotePendingPublishedFiles(orgID, repoID, attemptID string,
 }
 
 func (h *FSHelper) copyFSObjectToLibraryForPublish(srcRepoID, dstRepoID, fsID string) (string, []*pendingPublishedFile, error) {
+	if fsID == emptyFSID {
+		return fsID, nil, nil
+	}
 	// Read the source fs_object
 	var objType, objName, dirEntries string
 	var blockIDs []string
