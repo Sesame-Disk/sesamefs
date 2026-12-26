@@ -3,13 +3,20 @@
 package integration
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	v2 "github.com/Sesame-Disk/sesamefs/internal/api/v2"
+	"github.com/Sesame-Disk/sesamefs/internal/config"
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
@@ -22,23 +29,40 @@ func hideDirectory(t *testing.T, repoID, dir string) (show func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := database.Session()
+	return hideDirectoryObject(t, repoID, current.TargetFSID)
+}
+
+func hideDirectoryObject(t *testing.T, repoID, fsID string) (show func()) {
+	t.Helper()
+	session := shareProjectionDBForTest(t).Session()
 	var kind, entries string
 	var mtime int64
 	if err := session.Query(`SELECT obj_type, dir_entries, mtime FROM fs_objects WHERE library_id = ? AND fs_id = ?`,
-		repoID, current.TargetFSID).Scan(&kind, &entries, &mtime); err != nil {
+		repoID, fsID).Scan(&kind, &entries, &mtime); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.Query(`DELETE FROM fs_objects WHERE library_id = ? AND fs_id = ?`, repoID, current.TargetFSID).Exec(); err != nil {
+	if err := session.Query(`DELETE FROM fs_objects WHERE library_id = ? AND fs_id = ?`, repoID, fsID).Exec(); err != nil {
 		t.Fatal(err)
 	}
 	return func() {
 		t.Helper()
 		if err := session.Query(`INSERT INTO fs_objects (library_id, fs_id, obj_type, dir_entries, mtime) VALUES (?, ?, ?, ?, ?)`,
-			repoID, current.TargetFSID, kind, entries, mtime).Exec(); err != nil {
+			repoID, fsID, kind, entries, mtime).Exec(); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// assertUnavailable expects a 503 that tells the client when to retry, and no change.
+func assertUnavailable(t *testing.T, orgID, repoID string, request func() *http.Response) {
+	t.Helper()
+	assertRefusedWithoutChange(t, orgID, repoID, http.StatusServiceUnavailable, func() *http.Response {
+		resp := request()
+		if got := resp.Header.Get("Retry-After"); got != "1" {
+			t.Errorf("Retry-After = %q, want 1", got)
+		}
+		return resp
+	})
 }
 
 // A write that cannot read a folder must fail and change nothing. Taking the folder as
@@ -90,39 +114,40 @@ func TestWritesRefuseAnUnreadableFolder(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		request func(repoID, history string) *http.Response
+		folder  string // content of /folder once the request works
 	}{
 		{"create folder", func(repoID, _ string) *http.Response {
 			return c.PostJSON(t, "/api2/repos/"+repoID+"/dir/?p=/folder/new", nil)
-		}},
-		{"create file", form("/file/?p=/folder/new.txt", url.Values{"operation": {"create"}})},
+		}, "current.txt new/ sub/"},
+		{"create file", form("/file/?p=/folder/new.txt", url.Values{"operation": {"create"}}), "current.txt new.txt sub/"},
 		{"v2 upload", func(repoID, _ string) *http.Response {
 			return uploadThroughV2Route(t, c, repoID, "/folder", "new.txt", "new", "0")
-		}},
+		}, "current.txt new.txt sub/"},
 		{"block upload", func(repoID, _ string) *http.Response {
 			return uploadFileViaBlocksFlow(t, c, repoID, "/folder", "new.txt", [][]byte{[]byte(fmt.Sprint(time.Now().UnixNano()))}, false)
-		}},
+		}, "current.txt new.txt sub/"},
 		{"copy one", func(repoID, _ string) *http.Response {
 			return c.PostJSON(t, "/api/v2.1/repos/"+repoID+"/file/copy/", map[string]string{"src_path": "/source/file.txt", "dst_dir": "/folder"})
-		}},
+		}, "current.txt file.txt sub/"},
 		{"copy several", func(repoID, _ string) *http.Response {
 			return c.PostJSON(t, "/api/v2.1/repos/"+repoID+"/file/copy/", map[string]interface{}{"src_dir": "/source", "filename": []string{"file.txt", "second.txt"}, "dst_dir": "/folder"})
-		}},
+		}, "current.txt file.txt second.txt sub/"},
 		{"move one", func(repoID, _ string) *http.Response {
 			return c.PostJSON(t, "/api/v2.1/repos/"+repoID+"/file/move/", map[string]string{"src_path": "/source/file.txt", "dst_dir": "/folder"})
-		}},
-		{"batch copy", transfer("sync-batch-copy-item", "/source", "file.txt", "/folder", false, false)},
-		{"batch copy from another library", transfer("sync-batch-copy-item", "/", "incoming.txt", "/folder", true, false)},
-		{"batch move", transfer("sync-batch-move-item", "/source", "file.txt", "/folder", false, false)},
-		{"batch move out", transfer("sync-batch-move-item", "/folder", "current.txt", "/", false, true)},
-		{"rename file", rename("file", "/folder/current.txt")},
-		{"rename folder", rename("dir", "/folder/sub")},
-		{"delete file", remove("file", "/folder/current.txt")},
-		{"delete folder", remove("dir", "/folder/sub")},
+		}, "current.txt file.txt sub/"},
+		{"batch copy", transfer("sync-batch-copy-item", "/source", "file.txt", "/folder", false, false), "current.txt file.txt sub/"},
+		{"batch copy from another library", transfer("sync-batch-copy-item", "/", "incoming.txt", "/folder", true, false), "current.txt incoming.txt sub/"},
+		{"batch move", transfer("sync-batch-move-item", "/source", "file.txt", "/folder", false, false), "current.txt file.txt sub/"},
+		{"batch move out", transfer("sync-batch-move-item", "/folder", "current.txt", "/", false, true), "sub/"},
+		{"rename file", rename("file", "/folder/current.txt"), "renamed sub/"},
+		{"rename folder", rename("dir", "/folder/sub"), "current.txt renamed/"},
+		{"delete file", remove("file", "/folder/current.txt"), "sub/"},
+		{"delete folder", remove("dir", "/folder/sub"), "current.txt"},
 		{"batch delete", func(repoID, _ string) *http.Response {
 			return c.DeleteJSON(t, "/api/v2.1/repos/batch-delete-item/", map[string]interface{}{"repo_id": repoID, "parent_dir": "/folder", "dirents": []string{"current.txt"}})
-		}},
-		{"revert file", revert("file", "/folder/old.txt")},
-		{"revert folder", revert("dir", "/folder/old")},
+		}, "sub/"},
+		{"revert file", revert("file", "/folder/old.txt"), "current.txt old.txt sub/"},
+		{"revert folder", revert("dir", "/folder/old"), "current.txt old/ sub/"},
 	} {
 		for _, hidden := range []string{"/", "/folder"} {
 			t.Run(tc.name+" with "+hidden, func(t *testing.T) {
@@ -141,7 +166,11 @@ func TestWritesRefuseAnUnreadableFolder(t *testing.T) {
 				uploadTestFile(t, c, repoID, "/source", "second.txt", "second")
 
 				show := hideDirectory(t, repoID, hidden)
-				assertRefusedWithoutChange(t, tenant.orgID, repoID, http.StatusServiceUnavailable, func() *http.Response { return tc.request(repoID, history) })
+				otherHead := libraryHeadCommit(t, tenant.orgID, otherID)
+				assertUnavailable(t, tenant.orgID, repoID, func() *http.Response { return tc.request(repoID, history) })
+				if libraryHeadCommit(t, tenant.orgID, otherID) != otherHead {
+					t.Error("a refused request changed the other library")
+				}
 				show()
 				if t.Failed() {
 					return
@@ -154,6 +183,17 @@ func TestWritesRefuseAnUnreadableFolder(t *testing.T) {
 				resp.Body.Close()
 				if got := folderNames(t, c, repoID, "/"); got != "folder/ keep.txt source/" {
 					t.Errorf("library root = %q", got)
+				}
+				if got := folderNames(t, c, repoID, "/folder"); got != tc.folder {
+					t.Errorf("/folder = %q, want %q", got, tc.folder)
+				}
+				for path, want := range map[string]string{"current.txt": "current", "sub/nested.txt": "nested", "renamed/nested.txt": "nested"} {
+					if !strings.Contains(tc.folder, strings.TrimSuffix(path, "nested.txt")) {
+						continue
+					}
+					if got := string(downloadRepoFile(t, c, repoID, "/folder/"+path)); got != want {
+						t.Errorf("%s = %q, want %q", path, got, want)
+					}
 				}
 			})
 		}
@@ -183,5 +223,253 @@ func TestWritesAcceptTheEmptyRootOfDesktopClients(t *testing.T) {
 	assertStatus(t, "create folder", c.PostJSON(t, "/api2/repos/"+repoID+"/dir/?p=/new", nil), http.StatusCreated)
 	if got := folderNames(t, c, repoID, "/"); got != "new/" {
 		t.Errorf("library root = %q, want %q", got, "new/")
+	}
+}
+
+// A batch publishes each item on its own. If a later one cannot be read, the answer must
+// say which ones are done instead of inviting the client to repeat, and duplicate, them.
+func TestPartialBatchReportsTheCompletedItems(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "partial-batch")
+	c := tenant.client
+	batch := func(route string) func(string, []string) *http.Response {
+		return func(repoID string, names []string) *http.Response {
+			return c.PostJSON(t, "/api/v2.1/repos/"+route+"/", map[string]interface{}{
+				"src_repo_id": repoID, "src_parent_dir": "/source", "src_dirents": names,
+				"dst_repo_id": repoID, "dst_parent_dir": "/folder", "conflict_policy": "autorename",
+			})
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		request   func(repoID string, names []string) *http.Response
+		completed string
+	}{
+		{"batch copy", batch("sync-batch-copy-item"), "first.txt"},
+		{"batch move", batch("sync-batch-move-item"), "first.txt"},
+		{"copy several", func(repoID string, names []string) *http.Response {
+			return c.PostJSON(t, "/api/v2.1/repos/"+repoID+"/file/copy/", map[string]interface{}{
+				"src_dir": "/source", "filename": names, "dst_dir": "/folder", "conflict_policy": "autorename"})
+		}, "/source/first.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repoID := createContentFixture(t, c, fmt.Sprintf("inttest-partial-%d", time.Now().UnixNano()))
+			uploadTestFile(t, c, repoID, "/source", "first.txt", "first")
+			uploadTestFile(t, c, repoID, "/source/sub", "second.txt", "second")
+			uploadTestFile(t, c, repoID, "/source/sub", "third.txt", "third")
+
+			show := hideDirectory(t, repoID, "/source/sub")
+			// Nothing is done yet: the whole request can be repeated.
+			assertUnavailable(t, tenant.orgID, repoID, func() *http.Response {
+				return tc.request(repoID, []string{"sub/second.txt", "sub/third.txt"})
+			})
+			resp := tc.request(repoID, []string{"first.txt", "sub/second.txt"})
+			retryAfter, body := resp.Header.Get("Retry-After"), responseBody(t, resp)
+			var answer struct{ Completed []string }
+			if err := json.Unmarshal([]byte(body), &answer); err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != http.StatusInternalServerError || retryAfter != "" || fmt.Sprint(answer.Completed) != "["+tc.completed+"]" {
+				t.Errorf("status=%d Retry-After=%q body=%s", resp.StatusCode, retryAfter, body)
+			}
+			if got := folderNames(t, c, repoID, "/folder"); got != "first.txt" {
+				t.Errorf("/folder = %q, want only the completed item", got)
+			}
+			show()
+			assertStatus(t, "repeat the others", tc.request(repoID, []string{"sub/second.txt"}), http.StatusOK)
+			if got := folderNames(t, c, repoID, "/folder"); got != "first.txt second.txt" {
+				t.Errorf("/folder = %q", got)
+			}
+		})
+	}
+}
+
+// A move between libraries publishes the destination first. If the original cannot be
+// removed afterwards, the answer must not invite the client to repeat the move.
+func TestMoveBetweenLibrariesReportsAKeptOriginal(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "kept-original")
+	c := tenant.client
+	newLibrary := func() string {
+		return createContentFixture(t, c, fmt.Sprintf("inttest-kept-%d", time.Now().UnixNano()))
+	}
+	src, dst := newLibrary(), newLibrary()
+	uploadTestFile(t, c, src, "/source", "file.txt", "file")
+	srcHead, dstHead := libraryHeadCommit(t, tenant.orgID, src), libraryHeadCommit(t, tenant.orgID, dst)
+
+	barrier := &crossRepoMoveDestinationHeadBarrier{dst: dst, reached: make(chan struct{}), release: make(chan struct{})}
+	resume := sync.OnceFunc(func() { close(barrier.release) })
+	defer resume()
+	database := w2EvidenceSession(t, splitEnvOrDefault("CASSANDRA_HOSTS", "cassandra:9042")[0], barrier)
+	body, _ := json.Marshal(map[string]interface{}{
+		"src_repo_id": src, "src_parent_dir": "/source", "src_dirents": []string{"file.txt"},
+		"dst_repo_id": dst, "dst_parent_dir": "/folder", "conflict_policy": "autorename",
+	})
+	rec, done := httptest.NewRecorder(), make(chan struct{})
+	go func() {
+		defer close(done)
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Set("org_id", tenant.orgID)
+		ctx.Set("user_id", tenant.userID)
+		v2.NewBatchOperationHandler(database, &config.Config{}).SyncBatchMove(ctx)
+	}()
+	select {
+	case <-barrier.reached:
+	case <-done:
+		t.Fatalf("the move ended before publishing the destination: %d %s", rec.Code, rec.Body)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the destination was not published")
+	}
+	show := hideDirectory(t, src, "/source")
+	resume()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the move did not end")
+	}
+	show()
+
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("Retry-After") != "" || !strings.Contains(rec.Body.String(), "copied to the destination library") {
+		t.Errorf("status=%d Retry-After=%q body=%s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	if libraryHeadCommit(t, tenant.orgID, src) != srcHead || libraryHeadCommit(t, tenant.orgID, dst) == dstHead {
+		t.Error("want the destination published and the source unchanged")
+	}
+	for name, repoPath := range map[string][2]string{"original": {src, "/source/file.txt"}, "copy": {dst, "/folder/file.txt"}} {
+		if got := string(downloadRepoFile(t, c, repoPath[0], repoPath[1])); got != "file" {
+			t.Errorf("%s = %q", name, got)
+		}
+	}
+}
+
+// Going back to an old version whose folders cannot be read is retryable too: the
+// item exists in that version, so it must not be answered as not found.
+func TestRestoreFromAnUnreadableVersion(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "unreadable-version")
+	c := tenant.client
+	helper := v2.NewFSHelper(shareProjectionDBForTest(t))
+	revert := func(kind, path string) func(string, string) *http.Response {
+		return func(repoID, history string) *http.Response {
+			return c.PostForm(t, "/api/v2.1/repos/"+repoID+"/"+kind+"/?operation=revert&p="+path, url.Values{"commit_id": {history}})
+		}
+	}
+	restore := func(path string) func(string, string) *http.Response {
+		return func(repoID, history string) *http.Response {
+			return c.PostJSON(t, "/api/v2.1/repos/"+repoID+"/file/restore/", map[string]string{"commit_id": history, "p": path})
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		request func(repoID, history string) *http.Response
+		hidden  []string
+		folder  string
+	}{
+		{"revert file", revert("file", "/folder/old.txt"), []string{"/", "/folder"}, "old.txt"},
+		{"revert folder", revert("dir", "/folder/old"), []string{"/", "/folder", "/folder/old", "/folder/old/deep"}, "old/"},
+		{"restore file", restore("/folder/old.txt"), []string{"/", "/folder"}, "old.txt"},
+		{"restore folder", restore("/folder/old"), []string{"/", "/folder", "/folder/old", "/folder/old/deep"}, "old/"},
+	} {
+		for _, hidden := range tc.hidden {
+			t.Run(tc.name+" with old "+hidden, func(t *testing.T) {
+				repoID := createContentFixture(t, c, fmt.Sprintf("inttest-old-version-%d", time.Now().UnixNano()))
+				uploadTestFile(t, c, repoID, "/folder", "old.txt", "old")
+				uploadTestFile(t, c, repoID, "/folder/old/deep", "inside.txt", "inside")
+				history := libraryHeadCommit(t, tenant.orgID, repoID)
+				old, err := helper.TraverseToPath(repoID, hidden)
+				if err != nil {
+					t.Fatal(err)
+				}
+				batchDeleteFiles(t, c, repoID, "/folder", []string{"old.txt", "old"})
+
+				show := hideDirectoryObject(t, repoID, old.TargetFSID)
+				assertUnavailable(t, tenant.orgID, repoID, func() *http.Response { return tc.request(repoID, history) })
+				show()
+				assertStatus(t, "once the version can be read", tc.request(repoID, history), http.StatusOK)
+				if got := folderNames(t, c, repoID, "/folder"); got != tc.folder {
+					t.Errorf("/folder = %q, want %q", got, tc.folder)
+				}
+				if tc.folder == "old/" {
+					if got := string(downloadRepoFile(t, c, repoID, "/folder/old/deep/inside.txt")); got != "inside" {
+						t.Errorf("inside.txt = %q", got)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Desktop clients publish empty folders and files with an ID that is never stored. They
+// are not unreadable, so they can be restored and copied.
+func TestEmptyItemsOfDesktopClientsCanBeRestoredAndCopied(t *testing.T) {
+	tenant := provisionIsolatedTenant(t, "empty-desktop-folder")
+	c := tenant.client
+	helper := v2.NewFSHelper(shareProjectionDBForTest(t))
+	id, now := fmt.Sprintf("%040d", 0), time.Now().Unix()
+	empty := []v2.FSEntry{{Name: "empty", ID: id, Mode: v2.ModeDir, MTime: now}, {Name: "empty.txt", ID: id, Mode: v2.ModeFile, MTime: now}}
+	for _, item := range []string{"parent", "empty", "empty.txt"} {
+		newFixture := func(t *testing.T) string {
+			repoID := createContentFixture(t, c, fmt.Sprintf("inttest-empty-folder-%d", time.Now().UnixNano()))
+			snapshot, err := helper.GetLibraryHeadSnapshot(repoID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent, err := helper.CreateDirectoryFSObject(repoID, empty)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := helper.CreateDirectoryFSObject(repoID, append(empty[:2:2], v2.FSEntry{Name: "parent", ID: parent, Mode: v2.ModeDir, MTime: now}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			commit, err := helper.CreateCommit(repoID, tenant.userID, root, snapshot.HeadCommitID, "desktop")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := helper.UpdateLibraryHeadFromSnapshot(snapshot, repoID, commit, snapshot.HeadCommitID); err != nil {
+				t.Fatal(err)
+			}
+			return repoID
+		}
+		check := func(t *testing.T, repoID string) {
+			t.Helper()
+			entry, err := helper.TraverseToPath(repoID, "/"+item)
+			if err != nil || entry.TargetEntry == nil {
+				t.Fatalf("/%s is missing: %v", item, err)
+			}
+			if item == "parent" {
+				if got := folderNames(t, c, repoID, "/parent"); got != "empty.txt empty/" {
+					t.Errorf("/parent = %q", got)
+				}
+			} else if entry.TargetEntry.ID != id {
+				t.Errorf("/%s has ID %s", item, entry.TargetEntry.ID)
+			}
+		}
+		for name, request := range map[string]func(t *testing.T, repoID, history string) *http.Response{
+			"restore": func(t *testing.T, repoID, history string) *http.Response {
+				return c.PostJSON(t, "/api/v2.1/repos/"+repoID+"/file/restore/", map[string]string{"commit_id": history, "p": "/" + item})
+			},
+			"revert": func(t *testing.T, repoID, history string) *http.Response {
+				kind := "dir"
+				if item == "empty.txt" {
+					kind = "file"
+				}
+				return c.PostForm(t, "/api/v2.1/repos/"+repoID+"/"+kind+"/?operation=revert&p=/"+item, url.Values{"commit_id": {history}})
+			},
+		} {
+			t.Run(name+" "+item, func(t *testing.T) {
+				repoID := newFixture(t)
+				history := libraryHeadCommit(t, tenant.orgID, repoID)
+				batchDeleteFiles(t, c, repoID, "/", []string{item})
+				assertStatus(t, name, request(t, repoID, history), http.StatusOK)
+				check(t, repoID)
+			})
+		}
+		t.Run("copy to another library "+item, func(t *testing.T) {
+			src, dst := newFixture(t), createContentFixture(t, c, fmt.Sprintf("inttest-empty-target-%d", time.Now().UnixNano()))
+			assertStatus(t, "copy", c.PostJSON(t, "/api/v2.1/repos/sync-batch-copy-item/", map[string]interface{}{
+				"src_repo_id": src, "src_parent_dir": "/", "src_dirents": []string{item}, "dst_repo_id": dst, "dst_parent_dir": "/",
+			}), http.StatusOK)
+			check(t, dst)
+		})
 	}
 }

@@ -272,16 +272,13 @@ func (h *FSHelper) TraverseToPathFromSnapshot(repoID string, snapshot *LibraryHe
 // is unknown. It is retryable: the row may not have reached this region yet.
 var errDirectoryUnavailable = errors.New("folder is temporarily unavailable; retry")
 
-// emptyDirectoryFSID is what desktop clients use for an empty directory. It is never
+// emptyFSID is what desktop clients use for an empty directory or file. It is never
 // stored as an fs_object.
-const emptyDirectoryFSID = "0000000000000000000000000000000000000000"
+const emptyFSID = "0000000000000000000000000000000000000000"
 
 // GetDirectoryEntries lists a directory fs_object. A missing row is an error, never an
 // empty directory: a write based on that would publish the folder without its content.
 func (h *FSHelper) GetDirectoryEntries(repoID, fsID string) ([]FSEntry, error) {
-	if fsID == emptyDirectoryFSID {
-		return []FSEntry{}, nil
-	}
 	entries, err := h.readRetainedHistoricalDirectory(repoID, fsID)
 	if err != nil {
 		log.Printf("[GetDirectoryEntries] cannot read directory library=%s fs_id=%s: %v", repoID, fsID, err)
@@ -1712,6 +1709,9 @@ func (h *FSHelper) fsObjectExists(repoID, fsID string) (bool, error) {
 // collectDirStats recursively collects block IDs, total size in bytes, and file count
 // for a directory tree rooted at the given fs_object.
 func (h *FSHelper) collectDirStats(repoID, fsID string) (blockIDs []string, totalSize int64, fileCount int64, err error) {
+	if fsID == emptyFSID {
+		return nil, 0, 0, nil
+	}
 	var objType string
 	var dirEntries string
 	var blockIDsList []string
@@ -1880,6 +1880,9 @@ func (h *FSHelper) promotePendingPublishedFiles(orgID, repoID, attemptID string,
 }
 
 func (h *FSHelper) copyFSObjectToLibraryForPublish(srcRepoID, dstRepoID, fsID string) (string, []*pendingPublishedFile, error) {
+	if fsID == emptyFSID {
+		return fsID, nil, nil
+	}
 	// Read the source fs_object
 	var objType, objName, dirEntries string
 	var blockIDs []string

@@ -21,8 +21,9 @@ No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
 ## In review: writes to a folder that cannot be read (2026-12-25, PR #352)
 
-A v2 write that cannot read a folder answers `503` and changes nothing. It used to take the
-folder as empty and publish it without its content. Part of
+A v2 write that cannot read a folder fails, with `503` if it has published nothing. It used
+to take the folder as empty and publish it without its content. A batch that stops halfway
+lists what it completed. Part of
 [pilot phase 1, item 4](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
 No gate closes; PRE-GC/A1 OPEN, GC OFF.
 

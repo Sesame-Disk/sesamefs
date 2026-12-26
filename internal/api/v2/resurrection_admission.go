@@ -27,6 +27,9 @@ func readHistoricalAdmissionRow(read func(gocql.Consistency) error) error {
 // The five new admission reads share this policy. The existing final exact-P
 // authority check remains required before every HEAD, against captured P.
 func (h *FSHelper) captureRetainedHistoricalFile(orgID, repoID string, entry FSEntry) ([]commitBlockPlacement, error) {
+	if entry.ID == emptyFSID {
+		return nil, nil
+	}
 	var kind *string
 	var size *int64
 	var ids []string
@@ -233,6 +236,9 @@ func walkRetainedHistoricalEntry(entry FSEntry, readDir func(fsID string) ([]FSE
 // Reads a directory for admission and for GetDirectoryEntries. A missing object is an
 // error, never an empty directory: that would admit, or publish over, an unread tree.
 func (h *FSHelper) readRetainedHistoricalDirectory(repoID, fsID string) ([]FSEntry, error) {
+	if fsID == emptyFSID {
+		return []FSEntry{}, nil
+	}
 	var kind, entriesJSON *string
 	if err := readHistoricalAdmissionRow(func(consistency gocql.Consistency) error {
 		kind, entriesJSON = nil, nil

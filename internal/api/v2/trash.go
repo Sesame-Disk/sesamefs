@@ -379,6 +379,9 @@ func (h *TrashHandler) RestoreTrashItem(c *gin.Context) {
 
 	// Traverse the old commit to find the deleted item
 	oldResult, err := fsHelper.TraverseToPathFromRoot(repoID, oldRootFSID, filePath)
+	if writeDirectoryUnavailable(c, err, "error_msg") {
+		return
+	}
 	if err != nil || oldResult.TargetEntry == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error_msg": "item not found in specified commit"})
 		return

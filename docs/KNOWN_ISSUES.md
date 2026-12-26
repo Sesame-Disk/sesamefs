@@ -454,7 +454,8 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
 - `internal/api` failed in 2 of 4 first runs and then passed 6/6 on both versions. The one
   failure identified was `TestSyncBlockDownloadAdmissionIdleTimeoutBoundsStalledReaderOpen`,
   which depends on an 80 ms idle timeout. The cause of the other was not recorded. It also
-  failed on `main` in 1 of 3 runs of the whole package, and in 0 of 30 runs on its own.
+  failed on `main` in 1 of 3 runs of the whole package, and in 0 of 30 runs on its own. It
+  failed once more on 2026-12-25 for #352, with other suites running on the same host.
 - `TestSyncBlockInflightGatesShareOneWaitDeadline` failed once in a full run: it measured
   189.7 ms against a 200 ms budget. It then passed 30/30 on its own, on `main` too. It failed again
   on 2026-12-25 in two runs of #351, with 199.8 and 199.2 ms. Cause (read in the code): the
@@ -463,11 +464,18 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
 - `TestMultiInstanceSameRepoMovePreservesAllEntries` runs nine concurrent moves. In one full
   run one of them returned `409 library was modified concurrently; retry the move`; it then
   passed 20/20 on both #345 and its previous commit. A later audit repeated it and saw it
-  fail 1 of 50 times on `main` and 1 of 70 on #345. Exhausted retries under load are likely,
+  fail 1 of 50 times on `main` and 1 of 70 on #345; on 2026-12-25, 1 of 6 on `main` and on #352. Exhausted retries under load are likely,
   not demonstrated.
 - `TestSyncBlockAdmissionReleasesSlotsAfterBurst` failed once in a full run of a #350 audit:
   one request succeeded but took 305 ms, over the test's limit. It then passed 20/20 on its
   own. Load on the host is likely, not demonstrated.
+- `TestE19CrossRepoPublication` failed once on 2026-12-25 in a full run of #352, in
+  `move/repair-first`: `GC progressed while publication unresolved: n=1`. The log shows that
+  the GC skipped the block because it was still referenced, so the test probably counts a
+  visit as progress. It then passed 3/3 on #352 and on `main`, and in the next full run.
+- `test-sync.sh`, `Encrypted: File modification sync`, failed once on 2026-12-25 for #352 with
+  the race suite running on the same host. The client did not have the library. The cause was
+  not found; it then passed 3/3 on #352 and on `main`.
 
 No product regression is known. Find the cause before raising the limits: a longer wait can
 hide a projection that never settles.
@@ -12820,13 +12828,47 @@ the new item. With several regions, a region could see a new HEAD before the fol
 reaches it; that delay has not been reproduced. Sync and uploads through
 `/seafhttp/upload-api/` use their own readers, which fail instead.
 
-**Resolution:** the reader looks in the other regions and then fails. Writes answer `503`
-with `Retry-After` and change nothing; the web block upload already retries a `503`. A
-trash restore uses the same reader. The repair is no longer needed: every way of creating
+**Resolution:** the reader looks in the other regions and then fails. A write that has
+published nothing answers `503` with `Retry-After`; the web block upload already retries a
+`503`. A trash restore uses the same reader. The repair is no longer needed: every way of creating
 a library saves its root before, or together with, its HEAD. A library that lost its root
 row now refuses changes instead of publishing over it. The all-zeros root that desktop
 clients use for an empty library is still accepted.
 `TestWritesRefuseAnUnreadableFolder` failed before and passes after.
+
+**Exceptions, all without losing content:**
+
+- A synchronous batch publishes each item on its own. If a folder cannot be read after some
+  items are done, it answers `500` without `Retry-After` and lists them in `completed`. Any
+  other error in the middle of a batch keeps its status and also lists them; the `409` text
+  still says to retry the copy or move, so a client must skip the completed items.
+- A move between libraries publishes the destination first. If the original cannot be
+  removed afterwards, it answers `500` (`409` after a concurrent change) and says that the
+  item was copied and the original is still there. The two steps are not atomic.
+- `trash/revert-dirents` answers `200` and lists the item in `failed`.
+- Copying a folder to another library answers `500`, and publishes nothing, if a folder
+  inside it cannot be read. That copy reads only the local region.
+
+### ISSUE-DESKTOP-EMPTY-ITEM-RESTORE-01: Empty folders and files from desktop clients could not be restored or copied
+
+**Status**: ✅ Resolved 2026-12-25 in PR #352 — found while testing it; pre-existing
+**Severity**: Medium (P2 — the operation failed for the whole parent folder; nothing was lost)
+**Affected**: trash restore, revert, and copy or move to another library (`internal/api/v2`)
+
+Desktop clients publish an empty folder or file with an all-zeros ID that is never stored
+as an `fs_object`. These routes looked for its row and failed, also for any folder that
+contained one. They now take that ID as empty.
+`TestEmptyItemsOfDesktopClientsCanBeRestoredAndCopied` failed before and passes after.
+
+### ISSUE-DIR-STATS-IGNORES-ERRORS-01: Folder size skips the folders it cannot read
+
+**Status**: 🔴 Open — found 2026-12-25 in the #352 audit; read in the code
+**Severity**: Medium (P2 — wrong storage totals; no content is lost)
+**Affected**: `collectDirStats` (`internal/api/v2/fs_helpers.go`)
+
+The walk ignores an error in any item below the first level. A copy, move, delete or restore
+of that folder then checks the quota and adjusts the storage counters with a total that is
+too low. **Fix:** return the error, and check first that every caller can fail at that point.
 
 ### ISSUE-TRASH-RESTORE-NO-FINAL-PATH-01: A trash restore does not say where it put the item
 

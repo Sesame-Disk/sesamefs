@@ -3918,49 +3918,41 @@ func (h *FileHandler) copyBatchFiles(c *gin.Context, srcPaths []string, srcRepoI
 		Path string `json:"path"`
 	}
 	var results []copyResult
+	var completed []string
 
 	for _, rawSrcPath := range srcPaths {
 		srcPath := normalizePath(rawSrcPath)
 
 		copyOutcome, err := copyItemWithinRepoWithRetry("CopyFileBatch", fsHelper, orgID, userID, repoID, srcPath, dstDir, conflictPolicy)
 		if err != nil {
-			if writeDirectoryUnavailable(c, err, "error") {
-				return
-			}
+			status, message := http.StatusInternalServerError, "failed to copy file"
+			var conflictErr *ConflictError
 			switch {
+			case errors.Is(err, errDirectoryUnavailable):
+				// writeBatchItemError chooses the answer.
 			case errors.Is(err, ErrBatchSourceNotFound):
 				log.Printf("[copyBatchFiles] source not found, skipping: %s", srcPath)
 				continue
 			case errors.Is(err, errLibraryNotFound):
-				c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
-				return
+				status, message = http.StatusNotFound, "library not found"
 			case errors.Is(err, ErrBatchDestinationNotFound):
-				c.JSON(http.StatusNotFound, gin.H{"error": "destination directory not found"})
-				return
+				status, message = http.StatusNotFound, "destination directory not found"
 			case errors.Is(err, errDestinationIsFile):
-				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-				return
+				status, message = http.StatusBadRequest, err.Error()
 			case errors.Is(err, ErrBatchItemLocked):
-				c.JSON(http.StatusForbidden, gin.H{"error": "file is locked by another user"})
-				return
+				status, message = http.StatusForbidden, "file is locked by another user"
 			case errors.Is(err, ErrBatchLockStatusUnavailable):
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to verify file lock"})
-				return
+				status, message = http.StatusServiceUnavailable, "failed to verify file lock"
 			case errors.Is(err, ErrStorageQuotaExceeded):
-				c.JSON(http.StatusForbidden, gin.H{"error": "storage quota exceeded"})
-				return
+				status, message = http.StatusForbidden, "storage quota exceeded"
 			case errors.Is(err, ErrLibraryHeadConflict):
-				c.JSON(http.StatusConflict, gin.H{"error": "library was modified concurrently; retry the copy"})
-				return
-			default:
-				var conflictErr *ConflictError
-				if errors.As(err, &conflictErr) {
-					log.Printf("[copyBatchFiles] skipping %s: conflict and no policy", srcPath)
-					continue
-				}
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to copy file"})
-				return
+				status, message = http.StatusConflict, "library was modified concurrently; retry the copy"
+			case errors.As(err, &conflictErr):
+				log.Printf("[copyBatchFiles] skipping %s: conflict and no policy", srcPath)
+				continue
 			}
+			writeBatchItemError(c, err, status, gin.H{"error": message}, completed)
+			return
 		}
 
 		if !copyOutcome.skipped {
@@ -3970,6 +3962,7 @@ func (h *FileHandler) copyBatchFiles(c *gin.Context, srcPaths []string, srcRepoI
 		}
 
 		results = append(results, copyResult{Name: copyOutcome.itemName, Path: path.Join(dstDir, copyOutcome.itemName)})
+		completed = append(completed, rawSrcPath)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -4559,6 +4552,9 @@ func (h *FileHandler) RevertFile(c *gin.Context) {
 
 	// Traverse the old commit to find the file
 	oldResult, err := fsHelper.TraverseToPathFromRoot(repoID, oldRootFSID, filePath)
+	if writeDirectoryUnavailable(c, err, "error") {
+		return
+	}
 	if err != nil || oldResult.TargetEntry == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found in specified commit"})
 		return
@@ -4780,6 +4776,9 @@ func (h *FileHandler) RevertDirectory(c *gin.Context) {
 
 	// Traverse the old commit to find the directory
 	oldResult, err := fsHelper.TraverseToPathFromRoot(repoID, oldRootFSID, dirPath)
+	if writeDirectoryUnavailable(c, err, "error") {
+		return
+	}
 	if err != nil || oldResult.TargetEntry == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "directory not found in specified commit"})
 		return
@@ -4796,6 +4795,9 @@ func (h *FileHandler) RevertDirectory(c *gin.Context) {
 	retained, err := fsHelper.captureRetainedHistoricalEntry(orgID, repoID, oldEntry)
 	if err != nil {
 		log.Printf("[RevertDirectory] historical source not admitted repo=%s path=%s fs_id=%s: %v", repoID, dirPath, oldEntry.ID, err)
+		if writeDirectoryUnavailable(c, err, "error") {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to revert directory"})
 		return
 	}
