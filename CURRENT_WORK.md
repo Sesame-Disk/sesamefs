@@ -19,12 +19,18 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: destination folder checks and trash restore (2026-12-25, PR #351)
+## In review: writes to a folder that cannot be read (2026-12-25, PR #352)
+
+A v2 write that cannot read a folder answers `503` and changes nothing. It used to take the
+folder as empty and publish it without its content. Part of
+[pilot phase 1, item 4](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous merged slice: destination folder checks and trash restore (2026-12-25, PR #351)
 
 Write routes refuse a file as the destination folder with `400`, and v2 and block uploads
 cannot replace a folder. A trash restore returns an item to its original folder and keeps
-both when the name is in use. Its audit found `ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01` (P1, open).
-Part of
+both when the name is in use. Part of
 [pilot phase 1, item 4](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
 No gate closes; PRE-GC/A1 OPEN, GC OFF.
 

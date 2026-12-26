@@ -167,7 +167,6 @@ func TestRevertDirectoryRetainedHistory(t *testing.T) {
 			if err != nil {
 				t.Fatalf("deleted HEAD snapshot: %v", err)
 			}
-			// GetDirectoryEntries deliberately self-heals a missing row as empty.
 			// Require the persisted root itself before certifying target absence.
 			var deletedEntriesJSON string
 			if err := database.Session().Query(`SELECT dir_entries FROM fs_objects WHERE library_id = ? AND fs_id = ?`, fx.repoID, deletedSnapshot.RootFSID).Scan(&deletedEntriesJSON); err != nil {

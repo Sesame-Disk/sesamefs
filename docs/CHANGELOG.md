@@ -8,6 +8,13 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-25 — Refuse changes to a folder that cannot be read (PR #352)
+
+When a folder's row was not found, the v2 routes took the folder as empty and a write
+published it without its current content. The reader now looks in the other regions and then
+fails; creating, uploading, copying, moving, renaming, deleting and reverting answer `503`
+and change nothing. Closes `ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01`.
+
 ## 2026-12-25 — Refuse a file as a destination folder; restore to the original folder (PR #351)
 
 Creating, copying, reverting or uploading an item with a file as its destination folder

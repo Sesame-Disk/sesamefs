@@ -240,6 +240,9 @@ func enqueueZeroRefBlocks(database *db.DB, orgID, repoID string, blockIDs []stri
 
 func batchOperationErrorResponse(err error, opType, itemName string) (int, gin.H, string) {
 	switch {
+	case errors.Is(err, errDirectoryUnavailable):
+		msg := errDirectoryUnavailable.Error()
+		return http.StatusServiceUnavailable, gin.H{"error": msg}, msg
 	case errors.Is(err, ErrLibraryHeadConflict), errors.Is(err, ErrBlockDeleteInProgress):
 		msg := fmt.Sprintf("library was modified concurrently; retry the %s", opType)
 		return http.StatusConflict, gin.H{"error": msg}, msg
@@ -599,7 +602,7 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 
 		srcResult, err := fsHelper.TraverseToPathFromSnapshot(srcRepoID, srcSnapshot, srcPath)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBatchSourceNotFound, err)
+			return fmt.Errorf("%w: %w", ErrBatchSourceNotFound, err)
 		}
 		if srcResult.TargetEntry == nil {
 			return ErrBatchSourceNotFound
@@ -651,7 +654,7 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 
 		srcResult, err := fsHelper.TraverseToPathFromSnapshot(srcRepoID, srcSnapshot, srcPath)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBatchSourceNotFound, err)
+			return fmt.Errorf("%w: %w", ErrBatchSourceNotFound, err)
 		}
 		if srcResult.TargetEntry == nil {
 			return ErrBatchSourceNotFound
@@ -664,7 +667,7 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 
 		dstResult, err := fsHelper.TraverseToPathFromSnapshot(dstRepoID, dstSnapshot, dstDir)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBatchDestinationNotFound, err)
+			return fmt.Errorf("%w: %w", ErrBatchDestinationNotFound, err)
 		}
 
 		dstEntries, err := fsHelper.destinationFolderEntries(dstRepoID, dstDir, dstResult)
@@ -892,6 +895,9 @@ func (h *BatchOperationHandler) processSingleItem(orgID, userID, srcRepoID, dstR
 			}
 
 			srcResult, err := fsHelper.TraverseToPathFromSnapshot(srcRepoID, srcSnapshot, srcPath)
+			if errors.Is(err, errDirectoryUnavailable) {
+				return fmt.Errorf("failed to check the source: %w", err)
+			}
 			if shouldSkipSourceRemovalAfterMove(srcResult, err, copiedSourceFSID) {
 				if err == nil && srcResult != nil && srcResult.TargetEntry != nil {
 					log.Printf("[processSingleItem] source %s now holds %s, not the copied %s; leaving it in place", srcPath, srcResult.TargetEntry.ID, copiedSourceFSID)
@@ -1021,7 +1027,7 @@ func (h *BatchOperationHandler) processSameRepoMove(orgID, userID, repoID, srcPa
 
 		srcResult, err := fsHelper.TraverseToPathFromSnapshot(repoID, snapshot, srcPath)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBatchSourceNotFound, err)
+			return fmt.Errorf("%w: %w", ErrBatchSourceNotFound, err)
 		}
 		if srcResult.TargetEntry == nil {
 			return ErrBatchSourceNotFound

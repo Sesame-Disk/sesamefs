@@ -230,8 +230,8 @@ func walkRetainedHistoricalEntry(entry FSEntry, readDir func(fsID string) ([]FSE
 	return nil
 }
 
-// Strict counterpart of GetDirectoryEntries for admission. That reader treats a
-// missing object as an empty directory, which here would admit an unread tree.
+// Reads a directory for admission and for GetDirectoryEntries. A missing object is an
+// error, never an empty directory: that would admit, or publish over, an unread tree.
 func (h *FSHelper) readRetainedHistoricalDirectory(repoID, fsID string) ([]FSEntry, error) {
 	var kind, entriesJSON *string
 	if err := readHistoricalAdmissionRow(func(consistency gocql.Consistency) error {
@@ -244,7 +244,7 @@ func (h *FSHelper) readRetainedHistoricalDirectory(repoID, fsID string) ([]FSEnt
 		}
 		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("read historical directory: %w", err)
+		return nil, fmt.Errorf("%w: read directory %s: %w", errDirectoryUnavailable, fsID, err)
 	}
 	return parseRetainedHistoricalDirectory(fsID, *kind, entriesJSON)
 }

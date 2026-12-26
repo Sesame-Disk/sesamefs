@@ -409,7 +409,7 @@ func (h *TrashHandler) RestoreTrashItem(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		target, err := findTrashRestoreTarget(repoID, snapshot.RootFSID, parentPath, fsHelper.readDirectoryStrict)
+		target, err := findTrashRestoreTarget(repoID, snapshot.RootFSID, parentPath, fsHelper.GetDirectoryEntries)
 		if err != nil {
 			return err
 		}
@@ -440,7 +440,7 @@ func (h *TrashHandler) RestoreTrashItem(c *gin.Context) {
 			return fmt.Errorf("failed to update directory: %w", err)
 		}
 
-		newRootFSID, err := fsHelper.rebuildTrashRestoreToRoot(repoID, target, newParentFSID)
+		newRootFSID, err := rebuildTraversedDirectoryToRoot(fsHelper, repoID, target.result, target.dir, newParentFSID)
 		if err != nil {
 			return fmt.Errorf("failed to rebuild path: %w", err)
 		}
@@ -477,6 +477,9 @@ func (h *TrashHandler) RestoreTrashItem(c *gin.Context) {
 }
 
 func writeRestoreTrashItemError(c *gin.Context, err error) {
+	if writeDirectoryUnavailable(c, err, "error_msg") {
+		return
+	}
 	switch {
 	case errors.Is(err, ErrLibraryHeadConflict):
 		c.JSON(http.StatusConflict, gin.H{"error_msg": "library was modified concurrently; retry the restore"})
@@ -775,7 +778,7 @@ func (h *TrashHandler) RevertDirents(c *gin.Context) {
 			if err != nil {
 				return err
 			}
-			target, err := findTrashRestoreTarget(repoID, snapshot.RootFSID, parentPath, fsHelper.readDirectoryStrict)
+			target, err := findTrashRestoreTarget(repoID, snapshot.RootFSID, parentPath, fsHelper.GetDirectoryEntries)
 			if err != nil {
 				return err
 			}
@@ -806,7 +809,7 @@ func (h *TrashHandler) RevertDirents(c *gin.Context) {
 				return err
 			}
 
-			newRootFSID, err := fsHelper.rebuildTrashRestoreToRoot(repoID, target, newParentFSID)
+			newRootFSID, err := rebuildTraversedDirectoryToRoot(fsHelper, repoID, target.result, target.dir, newParentFSID)
 			if err != nil {
 				return err
 			}

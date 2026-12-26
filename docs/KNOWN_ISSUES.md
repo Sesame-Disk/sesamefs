@@ -2090,7 +2090,6 @@ Before turning it on:
 - An abandoned upload holds one of the user's 8 session slots for 48 hours; after 8, the next
   one gets `429`. Needs an explicit release on cancel and on failure
   ([item 19](./WEB-BLOCK-UPLOAD.md#known-issues--deferred-debts-tracked--gated-by-the-flag-being-off-in-prod)).
-- `ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01` affects its commit route.
 - The client uses it only from 64 MB, a default that the server never sends. Smaller files,
   folders, encrypted libraries and public links stay on `ISSUE-UPLOAD-CHUNK-MULTINODE-01`.
 - No real-browser test exists (item 4), and item 20 needs a recheck.
@@ -3041,6 +3040,8 @@ On `gocql.ErrNotFound`, return an empty `[]FSEntry` and log a WARNING instead of
 The `commits` INSERT failure is now logged as `ERROR` instead of being silently ignored.
 
 #### Recovery
+
+**Superseded 2026-12-25 (PR #352):** a missing root is now an error, see `ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01`.
 
 Already-corrupt libraries self-heal on the first successful write operation (create file, create folder) with the new code. No manual DB intervention required.
 
@@ -12809,21 +12810,23 @@ empty (`ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01`).
 
 ### ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01: A write can drop a folder's content if it cannot read the folder
 
-**Status**: 🔴 Open — found 2026-12-25 in the #351 audit; reproduced by deleting the folder's row; pre-existing
-**Severity**: High (P1 — files disappear from the current version with a success answer; they stay in the history)
-**Affected**: `GetDirectoryEntries` (`internal/api/v2/fs_helpers.go`) and the v2 routes that write with it
+**Status**: ✅ Resolved 2026-12-25 in PR #352 — found in the #351 audit; reproduced by deleting the folder's row; pre-existing
+**Severity**: High (P1 — files disappeared from the current version with a success answer; they stay in the history)
+**Affected**: `GetDirectoryEntries` (`internal/api/v2/fs_helpers.go`) and every v2 route that uses it
 
-When a folder's `fs_object` is not found, `GetDirectoryEntries` returns an empty list. It was
-added to repair libraries whose root was never saved. A write then publishes the folder
-with only the new item. Create folder, create file, copy, v2 upload and block upload
-(`/file-from-blocks`) did this in a test; the other v2 writes share the reader (read in the
-code). With several regions, a region could see a new HEAD before the folder's row reaches
-it; that delay has not been reproduced. Uploads through `/seafhttp/upload-api/` fail with
-`500` and change nothing. Trash restore is fixed in PR #351.
+When a folder's `fs_object` was not found, `GetDirectoryEntries` returned an empty list, to
+repair libraries whose root was never saved. A write then published the folder with only
+the new item. With several regions, a region could see a new HEAD before the folder's row
+reaches it; that delay has not been reproduced. Sync and uploads through
+`/seafhttp/upload-api/` use their own readers, which fail instead.
 
-**Fix direction:** make every write use `readDirectoryStrict`, which looks in the other
-regions and then fails. Decide what to do with a library whose root was never saved. Close
-it before turning on web block upload.
+**Resolution:** the reader looks in the other regions and then fails. Writes answer `503`
+with `Retry-After` and change nothing; the web block upload already retries a `503`. A
+trash restore uses the same reader. The repair is no longer needed: every way of creating
+a library saves its root before, or together with, its HEAD. A library that lost its root
+row now refuses changes instead of publishing over it. The all-zeros root that desktop
+clients use for an empty library is still accepted.
+`TestWritesRefuseAnUnreadableFolder` failed before and passes after.
 
 ### ISSUE-TRASH-RESTORE-NO-FINAL-PATH-01: A trash restore does not say where it put the item
 
