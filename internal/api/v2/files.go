@@ -156,6 +156,10 @@ func errorMessageOrFallback(err error, fallback string) string {
 }
 
 func rebuildTraversedDirectoryToRoot(fsHelper *FSHelper, repoID string, result *PathTraverseResult, dirPath, newDirFSID string) (string, error) {
+	return rebuildDirectoryToRootWithHooks(repoID, result, dirPath, newDirFSID, fsHelper.GetDirectoryEntries, fsHelper.CreateDirectoryFSObject)
+}
+
+func rebuildDirectoryToRootWithHooks(repoID string, result *PathTraverseResult, dirPath, newDirFSID string, readDir directoryReader, createDir func(string, []FSEntry) (string, error)) (string, error) {
 	if dirPath == "/" {
 		return newDirFSID, nil
 	}
@@ -174,11 +178,11 @@ func rebuildTraversedDirectoryToRoot(fsHelper *FSHelper, repoID string, result *
 		return "", fmt.Errorf("directory %q not found in parent", dirName)
 	}
 
-	newParentFSID, err := fsHelper.CreateDirectoryFSObject(repoID, updatedParentEntries)
+	newParentFSID, err := createDir(repoID, updatedParentEntries)
 	if err != nil {
 		return "", fmt.Errorf("failed to update parent directory: %w", err)
 	}
-	return fsHelper.RebuildPathToRoot(repoID, result, newParentFSID)
+	return rebuildPathToRootWithHooks(repoID, result, newParentFSID, readDir, createDir)
 }
 
 // Upload-finalize retry shares libraryHeadMutationRetryBackoff for per-attempt
@@ -803,17 +807,9 @@ func (h *FileHandler) CreateDirectory(c *gin.Context) {
 			return fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
 		}
 
-		var parentEntries []FSEntry
-		if parentPath == "/" {
-			parentEntries = result.Entries
-		} else {
-			if result.TargetFSID == "" {
-				return errParentDirectoryNotFound
-			}
-			parentEntries, err = fsHelper.GetDirectoryEntries(repoID, result.TargetFSID)
-			if err != nil {
-				return fmt.Errorf("failed to read parent directory: %w", err)
-			}
+		parentEntries, err := fsHelper.destinationFolderEntries(repoID, parentPath, result)
+		if err != nil {
+			return err
 		}
 
 		for _, entry := range parentEntries {
@@ -883,6 +879,8 @@ func (h *FileHandler) CreateDirectory(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
 		case errors.Is(err, errParentDirectoryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": errorMessageOrFallback(err, "parent directory not found")})
+		case errors.Is(err, errDestinationIsFile):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		case errors.Is(err, errDirectoryExists):
 			c.JSON(http.StatusConflict, gin.H{"error": "directory already exists"})
 		case errors.Is(err, ErrLibraryHeadConflict):
@@ -1342,17 +1340,9 @@ func (h *FileHandler) CreateFile(c *gin.Context) {
 			return fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
 		}
 
-		var parentEntries []FSEntry
-		if parentPath == "/" {
-			parentEntries = result.Entries
-		} else {
-			if result.TargetFSID == "" {
-				return errParentDirectoryNotFound
-			}
-			parentEntries, err = fsHelper.GetDirectoryEntries(repoID, result.TargetFSID)
-			if err != nil {
-				return fmt.Errorf("failed to read parent directory: %w", err)
-			}
+		parentEntries, err := fsHelper.destinationFolderEntries(repoID, parentPath, result)
+		if err != nil {
+			return err
 		}
 
 		for _, entry := range parentEntries {
@@ -2969,17 +2959,12 @@ func copyItemWithinRepoWithRetry(label string, fsHelper *FSHelper, orgID, userID
 			return ErrBatchDestinationNotFound
 		}
 
-		var dstDirEntries []FSEntry
-		if dstDir == "/" {
-			dstDirEntries = dstResult.Entries
-		} else {
-			if dstResult.TargetFSID == "" {
-				return ErrBatchDestinationNotFound
-			}
-			dstDirEntries, err = fsHelper.GetDirectoryEntries(repoID, dstResult.TargetFSID)
-			if err != nil {
-				return fmt.Errorf("failed to read destination directory: %w", err)
-			}
+		dstDirEntries, err := fsHelper.destinationFolderEntries(repoID, dstDir, dstResult)
+		if errors.Is(err, errParentDirectoryNotFound) {
+			return ErrBatchDestinationNotFound
+		}
+		if err != nil {
+			return err
 		}
 
 		currentItemName := originalItemName
@@ -3214,6 +3199,8 @@ func (h *FileHandler) CopyFile(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "source file not found"})
 		case errors.Is(err, ErrBatchDestinationNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "destination directory not found"})
+		case errors.Is(err, errDestinationIsFile):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		case errors.Is(err, ErrBatchItemLocked):
 			c.JSON(http.StatusForbidden, gin.H{"error": "file is locked by another user"})
 		case errors.Is(err, ErrBatchLockStatusUnavailable):
@@ -3454,6 +3441,8 @@ func (h *FileHandler) UploadFile(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
 		} else if errors.Is(err, errParentDirectoryNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "parent directory not found"})
+		} else if errors.Is(err, errDestinationIsFile) || errors.Is(err, errReplacesFolder) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		} else {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to inspect upload target"})
 		}
@@ -3598,6 +3587,8 @@ func writeCreateFileError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
 	case errors.Is(err, errParentDirectoryNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": errorMessageOrFallback(err, "parent directory not found")})
+	case errors.Is(err, errDestinationIsFile):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	case errors.Is(err, errFileExists):
 		c.JSON(http.StatusConflict, gin.H{"error": "file already exists"})
 	case errors.Is(err, errBlockStorageUnavailable):
@@ -3634,6 +3625,8 @@ func writeUploadFileError(c *gin.Context, err error) {
 	case errors.Is(err, ErrBlockCanonicalStateNotVisible):
 		c.Header("Retry-After", "1")
 		c.JSON(http.StatusConflict, gin.H{"error": "block state is still converging; retry the upload"})
+	case errors.Is(err, errDestinationIsFile), errors.Is(err, errReplacesFolder):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	case errors.Is(err, errUploadStorageQuotaExceeded):
 		c.JSON(http.StatusForbidden, gin.H{"error": "storage quota exceeded"})
 	default:
@@ -3652,22 +3645,17 @@ func currentUploadStorageDelta(fsHelper *FSHelper, repoID, parentDir, filename s
 		return 0, 0, fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
 	}
 
-	var dirEntries []FSEntry
-	if parentDir == "/" {
-		dirEntries = parentResult.Entries
-	} else {
-		if parentResult.TargetEntry == nil {
-			return 0, 0, errParentDirectoryNotFound
-		}
-		dirEntries, err = fsHelper.GetDirectoryEntries(repoID, parentResult.TargetFSID)
-		if err != nil {
-			return 0, 0, fmt.Errorf("failed to read parent directory: %w", err)
-		}
+	dirEntries, err := fsHelper.destinationFolderEntries(repoID, parentDir, parentResult)
+	if err != nil {
+		return 0, 0, err
 	}
 
 	storageDeltaBytes := fileSize
 	storageDeltaFiles := int64(1)
 	if existing := FindEntryInList(dirEntries, filename); existing != nil && replace {
+		if isDirectoryEntry(existing) {
+			return 0, 0, errReplacesFolder
+		}
 		storageDeltaBytes = fileSize - existing.Size
 		storageDeltaFiles = 0
 	}
@@ -3724,17 +3712,9 @@ func (h *FileHandler) finalizeStoredUploadMetadataOnce(fsHelper *FSHelper, orgID
 		return "", 0, 0, fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
 	}
 
-	var dirEntries []FSEntry
-	if parentDir == "/" {
-		dirEntries = parentResult.Entries
-	} else {
-		if parentResult.TargetEntry == nil {
-			return "", 0, 0, errParentDirectoryNotFound
-		}
-		dirEntries, err = fsHelper.GetDirectoryEntries(repoID, parentResult.TargetFSID)
-		if err != nil {
-			return "", 0, 0, fmt.Errorf("failed to read parent directory: %w", err)
-		}
+	dirEntries, err := fsHelper.destinationFolderEntries(repoID, parentDir, parentResult)
+	if err != nil {
+		return "", 0, 0, err
 	}
 
 	actualFilename := filename
@@ -3742,6 +3722,9 @@ func (h *FileHandler) finalizeStoredUploadMetadataOnce(fsHelper *FSHelper, orgID
 	storageDeltaFiles := int64(1)
 	if existing := FindEntryInList(dirEntries, filename); existing != nil {
 		if replace {
+			if isDirectoryEntry(existing) {
+				return "", 0, 0, errReplacesFolder
+			}
 			storageDeltaBytes = fileSize - existing.Size
 			storageDeltaFiles = 0
 			dirEntries = RemoveEntryFromList(dirEntries, filename)
@@ -3907,6 +3890,9 @@ func (h *FileHandler) copyBatchFiles(c *gin.Context, srcPaths []string, srcRepoI
 				return
 			case errors.Is(err, ErrBatchDestinationNotFound):
 				c.JSON(http.StatusNotFound, gin.H{"error": "destination directory not found"})
+				return
+			case errors.Is(err, errDestinationIsFile):
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			case errors.Is(err, ErrBatchItemLocked):
 				c.JSON(http.StatusForbidden, gin.H{"error": "file is locked by another user"})
@@ -4564,17 +4550,9 @@ func (h *FileHandler) RevertFile(c *gin.Context) {
 			return fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
 		}
 
-		var parentEntries []FSEntry
-		if parentDir == "/" {
-			parentEntries = result.Entries
-		} else {
-			if result.TargetFSID == "" || result.TargetEntry == nil {
-				return errParentDirectoryNotFound
-			}
-			parentEntries, err = fsHelper.GetDirectoryEntries(repoID, result.TargetFSID)
-			if err != nil {
-				return fmt.Errorf("failed to read parent directory: %w", err)
-			}
+		parentEntries, err := fsHelper.destinationFolderEntries(repoID, parentDir, result)
+		if err != nil {
+			return err
 		}
 
 		currentFileName := fileName
@@ -4656,6 +4634,8 @@ func (h *FileHandler) RevertFile(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
 		case errors.Is(err, errParentDirectoryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": errorMessageOrFallback(err, "parent directory does not exist, restore the folder first")})
+		case errors.Is(err, errDestinationIsFile):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		case errors.Is(err, ErrStorageQuotaExceeded):
 			c.JSON(http.StatusForbidden, gin.H{"error": "storage quota exceeded"})
 		case errors.Is(err, ErrLibraryHeadConflict):
@@ -4792,17 +4772,9 @@ func (h *FileHandler) RevertDirectory(c *gin.Context) {
 			return fmt.Errorf("%w: %v", errParentDirectoryNotFound, err)
 		}
 
-		var parentEntries []FSEntry
-		if parentDir == "/" {
-			parentEntries = result.Entries
-		} else {
-			if result.TargetFSID == "" || result.TargetEntry == nil {
-				return errParentDirectoryNotFound
-			}
-			parentEntries, err = fsHelper.GetDirectoryEntries(repoID, result.TargetFSID)
-			if err != nil {
-				return fmt.Errorf("failed to read parent directory: %w", err)
-			}
+		parentEntries, err := fsHelper.destinationFolderEntries(repoID, parentDir, result)
+		if err != nil {
+			return err
 		}
 
 		currentDirName := dirName
@@ -4883,6 +4855,8 @@ func (h *FileHandler) RevertDirectory(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
 		case errors.Is(err, errParentDirectoryNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": errorMessageOrFallback(err, "parent directory does not exist, restore the parent folder first")})
+		case errors.Is(err, errDestinationIsFile):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		case errors.Is(err, ErrStorageQuotaExceeded):
 			c.JSON(http.StatusForbidden, gin.H{"error": "storage quota exceeded"})
 		case errors.Is(err, ErrLibraryHeadConflict):

@@ -19,7 +19,16 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: group membership authority (2026-12-24, PR #350)
+## In review: destination folder checks and trash restore (2026-12-25, PR #351)
+
+Write routes refuse a file as the destination folder with `400`, and v2 and block uploads
+cannot replace a folder. A trash restore returns an item to its original folder and keeps
+both when the name is in use. Its audit found `ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01` (P1, open).
+Part of
+[pilot phase 1, item 4](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous merged slice: group membership authority (2026-12-24, PR #350)
 
 Only the owner can add a group admin or change roles, only members can list members,
 groups accept only users of their organization, and through the API a group keeps its owner
@@ -45,8 +54,7 @@ No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
 Uploads through a public link must land in the link's folder or below it; otherwise they get
 `403`. Uploads through `/seafhttp/upload-api/` cannot replace a file with a folder or
-the reverse; they get `400`. The v2 upload routes still can
-(`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`).
+the reverse; they get `400`. PR #351 does the same for the v2 upload routes.
 Compatibility: the web pages already send the link's folder. No gate closes; PRE-GC/A1 OPEN,
 GC OFF.
 
