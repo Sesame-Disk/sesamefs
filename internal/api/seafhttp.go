@@ -4278,18 +4278,9 @@ func (h *SeafHTTPHandler) lookupFileBlocksContext(ctx context.Context, hostname 
 	}
 	fileFSID := targetEntry.id
 
-	// Get block IDs and file size from fs_object. The dirent mode and target row
-	// must agree; otherwise corrupt metadata could turn a directory into an empty
-	// file response.
-	var objType string
-	err = h.db.Session().Query(`
-		SELECT obj_type, block_ids, size_bytes FROM fs_objects WHERE library_id = ? AND fs_id = ?
-	`, token.RepoID, fileFSID).WithContext(ctx).Scan(&objType, &blockIDs, &fileSize)
+	blockIDs, fileSize, err = h.readFileObject(ctx, token.RepoID, fileFSID)
 	if err != nil {
-		return nil, 0, nil, nil, nil, "", fmt.Errorf("file metadata not found: %w", err)
-	}
-	if objType != "file" {
-		return nil, 0, nil, nil, nil, "", fmt.Errorf("file metadata has unexpected object type %q", objType)
+		return nil, 0, nil, nil, nil, "", err
 	}
 
 	blockStore, storageClass, err = h.resolveLibraryBlockStoreContext(ctx, hostname, token.OrgID, token.RepoID)
@@ -4617,19 +4608,50 @@ func (h *SeafHTTPHandler) findValidatedEntryInDir(repoID, dirFSID, entryName str
 	return h.findValidatedEntryInDirContext(context.Background(), repoID, dirFSID, entryName)
 }
 
+// readDirectoryObject returns the dir_entries of a directory fs_object. Desktop clients
+// never upload the all-zeros ID of an empty directory, so that one needs no row.
+func (h *SeafHTTPHandler) readDirectoryObject(ctx context.Context, repoID, fsID string) (string, error) {
+	if fsID == emptySyncFSID40 {
+		return "[]", nil
+	}
+	var objType, dirEntries string
+	if err := h.db.Session().Query(`
+		SELECT obj_type, dir_entries FROM fs_objects WHERE library_id = ? AND fs_id = ?
+	`, repoID, fsID).WithContext(ctx).Scan(&objType, &dirEntries); err != nil {
+		return "", fmt.Errorf("failed to read directory %s: %w", fsID, err)
+	}
+	if objType != "dir" {
+		return "", fmt.Errorf("directory %s has unexpected object type %q", fsID, objType)
+	}
+	return dirEntries, nil
+}
+
+// readFileObject returns the block IDs and size of a file fs_object. The type of the row
+// must agree with the dirent that named it; otherwise corrupt metadata could turn a
+// directory into an empty file. The all-zeros ID of an empty file has no row either.
+func (h *SeafHTTPHandler) readFileObject(ctx context.Context, repoID, fsID string) (blockIDs []string, size int64, err error) {
+	if fsID == emptySyncFSID40 {
+		return nil, 0, nil
+	}
+	var objType string
+	if err := h.db.Session().Query(`
+		SELECT obj_type, block_ids, size_bytes FROM fs_objects WHERE library_id = ? AND fs_id = ?
+	`, repoID, fsID).WithContext(ctx).Scan(&objType, &blockIDs, &size); err != nil {
+		return nil, 0, fmt.Errorf("file metadata not found: %w", err)
+	}
+	if objType != "file" {
+		return nil, 0, fmt.Errorf("file metadata has unexpected object type %q", objType)
+	}
+	return blockIDs, size, nil
+}
+
 func (h *SeafHTTPHandler) findValidatedEntryInDirContext(ctx context.Context, repoID, dirFSID, entryName string) (validatedDirEntry, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	var objType, dirEntries string
-	if err := h.db.Session().Query(`
-		SELECT obj_type, dir_entries FROM fs_objects
-		WHERE library_id = ? AND fs_id = ?
-	`, repoID, dirFSID).WithContext(ctx).Scan(&objType, &dirEntries); err != nil {
-		return validatedDirEntry{}, fmt.Errorf("failed to read directory %s: %w", dirFSID, err)
-	}
-	if objType != "dir" {
-		return validatedDirEntry{}, fmt.Errorf("directory %s has unexpected object type %q", dirFSID, objType)
+	dirEntries, err := h.readDirectoryObject(ctx, repoID, dirFSID)
+	if err != nil {
+		return validatedDirEntry{}, err
 	}
 
 	entry, err := findValidatedDirEntry(dirEntries, entryName)
@@ -4901,14 +4923,9 @@ func (h *SeafHTTPHandler) prepareZipDirectoryContext(ctx context.Context, repoID
 		}
 	}
 
-	var objType, dirEntriesJSON string
-	if err := h.db.Session().Query(`
-		SELECT obj_type, dir_entries FROM fs_objects WHERE library_id = ? AND fs_id = ?
-	`, repoID, dirFSID).WithContext(ctx).Scan(&objType, &dirEntriesJSON); err != nil {
-		return nil, fmt.Errorf("failed to read directory %s: %w", dirFSID, err)
-	}
-	if objType != "dir" {
-		return nil, fmt.Errorf("directory %s has unexpected object type %q", dirFSID, objType)
+	dirEntriesJSON, err := h.readDirectoryObject(ctx, repoID, dirFSID)
+	if err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(dirEntriesJSON) == "[]" {
 		return nil, nil
@@ -4941,17 +4958,9 @@ func (h *SeafHTTPHandler) prepareZipDirectoryContext(ctx context.Context, repoID
 			continue
 		}
 
-		var fileObjType string
-		var blockIDs []string
-		var fileSize int64
-		err := h.db.Session().Query(`
-			SELECT obj_type, block_ids, size_bytes FROM fs_objects WHERE library_id = ? AND fs_id = ?
-		`, repoID, id).WithContext(ctx).Scan(&fileObjType, &blockIDs, &fileSize)
+		blockIDs, fileSize, err := h.readFileObject(ctx, repoID, id)
 		if err != nil {
 			return nil, fmt.Errorf("load blocks for %s: %w", entryPath, err)
-		}
-		if fileObjType != "file" {
-			return nil, fmt.Errorf("file %s has unexpected object type %q", entryPath, fileObjType)
 		}
 		if budget != nil {
 			if err := budget.noteFile(fileSize); err != nil {

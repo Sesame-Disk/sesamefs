@@ -945,11 +945,7 @@ func (h *ShareLinkViewHandler) handleShareLinkRaw(c *gin.Context, sl *shareLinkD
 
 	// Metadata, encryption and ETag checks are cheap gates shared with FileView;
 	// 304/403/404 responses must not consume link_raw capacity.
-	var blockIDs []string
-	var fileSize int64
-	err := h.db.Session().Query(`
-		SELECT block_ids, size_bytes FROM fs_objects WHERE library_id = ? AND fs_id = ?
-	`, sl.libraryID, sl.targetEntry.ID).Scan(&blockIDs, &fileSize)
+	blockIDs, fileSize, err := NewFSHelper(h.db).fileBlocks(c.Request.Context(), sl.libraryID, sl.targetEntry.ID)
 	if err != nil {
 		slog.Error("Failed to get file block IDs for share link raw", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to get file metadata"})
@@ -1162,11 +1158,7 @@ func (h *ShareLinkViewHandler) readFileContentAsText(ctx context.Context, sl *sh
 
 	const maxTextSize = 1 * 1024 * 1024 // 1MB limit for inline text content
 
-	var blockIDs []string
-	var fileSize int64
-	err := h.db.Session().Query(`
-		SELECT block_ids, size_bytes FROM fs_objects WHERE library_id = ? AND fs_id = ?
-	`, sl.libraryID, sl.targetEntry.ID).WithContext(ctx).Scan(&blockIDs, &fileSize)
+	blockIDs, fileSize, err := NewFSHelper(h.db).fileBlocks(ctx, sl.libraryID, sl.targetEntry.ID)
 	if err != nil {
 		return "", fmt.Errorf("read file block ids for inline text: %w", err)
 	}

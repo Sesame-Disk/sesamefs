@@ -12873,15 +12873,20 @@ fixed:
 
 ### ISSUE-DESKTOP-EMPTY-FILE-DOWNLOAD-01: Empty files from desktop clients cannot be downloaded from the web
 
-**Status**: 🔴 Open — found 2026-12-26 in the #352 audit; reproduced with a real `seaf-cli` client; pre-existing
-**Severity**: Medium (P2 — one empty file blocks the ZIP of its whole folder; no content is lost). Close before the pilot
-**Affected**: file download and ZIP in `internal/api/seafhttp.go`; to check: previews
-(`internal/api/v2/fileview.go`) and public links (`internal/api/v2/sharelink_view.go`)
+**Status**: ✅ Resolved 2026-12-26 in PR #353 — found in the #352 audit; reproduced with a real `seaf-cli` client; pre-existing
+**Severity**: Medium (P2 — one empty file or folder blocked the ZIP of every folder above it; no content was lost)
+**Affected**: `internal/api/seafhttp.go`, `internal/api/v2/fileview.go`, `internal/api/v2/sharelink_view.go`
 
-These readers look for the row of the all-zeros ID described above, which is missing or has no
-type. The download and the ZIP answer `503` with `Retry-After`, so a client retries for
-nothing. Sync is not affected. **Fix:** take that ID as a file with no blocks in every reader,
-and test each one with a file created by a desktop client.
+These readers looked for the row of the all-zeros ID described above, which is missing or has
+no type. Downloads, ZIPs and public pages answered `503` with `Retry-After`, so a client
+retried for nothing; previews answered `500` and file history `404`. Sync was not affected.
+
+They now read files through one function per package that takes that ID as an empty file, and
+the ZIP takes it as an empty folder. Any other missing object is still an error.
+`TestEmptyItemsOfDesktopClientsCanBeDownloaded` failed before and passes after, with no row
+and with a row without type; `TestDownloadsRefuseAMissingObject` covers the other objects.
+
+A ZIP leaves out empty folders, whichever client created them. That did not change.
 
 ### ISSUE-WEB-ASYNC-COPY-MOVE-REASON-01: The web does not say why a copy or move to another library failed
 

@@ -608,11 +608,7 @@ func (h *FileViewHandler) ServeRawFile(c *gin.Context) {
 	}
 
 	// Get block IDs and file size from the fs_object
-	var blockIDs []string
-	var fileSize int64
-	err = h.db.Session().Query(`
-		SELECT block_ids, size_bytes FROM fs_objects WHERE library_id = ? AND fs_id = ?
-	`, repoID, result.TargetEntry.ID).Scan(&blockIDs, &fileSize)
+	blockIDs, fileSize, err := fsHelper.fileBlocks(c.Request.Context(), repoID, result.TargetEntry.ID)
 	if err != nil {
 		log.Printf("[ServeRawFile] Failed to get block IDs: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read file metadata"})
@@ -1223,10 +1219,7 @@ func (h *FileViewHandler) DownloadHistoricFile(c *gin.Context) {
 	ctx := lifecycle.PreparationContext()
 
 	// Look up block IDs directly from the FS object ID (skip HEAD commit traversal)
-	var blockIDs []string
-	err = h.db.Session().Query(`
-		SELECT block_ids FROM fs_objects WHERE library_id = ? AND fs_id = ?
-	`, repoID, objID).WithContext(ctx).Scan(&blockIDs)
+	blockIDs, _, err := NewFSHelper(h.db).fileBlocks(ctx, repoID, objID)
 	if err != nil {
 		releaseFileViewDownloadPreparationFailure(lifecycle, err)
 		log.Printf("[DownloadHistoricFile] FS object not found: repo=%s obj=%s err=%v", repoID, objID, err)
@@ -1403,11 +1396,7 @@ func (h *FileViewHandler) ServeHistoricFileRaw(c *gin.Context) {
 	}
 
 	// Look up block IDs and file size from the FS object
-	var blockIDs []string
-	var fileSize int64
-	err = h.db.Session().Query(`
-		SELECT block_ids, size_bytes FROM fs_objects WHERE library_id = ? AND fs_id = ?
-	`, repoID, objID).Scan(&blockIDs, &fileSize)
+	blockIDs, fileSize, err := NewFSHelper(h.db).fileBlocks(c.Request.Context(), repoID, objID)
 	if err != nil {
 		log.Printf("[ServeHistoricFileRaw] FS object not found: repo=%s obj=%s err=%v", repoID, objID, err)
 		c.JSON(http.StatusNotFound, gin.H{"error": "file revision not found"})

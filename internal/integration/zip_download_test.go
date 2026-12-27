@@ -85,7 +85,7 @@ func TestRegionPinnedZipDownload(t *testing.T) {
 		t.Fatalf("expected zip_token in zip task response: %v", zipTaskPayload)
 	}
 
-	zipResp := adminClient.GetWithHost(t, fmt.Sprintf("/seafhttp/zip/%s", zipToken), requestHost)
+	zipResp := waitForRateLimit(func() *http.Response { return adminClient.GetWithHost(t, "/seafhttp/zip/"+zipToken, requestHost) })
 	expectStatus(t, zipResp, http.StatusOK)
 	zipBody, err := io.ReadAll(zipResp.Body)
 	zipResp.Body.Close()
@@ -244,7 +244,7 @@ func TestZipDownloadFailsBeforeHeadersWhenLegacyMappingIsMissing(t *testing.T) {
 		t.Fatalf("expected zip_token in zip task response: %v", zipTaskPayload)
 	}
 
-	zipResp := adminClient.GetWithHost(t, fmt.Sprintf("/seafhttp/zip/%s", zipToken), requestHost)
+	zipResp := waitForRateLimit(func() *http.Response { return adminClient.GetWithHost(t, "/seafhttp/zip/"+zipToken, requestHost) })
 	expectStatus(t, zipResp, http.StatusServiceUnavailable)
 	if got := zipResp.Header.Get("Retry-After"); got == "" {
 		zipResp.Body.Close()

@@ -315,8 +315,14 @@ func TestLegacyShareLinkCreationRequiresLibraryAuthority(t *testing.T) {
 // shares one per-address rate limit on these routes, so it waits out a 429.
 func visitPublicLink(t *testing.T, path string) *http.Response {
 	t.Helper()
+	return waitForRateLimit(func() *http.Response { return adminClient.DoAnonymous(t, http.MethodGet, path) })
+}
+
+// waitForRateLimit repeats a request while the server answers 429. Tests share the limits
+// of public links and ZIPs because all of them come from one address.
+func waitForRateLimit(request func() *http.Response) *http.Response {
 	for attempt := 0; ; attempt++ {
-		resp := adminClient.DoAnonymous(t, http.MethodGet, path)
+		resp := request()
 		if resp.StatusCode != http.StatusTooManyRequests || attempt == 20 {
 			return resp
 		}
