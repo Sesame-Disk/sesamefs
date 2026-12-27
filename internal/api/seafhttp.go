@@ -2987,7 +2987,7 @@ func (h *SeafHTTPHandler) directoryEntriesAtPath(repoID, rootFSID, dirPath strin
 }
 
 func (h *SeafHTTPHandler) readDirectoryEntries(repoID, fsID string) ([]map[string]interface{}, error) {
-	if fsID == "" {
+	if fsID == "" || fsID == emptySyncFSID40 {
 		return []map[string]interface{}{}, nil
 	}
 	var entriesJSON string
@@ -3760,19 +3760,12 @@ func (h *SeafHTTPHandler) addFileToDirectory(repoID, rootFSID, parentDir, filena
 	log.Printf("[addFileToDirectory] rootFSID=%s, parentDir=%s, filename=%s, replace=%v", rootFSID, parentDir, filename, replace)
 
 	// Get root directory entries
-	var rootEntriesJSON string
-	err := h.db.Session().Query(`
-		SELECT dir_entries FROM fs_objects WHERE library_id = ? AND fs_id = ?
-	`, repoID, rootFSID).Scan(&rootEntriesJSON)
+	if rootFSID == "" {
+		return "", "", errors.New("failed to get root entries: the root has no fs_id")
+	}
+	rootEntries, err := h.readDirectoryEntries(repoID, rootFSID)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to get root entries: %w", err)
-	}
-
-	var rootEntries []map[string]interface{}
-	if rootEntriesJSON != "" && rootEntriesJSON != "[]" {
-		if err := json.Unmarshal([]byte(rootEntriesJSON), &rootEntries); err != nil {
-			return "", "", fmt.Errorf("failed to parse root entries: %w", err)
-		}
 	}
 
 	if parentDir == "/" {
@@ -3899,19 +3892,15 @@ func (h *SeafHTTPHandler) traverseAndAddFile(repoID string, currentFSID string, 
 	// Look for existing directory
 	for i, entry := range entries {
 		if entry["name"] == dirName {
-			childFSID = entry["id"].(string)
+			childFSID, _ = entry["id"].(string)
 			childIdx = i
-
-			// Get child directory entries
-			var childEntriesJSON string
-			err := h.db.Session().Query(`
-				SELECT dir_entries FROM fs_objects WHERE library_id = ? AND fs_id = ?
-			`, repoID, childFSID).Scan(&childEntriesJSON)
+			if childFSID == "" {
+				return "", "", fmt.Errorf("failed to get child directory: %s has no fs_id", dirName)
+			}
+			var err error
+			childEntries, err = h.readDirectoryEntries(repoID, childFSID)
 			if err != nil {
 				return "", "", fmt.Errorf("failed to get child directory: %w", err)
-			}
-			if childEntriesJSON != "" && childEntriesJSON != "[]" {
-				json.Unmarshal([]byte(childEntriesJSON), &childEntries)
 			}
 			break
 		}
