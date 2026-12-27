@@ -602,7 +602,7 @@ func (h *FileViewHandler) ServeRawFile(c *gin.Context) {
 	// does not open a block reader, so 304 and 413 responses avoid admission.
 	fsHelper := NewFSHelper(h.db)
 	result, err := fsHelper.TraverseToPath(repoID, filePath)
-	if err != nil || result.TargetEntry == nil {
+	if err != nil || result.TargetEntry == nil || isDirectoryEntry(result.TargetEntry) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
 		return
 	}

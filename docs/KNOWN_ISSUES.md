@@ -12886,6 +12886,10 @@ the ZIP takes it as an empty folder. Any other missing object is still an error.
 `TestEmptyItemsOfDesktopClientsCanBeDownloaded` failed before and passes after, with no row
 and with a row without type; `TestDownloadsRefuseAMissingObject` covers the other objects.
 
+The preview and the public file routes did not check whether the path was a folder, so they
+could serve any folder as an empty file, and a public download of a folder created a link
+that failed. They now answer `404`.
+
 A ZIP leaves out empty folders, whichever client created them. That did not change.
 
 ### ISSUE-WEB-ASYNC-COPY-MOVE-REASON-01: The web does not say why a copy or move to another library failed

@@ -140,6 +140,15 @@ func TestEmptyItemsOfDesktopClientsCanBeDownloaded(t *testing.T) {
 				resp := visitPublicLink(t, "/api/v2.1/share-links/"+link+"/files/bootstrap/?p=/folder/"+name)
 				assertStatus(t, "public page of "+name, resp, http.StatusOK)
 			}
+			// A folder is not a file, whether it is empty or not.
+			for _, path := range []string{"/folder/nothing", "/folder"} {
+				assertStatus(t, "preview of folder "+path, c.Get(t, "/repo/"+repoID+"/raw"+path), http.StatusNotFound)
+				page := "/d/" + link + "/files/?p=" + path
+				assertStatus(t, "public preview of folder "+path, visitPublicLink(t, page+"&raw=1"), http.StatusNotFound)
+				assertStatus(t, "public download of folder "+path, visitPublicLink(t, page+"&dl=1"), http.StatusNotFound)
+				assertStatus(t, "public file page of folder "+path,
+					visitPublicLink(t, "/api/v2.1/share-links/"+link+"/files/bootstrap/?p="+path), http.StatusNotFound)
+			}
 			if untypedRow {
 				return // The server limits how many ZIPs a client can start per minute.
 			}

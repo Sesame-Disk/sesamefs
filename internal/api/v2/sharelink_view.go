@@ -840,7 +840,7 @@ func (h *ShareLinkViewHandler) GetShareLinkFileBootstrap(c *gin.Context) {
 	}
 
 	result, err := fsHelper.TraverseToPathFromRoot(sl.libraryID, rootFSID, fullPath)
-	if err != nil || result.TargetEntry == nil {
+	if err != nil || result.TargetEntry == nil || isDirectoryEntry(result.TargetEntry) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "shared file not found"})
 		return
 	}
@@ -1607,7 +1607,7 @@ func (h *ShareLinkViewHandler) ServeShareLinkFilePage(c *gin.Context) {
 	}
 
 	result, err := fsHelper.TraverseToPathFromRoot(sl.libraryID, rootFSID, fullPath)
-	if err != nil || result.TargetEntry == nil {
+	if err != nil || result.TargetEntry == nil || isDirectoryEntry(result.TargetEntry) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "shared file not found"})
 		return
 	}

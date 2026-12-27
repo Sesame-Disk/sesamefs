@@ -278,6 +278,7 @@ const emptyFSID = "0000000000000000000000000000000000000000"
 
 // fileBlocks returns the block IDs and the size of a file fs_object. Every reader of file
 // content uses it, so an empty file from a desktop client is served as an empty file.
+// An empty folder has the same ID: a caller that starts from a path must refuse folders first.
 func (h *FSHelper) fileBlocks(ctx context.Context, repoID, fsID string) (blockIDs []string, size int64, err error) {
 	if fsID == emptyFSID {
 		return nil, 0, nil

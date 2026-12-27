@@ -13,7 +13,8 @@ Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mecha
 Desktop clients never upload an object for an empty file or folder. Downloading or
 previewing one from the web, its history or a public link answered an error, and one of them
 blocked the ZIP of every folder above it. They are now served as empty. Any other missing
-object is still an error. Closes `ISSUE-DESKTOP-EMPTY-FILE-DOWNLOAD-01`.
+object is still an error. The preview and public file routes now answer `404` for a folder,
+which they could serve as an empty file. Closes `ISSUE-DESKTOP-EMPTY-FILE-DOWNLOAD-01`.
 
 ## 2026-12-25 — Refuse changes to a folder that cannot be read (PR #352)
 
