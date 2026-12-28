@@ -1189,7 +1189,10 @@ flag were on*.
     `DELETE /api/v2/repos/:repo_id/block-upload-session/` with `X-Block-Upload-Session`
     closes the session and frees its slot.
     - It takes the same LWT claim as the commit, so exactly one of the two wins. A
-      committed session answers `409` and is left alone.
+      published session answers `409` and is left alone. A commit still running also
+      answers `409` and goes on, but the slot is freed at once; if that commit fails, it
+      closes the session instead of reopening it.
+    - A read-only credential gets `403`. A user who lost write permission can release.
     - The session row stays, closed. `/blocks/check`, `/blocks/upload` and the commit answer
       `409`; a `401` would make the web log the user out. Repeating the release is safe and
       never frees a slot that a newer session took.
@@ -1199,7 +1202,11 @@ flag were on*.
       for up to 48 h. Staged blocks are not removed, so the slot cap (item 1) limits open
       sessions, not what a user stages and releases over 48 h; the traffic quota still
       counts every block.
-    - Tests: `TestReleasedBlockUploadSessionsDoNotBlockTheUser` and the "releasing the
+    - **To check on three regions before flag-ON:** `/blocks/check` and `/blocks/upload`
+      read the session at `LOCAL_QUORUM`, so another region can accept a late block for a
+      moment after a release or a commit. It cannot publish a file: the claim is global.
+    - Tests: `TestReleasedBlockUploadSessionsDoNotBlockTheUser`,
+      `TestReleaseDuringACommitFreesTheSlot` and the "releasing the
       session" Jest group.
 20. **[Open — P1/P2 diagnostic] `409 block id mapping conflict` on `/blocks/upload`.**
     NOT caused by the throughput work; a backend/block-upload issue. The verified web

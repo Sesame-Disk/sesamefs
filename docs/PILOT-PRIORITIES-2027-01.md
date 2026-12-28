@@ -131,7 +131,8 @@ Tracked as `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`; the full checklist is in
    Closed in PR #351: both requests now get `400`.
 3. **Make the 64 MB limit configurable** and lower it so that every eligible file above one
    chunk uses blocks.
-4. **Test it in a real browser**: large file, cancel, retry, closed tab, region change.
+4. **Test it in a real browser**: large file, cancel, retry, closed tab, region change. Also
+   check that a cancelled upload stops accepting blocks in every region.
 5. Recheck the `block id mapping conflict` diagnosis (item 20 of that list).
 6. ✅ **A folder it could not read was taken as empty** (`ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01`,
    P1). Closed in PR #352: the commit gets `503` and the client retries it.

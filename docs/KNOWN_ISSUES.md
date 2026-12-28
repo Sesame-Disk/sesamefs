@@ -2102,6 +2102,8 @@ Before turning it on:
 - The client uses it only from 64 MB, a default that the server never sends. Smaller files,
   folders, encrypted libraries and public links stay on `ISSUE-UPLOAD-CHUNK-MULTINODE-01`.
 - No real-browser test exists (item 4), and item 20 needs a recheck.
+- Check on three regions that a released or committed session stops accepting blocks
+  everywhere; another region can lag for a moment (item 19).
 
 ### ISSUE-UPLOAD-CHUNK-MULTINODE-01: Chunked Upload Chunk State Is Node-Local
 

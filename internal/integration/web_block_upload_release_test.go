@@ -8,6 +8,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	gocql "github.com/apache/cassandra-gocql-driver/v2"
+	"github.com/google/uuid"
+
+	"github.com/Sesame-Disk/sesamefs/internal/apikeys"
 )
 
 func releaseBlockSession(t *testing.T, c *testClient, repoID, session string) int {
@@ -65,6 +70,14 @@ func TestReleasedBlockUploadSessionsDoNotBlockTheUser(t *testing.T) {
 	release("no session", c, repoID, "", http.StatusBadRequest)
 	refused("refused releases free nothing")
 
+	orgUUID, userUUID := gocql.UUID(uuid.MustParse(tenant.orgID)), gocql.UUID(uuid.MustParse(tenant.userID))
+	keys := apikeys.NewManager(shareProjectionDBForTest(t))
+	t.Cleanup(keys.Stop)
+	reader, _ := mintScopedKeyClient(t, keys, orgUUID, userUUID, "release-reader", apikeys.ScopeRead)
+	if got := releaseBlockSession(t, reader, repoID, open[0]); got != http.StatusForbidden {
+		t.Errorf("read-only key of the same user: status %d, want 403", got)
+	}
+
 	release("release", c, repoID, open[0], http.StatusOK)
 	// 409 and not 401: the web logs the user out on a 401.
 	assertStatus(t, "block after release", webUploadBlock(t, c, open[0], content), http.StatusConflict)
@@ -114,4 +127,103 @@ func TestReleasedBlockUploadSessionsDoNotBlockTheUser(t *testing.T) {
 		webCreateBlockSession(t, c, repoID, "/", size)
 	}
 	refused("every slot was free, and no more than that")
+}
+
+// A cancel can arrive while the commit is running. If that commit then fails, nobody is
+// left to release the session again, so it must not come back holding a slot.
+func TestReleaseDuringACommitFreesTheSlot(t *testing.T) {
+	const slots = 8
+	c := provisionIsolatedTenant(t, "release-during-commit").client
+	database := shareProjectionDBForTest(t)
+	repoID := createTestLibrary(t, c, fmt.Sprintf("inttest-wbu-release-commit-%d", time.Now().UnixNano()))
+	content := []byte(fmt.Sprintf("release during commit %d", time.Now().UnixNano()))
+	size := int64(len(content))
+	claimed := func() string {
+		t.Helper()
+		session := webCreateBlockSession(t, c, repoID, "/", size)
+		if applied, err := database.ClaimBlockUploadSessionForCommit(session, "digest"); err != nil || !applied {
+			t.Fatalf("claim: applied=%v err=%v", applied, err)
+		}
+		return session
+	}
+	fail := func(session string) {
+		t.Helper()
+		if err := database.ReleaseBlockUploadSessionCommit(session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	committed := func(session string) bool {
+		t.Helper()
+		s, found, err := database.GetBlockUploadSession(session)
+		if err != nil || !found {
+			t.Fatalf("read session: found=%v err=%v", found, err)
+		}
+		return s.Committed
+	}
+	expectAllFree := func(t *testing.T, label string) {
+		t.Helper()
+		var opened []string
+		for i := 0; i < slots; i++ {
+			resp := c.PostJSON(t, "/api/v2/repos/"+repoID+"/block-upload-session/", map[string]interface{}{"parent_dir": "/", "size": size})
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("%s: only %d of %d slots are free", label, i, slots)
+				resp.Body.Close()
+				break
+			}
+			session, _ := getJSONMap(t, resp)["session_id"].(string)
+			opened = append(opened, session)
+		}
+		for _, session := range opened {
+			releaseBlockSession(t, c, repoID, session)
+		}
+	}
+
+	t.Run("commit fails after the cancel", func(t *testing.T) {
+		session := claimed()
+		if got := releaseBlockSession(t, c, repoID, session); got != http.StatusConflict {
+			t.Fatalf("release during a commit: status %d, want 409", got)
+		}
+		expectAllFree(t, "while the commit runs")
+		fail(session)
+		if !committed(session) {
+			t.Error("the failed commit reopened a cancelled session")
+		}
+		assertStatus(t, "block after the failed commit", webUploadBlock(t, c, session, content), http.StatusConflict)
+		releaseBlockSession(t, c, repoID, session)
+	})
+	t.Run("commit fails without a cancel", func(t *testing.T) {
+		session := claimed()
+		fail(session)
+		if committed(session) {
+			t.Error("the client cannot retry a failed commit")
+		}
+		if got := releaseBlockSession(t, c, repoID, session); got != http.StatusOK {
+			t.Errorf("release: status %d, want 200", got)
+		}
+		expectAllFree(t, "after the release")
+	})
+	t.Run("failing commits race with cancels", func(t *testing.T) {
+		for i := 0; i < 8; i++ {
+			session := webCreateBlockSession(t, c, repoID, "/missing", size)
+			webUploadBlock(t, c, session, content).Body.Close()
+			var released int
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				time.Sleep(time.Duration(i) * 5 * time.Millisecond)
+				released = releaseBlockSession(t, c, repoID, session)
+			}()
+			resp := webCommit(t, c, repoID, map[string]interface{}{
+				"session": session, "parent_dir": "/missing", "filename": "file.txt", "size": size, "blocks": blocksManifest([][]byte{content}),
+			})
+			resp.Body.Close()
+			wg.Wait()
+			t.Logf("commit %d, release %d", resp.StatusCode, released)
+			if resp.StatusCode == http.StatusOK {
+				t.Error("committed into a missing folder")
+			}
+		}
+		expectAllFree(t, "after every race")
+	})
 }

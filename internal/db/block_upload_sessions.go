@@ -249,14 +249,31 @@ func (db *DB) ClaimBlockUploadSessionForCommit(sessionID, manifestDigest string)
 }
 
 // ReleaseBlockUploadSessionCommit reverts a commit claim so a retry can proceed
-// after a failed finalize. Idempotent.
+// after a failed finalize. Idempotent. A session that was cancelled while the commit ran
+// has lost its slot; it is closed instead, because no client is left to retry it.
 func (db *DB) ReleaseBlockUploadSessionCommit(sessionID string) error {
 	if err := db.Session().Query(`
 		UPDATE block_upload_sessions USING TTL ? SET committed = false WHERE session_id = ?
 	`, BlockUploadSessionTTLSeconds, sessionID).Exec(); err != nil {
 		return fmt.Errorf("release block upload session commit claim: %w", err)
 	}
-	return nil
+	s, found, err := db.GetBlockUploadSession(sessionID)
+	if err != nil || !found || s.Slot < 0 {
+		return err
+	}
+	var holder string
+	err = db.Session().Query(`
+		SELECT session_id FROM block_upload_session_slots_by_user
+		WHERE org_id = ? AND user_id = ? AND slot = ?
+	`, s.OrgID, s.UserID, s.Slot).Scan(&holder)
+	if err != nil && !errors.Is(err, gocql.ErrNotFound) {
+		return fmt.Errorf("read block upload session slot: %w", err)
+	}
+	if holder == sessionID {
+		return nil
+	}
+	_, err = db.ClaimBlockUploadSessionForCommit(sessionID, releasedBlockUploadSessionDigest)
+	return err
 }
 
 // releasedBlockUploadSessionDigest stands in the manifest_digest of a session that was
@@ -270,28 +287,35 @@ func (s BlockUploadSession) Released() bool {
 
 // ReleaseBlockUploadSession closes an upload that will not finish and frees its slot. It
 // takes the same claim as a commit, so exactly one of the two wins: false means that a
-// commit did, and the session is left alone. The row stays, closed, until its TTL. That
-// way nobody can keep staging blocks without a slot, and a repeated release can free a
-// slot that the first one could not.
+// commit has the session, published or still running. A running commit goes on, but the
+// slot is freed all the same: if the commit fails, ReleaseBlockUploadSessionCommit sees
+// that and closes the session.
+//
+// The row stays, closed, until its TTL. That way nobody can keep staging blocks without a
+// slot, and a repeated release can free a slot that the first one could not.
 func (db *DB) ReleaseBlockUploadSession(s BlockUploadSession) (bool, error) {
-	if !s.Committed {
-		applied, err := db.ClaimBlockUploadSessionForCommit(s.SessionID, releasedBlockUploadSessionDigest)
+	claim := func() (bool, error) {
+		return db.ClaimBlockUploadSessionForCommit(s.SessionID, releasedBlockUploadSessionDigest)
+	}
+	closed, err := claim()
+	if err != nil {
+		return false, err
+	}
+	if !closed {
+		current, found, err := db.GetBlockUploadSession(s.SessionID)
 		if err != nil {
 			return false, err
 		}
-		if !applied {
-			current, found, err := db.GetBlockUploadSession(s.SessionID)
-			if err != nil {
-				return false, err
-			}
-			if found && !current.Released() {
-				return false, nil
-			}
-		}
-	} else if !s.Released() {
-		return false, nil
+		closed = !found || current.Released()
 	}
-	return true, db.CleanupCommittedBlockUploadSessionCaps(s)
+	if err := db.CleanupCommittedBlockUploadSessionCaps(s); err != nil {
+		return false, err
+	}
+	if !closed {
+		// The commit may have failed, and looked at the slot, just before it was freed.
+		return claim()
+	}
+	return true, nil
 }
 
 // BlockHasReferrer reports whether a specific (block, referrer) reference row
