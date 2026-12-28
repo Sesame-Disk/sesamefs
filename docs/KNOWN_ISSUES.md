@@ -2095,8 +2095,9 @@ of an upload, where the chunked flow loses the file
 ([evidence](./PILOT-PRIORITIES-2027-01.md#checked-on-three-regions-2026-12-23-main134c6fa3f)).
 Before turning it on:
 
-- An abandoned upload holds one of the user's 8 session slots for 48 hours; after 8, the next
-  one gets `429`. Needs an explicit release on cancel and on failure
+- ✅ Closed in PR #354: 8 abandoned uploads blocked the user's next one with `429` for 48
+  hours. The web now releases them on cancel, on failure and when the page closes. A browser
+  that dies still holds one slot until it expires
   ([item 19](./WEB-BLOCK-UPLOAD.md#known-issues--deferred-debts-tracked--gated-by-the-flag-being-off-in-prod)).
 - The client uses it only from 64 MB, a default that the server never sends. Smaller files,
   folders, encrypted libraries and public links stay on `ISSUE-UPLOAD-CHUNK-MULTINODE-01`.

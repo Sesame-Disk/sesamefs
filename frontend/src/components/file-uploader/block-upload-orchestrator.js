@@ -282,6 +282,16 @@ function waitWithAbort(ms, signal) {
   });
 }
 
+// rejectOnAbort stops waiting for a promise when the signal aborts. The work goes on.
+function rejectOnAbort(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 // browserSupportsBlockUpload reports whether the runtime can run the flow
 // (Web Worker + SubtleCrypto over a secure context). When false, callers fall
 // back to the resumable.js uploader.
@@ -673,7 +683,47 @@ async function commitFromManifest(api, repoID, manifest, { signal, attempts, bas
 // uploadFileViaBlocks runs the full flow and resolves to the commit response
 // (array with { name, id, size }). Throws on unrecoverable errors so the caller
 // can fall back to the legacy uploader.
-export async function uploadFileViaBlocks(file, {
+//
+// Every attempt opens its own session, so one that fails, is cancelled or dies with the
+// page releases it. Otherwise it would hold one of the user's slots for 48 hours. A lost
+// release only costs that slot. The server refuses to release a committed session.
+export async function uploadFileViaBlocks(file, options = {}) {
+  const { api = seafileAPI, repoID } = options;
+  let session = null;
+  let ended = false;
+  const release = async () => {
+    ended = true;
+    const id = session;
+    session = null;
+    if (!id) return;
+    try {
+      await api.releaseBlockUploadSession(repoID, id);
+    } catch (err) {
+      // Best effort: the server drops the session when it expires.
+    }
+  };
+  const onPageHide = (event) => {
+    // A persisted page may come back and go on with the upload.
+    if (!event.persisted) release();
+  };
+  // The answer to a session request can arrive after the upload was cancelled.
+  const onSession = (id) => {
+    session = id;
+    if (ended) release();
+  };
+
+  window.addEventListener('pagehide', onPageHide);
+  try {
+    return await uploadInSession(file, { ...options, onSession });
+  } catch (err) {
+    release();
+    throw err;
+  } finally {
+    window.removeEventListener('pagehide', onPageHide);
+  }
+}
+
+async function uploadInSession(file, {
   repoID,
   parentDir = '/',
   filename,
@@ -705,8 +755,9 @@ export async function uploadFileViaBlocks(file, {
   onPlan,
   waitForUploadSlot,
   onReadyForUpload,
+  onSession,
   signal,
-} = {}) {
+}) {
   if (!repoID) throw new Error('repoID is required');
   const name = filename || file.name;
   // Control-plane (session/check/commit) config: bound the wait so a half-open
@@ -721,9 +772,16 @@ export async function uploadFileViaBlocks(file, {
 
   throwIfAborted(signal);
 
-  // 1. Server-issued session.
+  // 1. Server-issued session. The request itself is not aborted on cancel: the server
+  // may have created the session already, and its ID is needed to release it.
+  const createSession = () => api
+    .createBlockUploadSession(repoID, parentDir, file && file.size, { timeout: controlPlaneTimeoutMs })
+    .then((resp) => {
+      onSession(resp.data.session_id);
+      return resp;
+    });
   const sessionResp = await withControlPlaneRetry(
-    () => api.createBlockUploadSession(repoID, parentDir, file && file.size, ctrlConfig),
+    () => rejectOnAbort(createSession(), signal),
     controlPlaneRetries,
     { signal, baseMs: controlPlaneRetryBaseMs },
   );

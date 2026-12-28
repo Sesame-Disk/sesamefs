@@ -8,6 +8,14 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-27 — Release abandoned web block uploads (PR #354)
+
+Each web block upload holds one of 8 places per user, and only a finished one gave it back:
+after 8 cancelled or failed uploads the next got `429` for up to 48 hours. A new `DELETE` on
+`block-upload-session` closes the session and frees its place, and the web calls it on
+cancel, on failure and when the page closes. A release and a commit cannot both win. The flow
+stays off in production. Part of `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`.
+
 ## 2026-12-26 — Download empty files from desktop clients (PR #353)
 
 Desktop clients never upload an object for an empty file or folder. Downloading or

@@ -40,6 +40,81 @@ describe('shouldUseBlockUpload (encrypted-library gate)', () => {
   });
 });
 
+describe('releasing the session of an upload that does not finish', () => {
+  const setup = (overrides = {}) => ({
+    createBlockUploadSession: jest.fn().mockResolvedValue({ data: { session_id: 's1' } }),
+    checkBlocks: jest.fn().mockResolvedValue({ data: { missing: [] } }),
+    uploadBlock: jest.fn().mockResolvedValue({ data: {} }),
+    createFileFromBlocks: jest.fn().mockResolvedValue({ data: [{ name: 'big.bin' }] }),
+    releaseBlockUploadSession: jest.fn().mockResolvedValue({}),
+    ...overrides,
+  });
+  const hashFn = jest.fn().mockResolvedValue({ blocks: [{ index: 0, sha256: 'h0', size: 50 }], size: 50 });
+  const start = (api, options) => uploadFileViaBlocks(makeFile(50), { repoID: 'r1', api, hashFn, blockSize: 50, ...options });
+  const never = () => new Promise(() => {});
+  const failure = (status) => Object.assign(new Error('refused'), { response: { status, data: {} } });
+  const leavePage = (persisted) => window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }));
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  test.each([
+    ['check', { checkBlocks: jest.fn().mockRejectedValue(failure(403)) }],
+    ['block', {
+      checkBlocks: jest.fn().mockResolvedValue({ data: { missing: ['h0'] } }),
+      uploadBlock: jest.fn().mockRejectedValue(failure(409)),
+    }],
+    ['commit', { createFileFromBlocks: jest.fn().mockRejectedValue(failure(403)) }],
+  ])('a failed %s releases it once and keeps the original error', async (step, overrides) => {
+    const api = setup({ ...overrides, releaseBlockUploadSession: jest.fn().mockRejectedValue(new Error('offline')) });
+    await expect(start(api)).rejects.toThrow('refused');
+    leavePage(false);
+    expect(api.releaseBlockUploadSession.mock.calls).toEqual([['r1', 's1']]);
+  });
+
+  test('a cancel releases it', async () => {
+    const api = setup({
+      checkBlocks: jest.fn((hashes, session, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })));
+      })),
+    });
+    const controller = new AbortController();
+    const upload = start(api, { signal: controller.signal });
+    await flush();
+    controller.abort();
+    await expect(upload).rejects.toThrow('canceled');
+    expect(api.releaseBlockUploadSession.mock.calls).toEqual([['r1', 's1']]);
+  });
+
+  test('a cancel while the session is being created releases it when it arrives', async () => {
+    let answer;
+    const api = setup({ createBlockUploadSession: jest.fn(() => new Promise((resolve) => { answer = resolve; })) });
+    const controller = new AbortController();
+    const upload = start(api, { signal: controller.signal });
+    controller.abort();
+    await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    expect(api.releaseBlockUploadSession).not.toHaveBeenCalled();
+    answer({ data: { session_id: 'late' } });
+    await flush();
+    expect(api.releaseBlockUploadSession.mock.calls).toEqual([['r1', 'late']]);
+  });
+
+  test('closing the page releases it, unless the browser keeps the page', async () => {
+    const api = setup({ checkBlocks: jest.fn(never) });
+    start(api);
+    await flush();
+    leavePage(true);
+    expect(api.releaseBlockUploadSession).not.toHaveBeenCalled();
+    leavePage(false);
+    expect(api.releaseBlockUploadSession.mock.calls).toEqual([['r1', 's1']]);
+  });
+
+  test('a finished upload does not release it', async () => {
+    const api = setup();
+    await start(api);
+    leavePage(false);
+    expect(api.releaseBlockUploadSession).not.toHaveBeenCalled();
+  });
+});
+
 describe('uploadFileViaBlocks', () => {
   test('uploads only the missing blocks then commits the ordered manifest', async () => {
     const uploaded = [];

@@ -46,6 +46,7 @@ func registerRepoFileRoutes(repos *gin.RouterGroup, h *FileHandler) {
 
 	// Web content-addressed (block) upload flow.
 	registerPostWithSlashVariants(repos, "/block-upload-session", h.CreateBlockUploadSession)
+	registerDeleteWithSlashVariants(repos, "/block-upload-session", h.ReleaseBlockUploadSession)
 	registerPostWithSlashVariants(repos, "/file-from-blocks", h.CreateFileFromBlocks)
 }
 

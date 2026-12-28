@@ -1459,6 +1459,22 @@ seafileAPI.createBlockUploadSession = function (repoID, parentDir, size, config)
   return this.req.post(url, body, withBlockUploadAuthHandling(config));
 };
 
+// Tell the server that this upload will not finish, so it stops counting against the user's
+// limit of open uploads. It uses fetch with keepalive, not axios, because it must also go
+// out while the page closes, and because its failure must never log the user out.
+seafileAPI.releaseBlockUploadSession = function (repoID, session) {
+  const headers = { 'X-Block-Upload-Session': session };
+  if (this.token) {
+    headers.Authorization = 'Token ' + this.token;
+  }
+  return fetch(this.server + '/api/v2/repos/' + repoID + '/block-upload-session/', {
+    method: 'DELETE',
+    headers,
+    credentials: 'include',
+    keepalive: true,
+  });
+};
+
 // Ask which of the given SHA-256 block hashes still need to be uploaded.
 // In session mode the server reports a block as "existing" only when it is
 // commit-ready (live + present + owned by this session or a permanent

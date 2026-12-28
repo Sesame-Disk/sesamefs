@@ -259,6 +259,41 @@ func (db *DB) ReleaseBlockUploadSessionCommit(sessionID string) error {
 	return nil
 }
 
+// releasedBlockUploadSessionDigest stands in the manifest_digest of a session that was
+// released without a file. It cannot collide with a real digest, which is 64 hex digits.
+const releasedBlockUploadSessionDigest = "released"
+
+// Released reports whether the session was closed without publishing a file.
+func (s BlockUploadSession) Released() bool {
+	return s.Committed && s.ManifestDigest == releasedBlockUploadSessionDigest
+}
+
+// ReleaseBlockUploadSession closes an upload that will not finish and frees its slot. It
+// takes the same claim as a commit, so exactly one of the two wins: false means that a
+// commit did, and the session is left alone. The row stays, closed, until its TTL. That
+// way nobody can keep staging blocks without a slot, and a repeated release can free a
+// slot that the first one could not.
+func (db *DB) ReleaseBlockUploadSession(s BlockUploadSession) (bool, error) {
+	if !s.Committed {
+		applied, err := db.ClaimBlockUploadSessionForCommit(s.SessionID, releasedBlockUploadSessionDigest)
+		if err != nil {
+			return false, err
+		}
+		if !applied {
+			current, found, err := db.GetBlockUploadSession(s.SessionID)
+			if err != nil {
+				return false, err
+			}
+			if found && !current.Released() {
+				return false, nil
+			}
+		}
+	} else if !s.Released() {
+		return false, nil
+	}
+	return true, db.CleanupCommittedBlockUploadSessionCaps(s)
+}
+
 // BlockHasReferrer reports whether a specific (block, referrer) reference row
 // exists. Used to verify that a block is owned by a given upload session's
 // provisional reference ("up:<session_id>") before a commit publishes it.
