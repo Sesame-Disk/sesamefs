@@ -106,6 +106,7 @@ tracker.
 3. POST /api/v2/blocks/check + `X-Block-Upload-Session` → { existing, missing } (by SHA-256)
 4. POST /api/v2/blocks/upload + `X-Block-Upload-Session` (per missing) → store + materialize (SHA-256)
 5. POST /api/v2/repos/:repo_id/file-from-blocks/        → commit from ordered `{sha256, size}` manifest (server derives SHA-1)
+   or DELETE /api/v2/repos/:repo_id/block-upload-session/ → give up: close the session, free its slot (item 19)
 ```
 
 The resume state is the `missing` set recomputed by step 3 from shared storage —
@@ -973,6 +974,8 @@ flag were on*.
      (`resolveUploadSession` → 409): without this a client could commit once to recover
      its slot and then keep staging under the committed session for the TTL, defeating
      the cap (guarded by `TestWebBlockUploadCommittedSessionIsTerminal`).
+     A released session is terminal too, but its staged blocks stay until they expire
+     (item 19).
    - **Per-session staged-block cap (loose anti-abuse backstop).** A **bucketed
      ledger** (`block_upload_session_staged_blocks`, `((session_id, bucket),
      block_id)`, up to 64 buckets, per-row TTL — no Cassandra COUNTER) of the
@@ -1180,23 +1183,31 @@ flag were on*.
     after a full page reload the browser must re-hash the whole file before it
     can ask `/blocks/check` which blocks are still missing. The network resume is
     preserved; the cross-reload local hashing work is not.
-19. **[Open — P1, before flag-ON] Abandoned block-upload sessions hold a per-user slot
-    until TTL.** The per-user concurrent-uncommitted-session cap (item 1) claims an LWT
-    slot at `block-upload-session` creation and releases it explicitly only at commit
-    (or if the creation insert itself fails). A session abandoned AFTER creation but
-    BEFORE commit — terminal `/blocks/upload` error (e.g. `block id mapping conflict`),
-    user cancel, tab close, or any failure short of commit — keeps its slot until the
-    48 h TTL. Because the cap is per user, 8 such abandoned sessions block that user's
-    next upload (in any tab or repo) with `429 {"error":"too many concurrent uploads;
-    retry shortly"}` until TTL. **Fix:** an explicit release endpoint (e.g.
-    `DELETE /api/v2/repos/:repo_id/block-upload-session/:session_id` or
-    `.../abort`) that validates owner/org/repo, rejects a committed session, and
-    releases the slot with the same owner-checked conditional delete as commit (refs /
-    ledger left to TTL or reaped async); frontend calls it best-effort on cancel /
-    cancel-all / terminal block error / mapping conflict / session failure /
-    unmount-close. Tests: 8 sessions created→aborted then a 9th succeeds; terminal
-    error releases the slot; commit still releases as today; abort must NOT drop a
-    slot re-claimed by a newer session after the old one's TTL.
+19. **[RESOLVED, PR #354] Abandoned block-upload sessions held a per-user slot until
+    TTL.** Only a commit released the slot, so 8 cancelled or failed uploads blocked the
+    user's next one with `429` for up to 48 h. Now
+    `DELETE /api/v2/repos/:repo_id/block-upload-session/` with `X-Block-Upload-Session`
+    closes the session and frees its slot.
+    - It takes the same LWT claim as the commit, so exactly one of the two wins. A
+      published session answers `409` and is left alone. A commit still running also
+      answers `409` and goes on, but the slot is freed at once; if that commit fails, it
+      closes the session instead of reopening it.
+    - A read-only credential gets `403`. A user who lost write permission can release.
+    - The session row stays, closed. `/blocks/check`, `/blocks/upload` and the commit answer
+      `409`; a `401` would make the web log the user out. Repeating the release is safe and
+      never frees a slot that a newer session took.
+    - The web releases on failure, on cancel (also while the session is being created) and
+      when the page closes (`pagehide`, `fetch` with `keepalive`).
+    - **Remaining:** a browser or machine that dies, or a lost release, still holds its slot
+      for up to 48 h. Staged blocks are not removed, so the slot cap (item 1) limits open
+      sessions, not what a user stages and releases over 48 h; the traffic quota still
+      counts every block.
+    - **To check on three regions before flag-ON:** `/blocks/check` and `/blocks/upload`
+      read the session at `LOCAL_QUORUM`, so another region can accept a late block for a
+      moment after a release or a commit. It cannot publish a file: the claim is global.
+    - Tests: `TestReleasedBlockUploadSessionsDoNotBlockTheUser`,
+      `TestReleaseDuringACommitFreesTheSlot` and the "releasing the
+      session" Jest group.
 20. **[Open — P1/P2 diagnostic] `409 block id mapping conflict` on `/blocks/upload`.**
     NOT caused by the throughput work; a backend/block-upload issue. The verified web
     writer refuses to remap an external SHA-1 that already points at a different

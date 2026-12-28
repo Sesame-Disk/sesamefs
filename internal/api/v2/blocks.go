@@ -617,7 +617,7 @@ func (r uploadSessionResolution) deniedMessage() string {
 		return "upload is no longer allowed for this session"
 	}
 	if r == uploadSessionCommitted {
-		return "upload session already committed; start a new upload"
+		return "upload session already committed or cancelled; start a new upload"
 	}
 	return "invalid or expired upload session"
 }
@@ -655,7 +655,9 @@ func (h *BlockHandler) resolveUploadSession(c *gin.Context) (db.BlockUploadSessi
 	// to stage blocks under it would (a) leak provisional refs that can never be
 	// committed and (b) defeat max_uncommitted_block_sessions_per_user (a client
 	// could commit once to recover its budget, then keep staging for the 48h TTL).
-	// Commit idempotency (R7) is handled on the commit path, not here.
+	// Commit idempotency (R7) is handled on the commit path, not here. A released
+	// session is stored as committed and gets the same 409: a 401 would make the web
+	// log the user out when a block is still on its way after a cancel.
 	if session.Committed {
 		return db.BlockUploadSession{}, uploadSessionCommitted
 	}

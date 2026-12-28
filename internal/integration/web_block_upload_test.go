@@ -1805,6 +1805,9 @@ func TestWebBlockUploadSessionRoutesRejectRevokedSharedRepoPermission(t *testing
 	if uploadBody["error"] != "upload is no longer allowed for this session" {
 		t.Fatalf("upload after permission revocation error=%v, want upload is no longer allowed for this session", uploadBody["error"])
 	}
+	if status := releaseBlockSession(t, userClient, repoID, sessionID); status != http.StatusOK {
+		t.Fatalf("release after permission revocation status=%d, want 200", status)
+	}
 }
 
 // TestWebBlockUploadSessionStagingSkipsLogicalStorageQuota verifies R5: a block

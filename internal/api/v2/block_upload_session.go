@@ -3,6 +3,7 @@ package v2
 import (
 	"errors"
 	"io"
+	"log"
 	"net/http"
 
 	"github.com/Sesame-Disk/sesamefs/internal/db"
@@ -157,6 +158,51 @@ func (h *FileHandler) CreateBlockUploadSession(c *gin.Context) {
 		"block_size": session.BlockSizeBytes,
 		"expires_at": session.ExpiresAt.Unix(),
 	})
+}
+
+// ReleaseBlockUploadSession closes the caller's session, named in X-Block-Upload-Session,
+// when its upload was cancelled or failed. Without it the session holds one of the user's
+// slots until its TTL. The credential must allow writes, but the user needs no permission
+// on the library: one who lost it can still release.
+//
+// DELETE /api/v2/repos/:repo_id/block-upload-session/ (also mounted under /api2/)
+func (h *FileHandler) ReleaseBlockUploadSession(c *gin.Context) {
+	if h.config == nil || !h.config.WebUploads.EnableWebBlockUpload {
+		c.JSON(http.StatusNotFound, gin.H{"error": "web block upload is not enabled"})
+		return
+	}
+	if !requireContentWriteCredential(c, c.Param("repo_id")) {
+		return
+	}
+	sessionID, _ := sessionIDFromRequest(c)
+	if sessionID == "" {
+		respondBlockUploadSessionRequired(c)
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "database not available"})
+		return
+	}
+	session, found, err := h.db.GetBlockUploadSession(sessionID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read upload session"})
+		return
+	}
+	if !found || session.OrgID != c.GetString("org_id") || session.UserID != c.GetString("user_id") || session.RepoID != c.Param("repo_id") {
+		c.JSON(http.StatusNotFound, gin.H{"error": "upload session not found"})
+		return
+	}
+	released, err := h.db.ReleaseBlockUploadSession(session)
+	if err != nil {
+		log.Printf("[ReleaseBlockUploadSession] failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to release upload session"})
+		return
+	}
+	if !released {
+		c.JSON(http.StatusConflict, gin.H{"error": "the file of this upload session is already saved or being saved"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 func (h *FileHandler) blockUploadSessionAdmission(size *int64) db.BlockUploadSessionAdmission {

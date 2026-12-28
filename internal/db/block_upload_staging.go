@@ -85,7 +85,8 @@ func (db *DB) ReserveSessionStagedBlock(sessionID string, bucket int, blockID st
 	return nil
 }
 
-// CleanupCommittedBlockUploadSessionCaps releases the session's per-user slot so
+// CleanupCommittedBlockUploadSessionCaps releases the session's per-user slot, at commit
+// or when the session is released (ReleaseBlockUploadSession), so
 // the user's concurrent-session budget recovers immediately at commit. It is
 // BEST-EFFORT and MUST be called only after the critical idempotency write
 // (MarkBlockUploadSessionCommitted) has succeeded — never inside it — so a

@@ -67,10 +67,15 @@ var classifyBlockForCommitFn = (*FileHandler).classifyBlockForCommit
 const (
 	blockUploadCommitInProgressCode               = "commit_in_progress"
 	blockUploadCommittedDifferentFileConflictCode = "session_committed_different_file"
+	blockUploadReleasedCode                       = "session_released"
+	blockUploadReleasedMessage                    = "upload session was cancelled; start a new upload"
 )
 
 func classifyBlockUploadCommitConflict(session db.BlockUploadSession, found bool, digest string) (resultName, errorCode, errorMessage string) {
 	if found {
+		if session.Released() {
+			return "", blockUploadReleasedCode, blockUploadReleasedMessage
+		}
 		if session.ResultFilename != "" && session.ManifestDigest == digest {
 			return session.ResultFilename, "", ""
 		}
@@ -323,6 +328,10 @@ func (h *FileHandler) CreateFileFromBlocks(c *gin.Context) {
 	// R7: idempotent replay. A retried commit with the same manifest returns the
 	// original result instead of auto-renaming a duplicate.
 	if session.Committed {
+		if session.Released() {
+			c.JSON(http.StatusConflict, gin.H{"error": blockUploadReleasedMessage, "code": blockUploadReleasedCode})
+			return
+		}
 		if session.ManifestDigest != digest {
 			c.JSON(http.StatusConflict, gin.H{
 				"error": "session already committed a different file",

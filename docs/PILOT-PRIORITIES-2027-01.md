@@ -124,13 +124,15 @@ requests and not by the browser, and the [clock limit](#limits) of this host app
 Tracked as `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`; the full checklist is in
 [WEB-BLOCK-UPLOAD](./WEB-BLOCK-UPLOAD.md#known-issues--deferred-debts-tracked--gated-by-the-flag-being-off-in-prod).
 
-1. **Abandoned uploads block the user.** Each one holds one of 8 places for 48 hours, so after 8
-   cancelled or failed large uploads that user gets `429` on the next. Seen in this test.
+1. ✅ **Abandoned uploads blocked the user.** After 8 cancelled or failed large uploads, that
+   user got `429` for up to 48 hours. Closed in PR #354: the web gives the place back on
+   cancel, on failure and when the page closes. A browser that dies still holds one.
 2. ✅ **It could damage an existing folder or file** (`ISSUE-WRITE-ROUTES-ACCEPT-FILE-AS-PARENT-01`).
    Closed in PR #351: both requests now get `400`.
 3. **Make the 64 MB limit configurable** and lower it so that every eligible file above one
    chunk uses blocks.
-4. **Test it in a real browser**: large file, cancel, retry, closed tab, region change.
+4. **Test it in a real browser**: large file, cancel, retry, closed tab, region change. Also
+   check that a cancelled upload stops accepting blocks in every region.
 5. Recheck the `block id mapping conflict` diagnosis (item 20 of that list).
 6. ✅ **A folder it could not read was taken as empty** (`ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01`,
    P1). Closed in PR #352: the commit gets `503` and the client retries it.

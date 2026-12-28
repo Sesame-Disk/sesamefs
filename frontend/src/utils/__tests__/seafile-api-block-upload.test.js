@@ -39,6 +39,22 @@ describe('seafileAPI block-upload session id transport', () => {
     expect(uploadBlockBody).toMatch(/withBlockUploadSessionHeader\([\s\S]*session\)/);
   });
 
+  test('releasing a session outlives the page and stays out of the 401 interceptor', () => {
+    const source = apiContent.match(/seafileAPI\.releaseBlockUploadSession = (function[\s\S]*?\n});/)[1];
+    const fetchMock = jest.fn();
+    // eslint-disable-next-line no-new-func
+    const release = new Function('fetch', `return ${source}`)(fetchMock);
+    release.call({ server: 'http://s', token: 't' }, 'r1', 's1');
+    release.call({ server: 'http://s' }, 'r1', 's1');
+
+    const request = { method: 'DELETE', credentials: 'include', keepalive: true };
+    const url = 'http://s/api/v2/repos/r1/block-upload-session/';
+    expect(fetchMock.mock.calls).toEqual([
+      [url, { ...request, headers: { 'X-Block-Upload-Session': 's1', Authorization: 'Token t' } }],
+      [url, { ...request, headers: { 'X-Block-Upload-Session': 's1' } }],
+    ]);
+  });
+
   test('block-upload requests opt into propagated 401 handling', () => {
     expect(apiContent).toMatch(/function withBlockUploadAuthHandling\(config\)/);
 
