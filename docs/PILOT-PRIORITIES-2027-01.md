@@ -87,7 +87,9 @@ the first real upload, or keep it and accept the errors described below? Work on
   ([record](./PAXOS-GRANULARITY-CHARACTERIZATION.md)).
 - **What it does not fix.** The time of a single upload, or several regions writing to the *same*
   library: six people in two regions at office pace got 59 of 72 before and 60 of 72 after.
-  A lock per file does not fix it either. It is separate work that does not need `001` open
+  A lock per file does not fix it either. Prototype fixes do: twelve people in three regions went
+  from 50 of 144 to 216 of 216, still with waits
+  ([causes and order](./PAXOS-GRANULARITY-CHARACTERIZATION.md#recommended-order)). It is separate work that does not need `001` open
   (`ISSUE-SEAFHTTP-UPLOAD-FINALIZE-LEASE-ERROR-500-01`), and whether the pilot can start without it is undecided.
 - **Cost.** It touches the path that publishes files, so the X1 three-region suites must run again.
 

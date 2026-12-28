@@ -56,8 +56,14 @@ rehearse.sh probe                   raw LWT and write latency per DC, without Se
 rehearse.sh contention-probe        raw same-partition CAS from three DCs, without SesameFS
 rehearse.sh writers [label] [shape...]
                                     concurrent writers by shape: different or same library, regions,
-                                    office pace, folders; reports the step where uploads failed
-rehearse.sh granularity-probe       raw CAS by lock position (organization, library, file...), without SesameFS
+                                    office pace, folders; reports the step where uploads failed.
+                                    The shapes are listed in driver/writers.sh
+rehearse.sh fix none | <name>[,<name>...]
+                                    restart the backends with candidate fixes for a shared library:
+                                    lease-recover, lease-backoff, no-lease, head-recover, claim-recover.
+                                    Needs REHEARSAL_SCHEMA=shared-library
+rehearse.sh granularity-probe       raw CAS by lock position (organization, library, file...), without SesameFS;
+                                    MODES=org-outcome also reads what each failed change left
 rehearse.sh status | down           state, or remove everything the rehearsal created
 ```
 
@@ -65,7 +71,8 @@ Environment: `REHEARSAL_IMAGE` and `REHEARSAL_FRONTEND_IMAGE` choose image tags;
 `REHEARSAL_SKIP_BUILD=1` reuses them.
 `REHEARSAL_SCHEMA=per-library` makes `up` run a prototype with `libraries` keyed per library, for
 the [granularity record](../../../docs/PAXOS-GRANULARITY-CHARACTERIZATION.md). `up` checks the key
-the cluster really has. Generated env files go to `.rehearsal-3dc/` in the
+the cluster really has. `shared-library` is the same prototype plus
+`compose/shared-library.patch`, whose fixes stay off until `fix` names them. Generated env files go to `.rehearsal-3dc/` in the
 repo root, which git ignores, and `down` deletes them. Credentials are test values or are
 generated per run.
 
@@ -85,12 +92,16 @@ generated per run.
   During a DC outage that is the expected result for the stopped region.
 - `latency` and `timeouts` fail unless the change is verified on all three nodes. `dc down`
   fails unless a running node reports the stopped one down; `dc up` unless all three are up.
-- `writers` fails when a listing fails, an acknowledged change is missing, or a change that
-  answered an error was published. The last happens with the shipped schema.
+- `writers` fails when a listing or a Cassandra node cannot be read (`UNKNOWN`), operations are
+  missing from the record (`INCOMPLETE`), requests got no answer or none was acknowledged
+  (`INVALID`), an acknowledged change is missing, a file was published twice, or a change that
+  answered an error was published. The last happens with the shipped schema. HTTP 500s alone do
+  not fail it.
 - `down` fails and keeps the env files when something could not be removed, so it can be
   run again.
 
-`granularity-probe` fails only if an acknowledged change is missing. `usage`, `probe`, `contention-probe`, `ops list` and `status` are measurements to read;
+`granularity-probe` fails only if the total is below the acknowledged changes; it does not
+prove that each one survived. `usage`, `probe`, `contention-probe`, `ops list` and `status` are measurements to read;
 their exit status does not judge the numbers.
 
 ## Results to expect

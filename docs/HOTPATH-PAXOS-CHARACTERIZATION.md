@@ -47,7 +47,9 @@ The HEAD CAS of every library of an organization runs in one Paxos state, the or
 partition. The second test shows it: publications in two libraries of one organization
 advance the same `system.paxos` row, keyed by `org_id`, and no library has a row of its own.
 The block, identity-claim and lease tables have one partition per block, object or library.
-Block and claim rounds do not contend with each other; they cost latency. The finalize lease
+Block and claim rounds do not contend with each other; they cost latency. One exception, found
+2026-12-28: every new folder claims the same empty-folder object of its library
+(`ISSUE-EMPTY-FOLDER-IDENTITY-CLAIM-CONTENTION-01`). The finalize lease
 does contend, within one library, by design: it serializes finalizations there. From the code
 (`acquireSeafHTTPDistributedUploadFinalizeLeaseWithIntervals` and the renewer in
 `internal/api/seafhttp.go`), not measured:

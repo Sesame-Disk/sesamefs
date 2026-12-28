@@ -13643,7 +13643,8 @@ Do not weaken the per-file admission or turn a missing object into an empty dire
 **2026-12-28:** [reproduced at office pace](./PAXOS-GRANULARITY-CHARACTERIZATION.md#the-abandoned-lease). Six people in two
 regions, each uploading to one library every 10–30 s, at about 80 ms RTT: 119 of 144 succeeded, and every
 failure was a lease acquisition. Some leases are left with no live holder and block web uploads to
-the library until they expire, 30 s later: 6 of 15 holders seen. An acquisition that times out returns without
+the library until they expire, 30 s later: 6 of 15 holders seen. [Prototype fixes](./PAXOS-GRANULARITY-CHARACTERIZATION.md#what-each-fix-adds)
+(recover the lease with the same token, wait longer between attempts) took three regions from 40 to 72 of 72. No runtime fix yet. An acquisition that times out returns without
 releasing its token, and a release can time out too. Rekeying `libraries` does not change this.
 
 **Status:** OPEN. **Severity:** P2 / CURRENT-RUNTIME availability follow-up, multi-DC; pre-existing. The measured lease-acquisition failures precede HEAD publication. No X1 safety closure or violation follows from these availability results.
@@ -13681,6 +13682,27 @@ or content may already be published despite an error response. Do not infer a
 negative publication proof from the 500 or blindly retry/rollback. Preserve the
 existing unknown-outcome contract and isolate a future correction with its own
 public-path RED/GREEN evidence. This PR adds diagnostic visibility only.
+
+**2026-12-28:** under contention the HEAD update can also end as a read timeout.
+`isAmbiguousLibraryHeadUpdateError` takes it for a definite failure, so the server does not
+check and answers `500`. Treat it as unknown until evidence shows otherwise. A
+[prototype](./PAXOS-GRANULARITY-CHARACTERIZATION.md#what-each-fix-adds) that checks HEAD and its ancestors,
+and retries only a change that was never published, removed these failures without
+duplicates. Affects every caller of `UpdateLibraryHead`, not only uploads. Sync was not measured.
+
+## ISSUE-EMPTY-FOLDER-IDENTITY-CLAIM-CONTENTION-01
+
+**Status:** OPEN (2026-12-28). **Severity:** P2 / CURRENT-RUNTIME availability, multi-DC;
+pre-existing. Creating folders from several regions at once in one library answers `500`: 91 of
+144 succeeded at about 80 ms RTT. A new folder is an empty directory object, identical for the
+whole library, and `ClaimIdentityAuthority` runs its global `INSERT ... IF NOT EXISTS` every time,
+even when the claim exists. 21 of the 22 failures whose cause was logged stopped there,
+before HEAD publication. No data is lost.
+
+**Next step.** Read the claim at `LOCAL_QUORUM` first and run the transaction only when it is
+missing; claims are never changed or deleted. It needs the HEAD fix of
+`ISSUE-V2-UPLOAD-HEAD-CAS-TIMEOUT-500-01` too: alone it gave 49 of 72, together 108 of 108
+([record](./PAXOS-GRANULARITY-CHARACTERIZATION.md#what-each-fix-adds)).
 
 ## ISSUE-GC-SYNTHETIC-SIBLING-TEARDOWN-01
 

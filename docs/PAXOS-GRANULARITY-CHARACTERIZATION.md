@@ -11,22 +11,24 @@ in different regions share a library?
 ## Findings
 
 1. **People sharing a library across regions already get errors at office pace, and rekeying
-   does not help them.** Six people, three in Europe and three in Asia, each uploading every
-   10–30 s to one library: 59 of 72 uploads succeeded with today's key and 60 of 72 with one
-   partition per library.
+   does not help them.** Six people in two regions, one upload every 10–30 s: 59 of 72 succeeded
+   with today's key and 60 of 72 with one partition per library. With twelve people in three
+   regions it falls to 50 of 144.
 2. **Rekeying `libraries` per library removes the failures between different libraries.** Three
-   regions at once, one library each: 58 of 72 before, 72 of 72 after. Folder creation: 52 of
-   72 before, 72 of 72 after.
+   regions at once, one library each: 58 of 72 before, 72 of 72 after.
 3. **A lock per file does not solve the shared library.** Every change still has to advance
    the library's single version (HEAD). In the raw model it behaves like today's key.
-4. **All the upload failures inside one library stop at the finalize lease,** not at the HEAD. A
-   lease attempt that times out can leave the lease held by nobody until it expires, 30 s
-   later. No key of `libraries` changes that.
-5. **No acknowledged change was missing** from the listing in any run.
+4. **The shared library can be fixed without a new schema or protocol.** With prototype fixes on
+   the per-library key, the twelve people got 216 of 216 and folder creation 108 of 108.
+   [Three causes](#why-writes-to-a-shared-library-fail) have to be fixed together: fixing one
+   moves the failures to the next.
+5. **What remains is waiting, not errors.** One library publishes one change at a time. Twelve
+   people wait 14 s in the median and up to 50 s if the upload lease is kept, and 6–8 s and up to 34 s without it.
+6. **No acknowledged change was missing** from the listing in any run, and no prototype
+   published a file twice.
 
-**Recommendation:** approve the per-library key before `001` freezes, and treat the shared
-library as separate work, starting with the lease. The key does not close any of the options
-for that work.
+**Recommendation:** approve the per-library key before `001` freezes. Fix the shared library as
+separate runtime PRs in the [order below](#recommended-order). They do not need `001` open.
 
 ## Measurements
 
@@ -53,8 +55,8 @@ effect of the key. Each cell adds two runs.
   failure and a retry creates a second copy. The code reports these as an unknown outcome;
   see `ISSUE-V2-UPLOAD-HEAD-CAS-TIMEOUT-500-01`.
 - **Where uploads failed.** Different libraries: always the HEAD update. Same library: always
-  the finalize lease. Folder creation takes no lease and also fails in one library, so
-  fixing the lease alone may move part of the failures to the HEAD.
+  the finalize lease. Folder creation takes no lease and also fails in one library, for
+  [another reason](#why-writes-to-a-shared-library-fail).
 - In every run the wall clock did not move against the monotonic one, and Cassandra dropped no
   internode message. Both had made December's earlier rates unreliable.
 
@@ -72,16 +74,104 @@ Cassandra transaction may have been applied. A release that times out leaves the
 
 Nine writers, three per region, change nine files as fast as they can, straight on
 Cassandra: no lease, blocks, tree or identity claims. It compares shapes under saturation and
-is **not a forecast of upload rates**. Three runs of 20 s; the last row ran twice.
+is **not a forecast of upload rates**. Four runs of 20 s; one publisher ran three times and
+its variant without grouping once. The model compares totals, so it can show a loss but cannot
+prove that every acknowledged change survived.
 
 | What is locked | Model of | Changes per second | Failed |
 |---|---|---:|---:|
 | A row in one organization partition | Today's key, one library each | 0.0 | 36 of 36–37 |
-| One partition per library | Option B, one library each | 15.4–15.8 | 0 |
+| One partition per library | Option B, one library each | 15.3–15.8 | 0 |
 | One row for all | Today or option B, one shared library | 0.0 | 36 of 36–37 |
 | **The file, then the library version** | **A lock per file** | **0.0–0.1** | **35–36 of 36–37** |
-| One row, each region groups its waiting changes | Grouped publication | 0.6–0.7 | 21–29 of 37–43 |
+| One row, each region groups its waiting changes | Grouped publication | 0.4–0.7 | 21–29 of 35–43 |
 | One row, one region publishes for all, still global `SERIAL` | One publisher per library | 12.3–12.7 | 0 |
+| The same, one change at a time | The publisher without grouping | 2.8 | 0 |
+
+A single publisher removes the failures by itself; grouping gives the rest of the speed.
+
+## Why writes to a shared library fail
+
+| | What times out | Seen | What the user gets |
+|---|---|---|---|
+| 1 | **The finalize lease** of web uploads. Every waiter asks for it with a global transaction every 25 ms | Every failed upload: 16 of 36 with three regions at once, 94 of 144 with twelve people | `500`. If the timed-out attempt had taken the lease, nobody can upload for up to 30 s |
+| 2 | **The identity claim of the empty folder.** All new folders contain the same object, so each creation claims the same row again | 21 of the 22 folder failures whose cause was logged | `500` |
+| 3 | **The HEAD update.** The server asks whether its change was published, but does not retry when it was not. A timeout in the read phase is taken as a definite failure without asking | Hidden behind 1 and 2; the main cause once they are fixed | `500`, sometimes for a published change |
+
+The web client retries on its own only after a `409`, and only once
+(`frontend/src/utils/upload-finalization.js`), so none of these is retried. Cause 2 is new:
+`ISSUE-EMPTY-FOLDER-IDENTITY-CLAIM-CONTENTION-01`.
+
+### What each fix adds
+
+Prototypes on the per-library key, about 80 ms RTT, each switched on separately in the same
+cluster and run in alternating order. They exist only in the rehearsal
+([patch](../scripts/rehearsal/prod-3dc/compose/shared-library.patch)).
+
+- **Lease recovery:** after an error, ask again with the same token. If the row already holds it,
+  the lease is ours. Retry the release too.
+- **Longer waits:** 250 ms to 1 s with jitter, not 25 ms.
+- **HEAD recovery:** after a timeout, read HEAD at `SERIAL` and walk its ancestors. Published:
+  success. Never published: a normal conflict, which is already retried.
+- **Claim read first:** look for the claim in the local region, and run the transaction only if it
+  is missing. A claim is written once and never changed or deleted, so finding it is enough.
+- **No lease:** publish with the HEAD transaction alone, as folder operations, OnlyOffice, block
+  uploads and desktop clients already do.
+
+| Three regions at once, one library | Succeeded | Median | Slowest |
+|---|---:|---:|---:|
+| Uploads, nothing fixed | 40/72 | 5.6–6.5 s | 32.7 s |
+| Lease recovery | 72/72 | 9.5–12.7 s | 37.4 s |
+| + longer waits | 72/72 | 6.4 s | 13.4 s |
+| + HEAD recovery | 72/72 | 6.8–7.2 s | 14.5 s |
+| No lease, HEAD recovery | 142/144 | 6.0–6.7 s | 13.8 s |
+| **Folders**, nothing fixed | 91/144 | 2.7–4.5 s | 8.0 s |
+| Claim read first | 49/72 | 3.7–4.7 s | 9.0 s |
+| HEAD recovery, read timeouts included | 25/36 | 4.1 s | 8.4 s |
+| **Claim read first and HEAD recovery** | **108/108** | 4.7–5.0 s | 11.2 s |
+
+| Office pace, one library | Nothing fixed | Lease kept and fixed | No lease |
+|---|---:|---:|---:|
+| Six people, two regions | 63/72; 2.7–2.8 s | 72/72; 2.9 s | 72/72; 2.2 s |
+| **Twelve people, three regions** | **50/144**; 4.7–5.3 s | **216/216**; 13.6–14.2 s, slowest 50 s | **216/216**; 6.3–7.6 s, slowest 34 s |
+| Two regions upload, one creates folders, all at once | 63/72 | 108/108 | 72/72 |
+| Six people, all sent to one region | 72/72; 2.8 s | – | – |
+
+- Lists were checked after every run: nothing acknowledged was missing and nothing was
+  duplicated. Without fixes, 2 folders of 144 answered `500` and were published; with the claim
+  read alone, 4 of 72.
+- The two failures without the lease were not lease or conflict failures. One was a HEAD read timeout that this
+  prototype did not cover yet. The other was the install of a block, in a run where Cassandra dropped 21 messages.
+- Without the lease, people collide more: a file needed up to 9 of its 20 attempts with twelve
+  people. Each attempt writes a new commit and new folder objects. Larger groups were not measured.
+- Sending everyone who uses a library to one region avoids the failures with no fix. The test did
+  not add the longer distance from the user to that region.
+
+### What a fix implies
+
+| Area | Effect |
+|---|---|
+| Schema | None. `001` can freeze first. The prototypes were measured only on the per-library key |
+| API and clients | No new fields or codes. Some answers change from `500` to success, or to the `409` the web client already retries. The desktop protocol does not change |
+| HEAD recovery | One place, `UpdateLibraryHead`, serves 19 of the 21 callers; Sync has its own function for the other two. A blind retry is not enough: if the first attempt was published and another change followed, it would create a second copy |
+| Claim read first | One function, `ClaimIdentityAuthority`. The writers' protection stays: a missing claim still goes through the transaction, and a different digest is still a conflict |
+| Lease | Only web uploads (`internal/api/seafhttp.go`). Its unit tests pin today's behaviour on errors and need changes |
+| X1 | HEAD and claims are in the X1 evidence. The three-region suites and the mutation scripts that match these statements must run again |
+| Tests to add first | A HEAD timeout that was applied, one that was not, and one applied and then superseded; a lease insert that timed out but was applied; two regions creating folders at once |
+
+### Recommended order
+
+1. **HEAD recovery**, read timeouts included, for v2 and Sync. It corrects a wrong answer today
+   and the other steps depend on it.
+2. **Claim read first.** Small, and with step 1 it fixes folder creation.
+3. **Lease recovery with longer waits.** It fixes uploads and keeps the queue that exists today.
+4. **Then decide whether to remove the lease.** It was faster and it is less code, but it was
+   added against upload races, and this record did not rerun those tests or larger groups.
+5. **One publisher per library** only if one library needs more than about one change every two
+   to three seconds. It needs a new component and a plan for when its region fails.
+
+Without step 3, a cheaper interim measure is to answer a failed lease acquisition with `409`: it
+happens before publication, so retrying is safe. It does not shorten the 30 s wait. Not measured.
 
 ## Why not a lock per file
 
@@ -90,6 +180,8 @@ is **not a forecast of upload rates**. Three runs of 20 s; the last row ran twic
   same HEAD, and one must rebase on the other. File contents are already stored independently.
 - **The desktop client depends on it.** The Seafile protocol asks for the library's HEAD and
   publishes a commit against it. History, snapshots, trash and restore use the same chain.
+- **A per-file lock added on top of HEAD** needs no new protocol, but gains nothing: the HEAD
+  still decides, one change at a time.
 - **Without a HEAD,** a rename or move of a folder would span many rows with no single
   transaction, two people could create the same name, and the desktop protocol would have to
   be replaced.
@@ -103,8 +195,9 @@ the second desktop client gets stuck (`ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, pil
 |---|---|---|---|---|
 | Keep the key | Fails across regions | Fails across regions | None now; a table copy later | – |
 | **Per-library key** (B) | Fixed here | Unchanged | Eight organization reads need an index or a scan; X1 three-region suites must be repeated | **Yes** |
-| Per-file lock | – | Not solved | New sync protocol, history and trash | Yes |
-| Recover the lease after a timeout, and poll less often than every 25 ms | – | Untested; targets where every upload failed | Changes lease semantics; needs its own evidence | No |
+| Per-file lock, HEAD kept | – | Not solved | One more transaction per change | No |
+| Per-file versions, HEAD removed | – | Not measured | New sync protocol, history and trash | Yes |
+| **Fix lease, claim and HEAD handling** | – | **No failures up to twelve people; queues remain** | [Three runtime PRs](#what-a-fix-implies) with X1 evidence | No |
 | Grouped publication per region | – | Weak in the model | New component on the upload path | No |
 | One publisher per library, global `SERIAL` kept | – | Best in the model | Requests forwarded between regions, choice and replacement of the publisher | No |
 
@@ -122,8 +215,10 @@ region fails is not designed or tested.
   Go code, with one line of `001` changed and a SAI index on `org_id`. The cross-region
   functional matrix passed 36 of 36 on it. That does not show that the index is safe for
   the organization purge check.
+- The first series of office runs with the prototypes sent no request, because of a fault in the
+  script. It was discarded and repeated; such a run now ends as `INVALID`.
 - Not measured: desktop clients (`put-commit` and HEAD without the lease), chunked and block
-  uploads, more than six people, large libraries, latency of lists, a region down, the X1
+  uploads, more than twelve people, a server that stops while it holds the lease, large libraries, latency of lists, a region down, the X1
   suites on the new key and SAI against a scan. The rest of the
   [option B evidence list](./HOTPATH-PAXOS-CHARACTERIZATION.md#evidence-an-implementation-needs)
   is still owed.
@@ -140,4 +235,9 @@ R=scripts/rehearsal/prod-3dc/rehearse.sh
 $R up && $R latency add 40 && $R writers A1 ; $R granularity-probe ; $R down
 export REHEARSAL_SCHEMA=per-library
 $R up && $R latency add 40 && $R writers B1 ; $R writers B2 ; $R down
+export REHEARSAL_SCHEMA=shared-library
+$R up && $R latency add 40
+$R fix none ; $R writers none same3 mkdir-same office-same office12
+$R fix lease-recover,lease-backoff,head-recover,claim-recover ; $R writers fixed same3 mkdir-same office-same office12
+$R down
 ```

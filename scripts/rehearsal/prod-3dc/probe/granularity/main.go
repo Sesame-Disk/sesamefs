@@ -11,6 +11,10 @@
 //	one-writer  as grouped, but the first DC publishes for all three. The CAS is still global
 //	            SERIAL, so a second publisher would be refused, not lose data. The others' trip
 //	            to that DC is added as FORWARD_MS (80), since netem delays only Cassandra
+//	one-by-one  one-writer without the grouping: one CAS per change. It tells apart what the
+//	            single publisher gives and what the grouping gives
+//	org-outcome as org, and after each error a SERIAL read of the writer's own row, which nobody
+//	            else changes, says whether the failed change was applied. Only in MODES
 //
 // The conflict loop copies SesameFS: LOCAL_QUORUM read, CAS at SERIAL, 20 attempts with its
 // backoff. It leaves out the lease, the identity claims, the blocks and the tree, so its rates
@@ -68,13 +72,43 @@ func advance(s *gocql.Session, p, c string, n int) error {
 	return errExhausted
 }
 
+// kind names the error the driver returned: SesameFS decides by it whether a failed HEAD
+// update may have been published.
+func kind(err error) string {
+	var wt *gocql.RequestErrWriteTimeout
+	var rt *gocql.RequestErrReadTimeout
+	switch {
+	case errors.As(err, &wt):
+		return "write timeout " + wt.WriteType
+	case errors.As(err, &rt):
+		return "read timeout"
+	}
+	return fmt.Sprintf("%T", err)
+}
+
+// outcome reads the writer's own row after an error; mine is what it held before.
+func outcome(s *gocql.Session, p, c string, mine *int) string {
+	for try := 0; try < 5; try++ {
+		var v int
+		if s.Query(`SELECT v FROM probe_gran WHERE p=? AND c=?`, p, c).Consistency(gocql.Serial).Scan(&v) == nil {
+			applied := v > *mine
+			*mine = v
+			if applied {
+				return "APPLIED"
+			}
+			return "not applied"
+		}
+	}
+	return "outcome not read"
+}
+
 type change struct{ done chan error }
 
-// combine publishes everything waiting in one DC with one advance of the shared row.
-func combine(s *gocql.Session, p string, in chan change) {
+// combine publishes the waiting changes, up to limit at a time, with one advance of the shared row.
+func combine(s *gocql.Session, p string, in chan change, limit int) {
 	for first := range in {
 		batch := []change{first}
-		for more := true; more; {
+		for more := true; more && len(batch) < limit; {
 			select {
 			case c, open := <-in:
 				if !open {
@@ -118,7 +152,11 @@ func main() {
 	time.Sleep(6 * time.Second)
 	secs, _ := strconv.Atoi(os.Getenv("SECS"))
 	failed := false
-	for _, mode := range []string{"org", "library", "one-library", "file+root", "grouped", "one-writer"} {
+	modes := "org,library,one-library,file+root,grouped,one-writer,one-by-one"
+	if m := os.Getenv("MODES"); m != "" {
+		modes = m
+	}
+	for _, mode := range strings.Split(modes, ",") {
 		if !run(ss, mode, time.Duration(secs)*time.Second) {
 			failed = true
 		}
@@ -131,20 +169,20 @@ func main() {
 func run(ss []*gocql.Session, mode string, length time.Duration) bool {
 	base := fmt.Sprintf("%s-%d", mode, time.Now().UnixNano())
 	own := func(w int) (string, string) {
-		if mode == "org" {
+		if strings.HasPrefix(mode, "org") {
 			return base, fmt.Sprintf("w%d", w)
 		}
 		return fmt.Sprintf("%s-w%d", base, w), "own"
 	}
 	type key struct{ p, c string }
-	// The rows whose sum must equal what was acknowledged.
+	// The rows whose sum must not be below what was acknowledged.
 	counted := []key{{base, "head"}}
 	rows := []key{{base, "head"}}
 	for w := 0; w < perDC*len(ss); w++ {
 		p, c := own(w)
 		rows = append(rows, key{p, c})
 	}
-	if mode == "org" || mode == "library" {
+	if strings.HasPrefix(mode, "org") || mode == "library" {
 		counted = rows[1:]
 	}
 	for _, k := range rows {
@@ -159,37 +197,48 @@ func run(ss []*gocql.Session, mode string, length time.Duration) bool {
 	var wg, combiners sync.WaitGroup
 	start := time.Now()
 	var queues []chan change
-	grouped := mode == "grouped" || mode == "one-writer"
+	single := mode == "one-writer" || mode == "one-by-one"
+	limit := perDC * len(ss)
+	if mode == "one-by-one" {
+		limit = 1
+	}
 	for dc, s := range ss {
 		in := make(chan change, perDC*len(ss))
 		forward := time.Duration(0)
-		if mode == "one-writer" && dc > 0 {
+		if single && dc > 0 {
 			in, forward = queues[0], forwardDelay()
 		} else {
 			queues = append(queues, in)
 		}
-		if grouped && (mode == "grouped" || dc == 0) {
+		if mode == "grouped" || (single && dc == 0) {
 			combiners.Add(1)
-			go func() { defer combiners.Done(); combine(s, base, in) }()
+			go func() { defer combiners.Done(); combine(s, base, in, limit) }()
 		}
 		for i := 0; i < perDC; i++ {
 			p, c := own(dc*perDC + i)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				mine := 0
 				for time.Since(start) < length {
 					t := time.Now()
 					var err error
 					switch mode {
 					case "org", "library":
 						err = advance(s, p, c, 1)
+					case "org-outcome":
+						if err = advance(s, p, c, 1); err == nil {
+							mine++
+						} else {
+							err = fmt.Errorf("%s: %w", outcome(s, p, c, &mine), err)
+						}
 					case "one-library":
 						err = advance(s, base, "head", 1)
 					case "file+root":
 						if err = advance(s, p, c, 1); err == nil {
 							err = advance(s, base, "head", 1)
 						}
-					case "grouped", "one-writer":
+					case "grouped", "one-writer", "one-by-one":
 						time.Sleep(forward)
 						r := change{make(chan error, 1)}
 						in <- r
@@ -198,8 +247,8 @@ func run(ss []*gocql.Session, mode string, length time.Duration) bool {
 					e := time.Since(t)
 					mu.Lock()
 					if err != nil {
-						m := err.Error()
-						errs[digits.ReplaceAllString(m[:min(len(m), 90)], "N")]++
+						m := kind(err) + ": " + err.Error()
+						errs[digits.ReplaceAllString(m[:min(len(m), 130)], "N")]++
 					} else {
 						lat = append(lat, e)
 					}
@@ -234,13 +283,13 @@ func run(ss []*gocql.Session, mode string, length time.Duration) bool {
 	for _, n := range errs {
 		ne += n
 	}
-	// A change counted without an acknowledgement is an unknown CAS outcome; fewer changes
-	// than acknowledgements would be a lost one.
-	lost := total < len(lat)
-	fmt.Printf("%-12s ok=%d failed=%d rate=%.1f/s p50=%v p95=%v max=%v applied=%d lost=%v\n",
-		mode, len(lat), ne, float64(len(lat))/elapsed.Seconds(), q(.5), q(.95), q(1), total, lost)
+	// A total below the acknowledgements proves a loss. The reverse proves nothing about each
+	// change: one applied without an acknowledgement can hide one that was lost.
+	short := total < len(lat)
+	fmt.Printf("%-12s ok=%d failed=%d rate=%.1f/s p50=%v p95=%v max=%v counted=%d short=%v\n",
+		mode, len(lat), ne, float64(len(lat))/elapsed.Seconds(), q(.5), q(.95), q(1), total, short)
 	for m, n := range errs {
 		fmt.Printf("    %dx %s\n", n, m)
 	}
-	return !lost
+	return !short
 }
