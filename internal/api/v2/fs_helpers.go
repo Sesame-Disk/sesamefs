@@ -276,6 +276,19 @@ var errDirectoryUnavailable = errors.New("folder is temporarily unavailable; ret
 // an fs_object for it, and a row with this ID may exist without a type or content.
 const emptyFSID = "0000000000000000000000000000000000000000"
 
+// fileBlocks returns the block IDs and the size of a file fs_object. Every reader of file
+// content uses it, so an empty file from a desktop client is served as an empty file.
+// An empty folder has the same ID: a caller that starts from a path must refuse folders first.
+func (h *FSHelper) fileBlocks(ctx context.Context, repoID, fsID string) (blockIDs []string, size int64, err error) {
+	if fsID == emptyFSID {
+		return nil, 0, nil
+	}
+	err = h.db.Session().Query(`
+		SELECT block_ids, size_bytes FROM fs_objects WHERE library_id = ? AND fs_id = ?
+	`, repoID, fsID).WithContext(ctx).Scan(&blockIDs, &size)
+	return blockIDs, size, err
+}
+
 // GetDirectoryEntries lists a directory fs_object. A missing row is an error, never an
 // empty directory: a write based on that would publish the folder without its content.
 func (h *FSHelper) GetDirectoryEntries(repoID, fsID string) ([]FSEntry, error) {

@@ -254,7 +254,7 @@ func TestDownloadFailClosedContract(t *testing.T) {
 				t.Fatal("zip task returned no token")
 			}
 
-			zipResp := adminClient.Get(t, fmt.Sprintf("/seafhttp/zip/%s", zipToken))
+			zipResp := waitForRateLimit(func() *http.Response { return adminClient.Get(t, "/seafhttp/zip/"+zipToken) })
 			defer zipResp.Body.Close()
 			if zipResp.StatusCode != http.StatusServiceUnavailable {
 				t.Fatalf("zip status = %d, want 503 (body=%s)", zipResp.StatusCode, responseBody(t, zipResp))

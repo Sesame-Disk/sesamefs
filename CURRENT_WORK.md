@@ -19,7 +19,14 @@ code uses: global `SERIAL` for Paxos, `LOCAL_QUORUM` for the default commit, and
 HEAD publication. Inter-region latency and multi-node-per-DC behavior are unmeasured.
 No topology decision or gate closure. PRE-GC/A1 OPEN, GC OFF.
 
-## In review: writes to a folder that cannot be read (2026-12-25, PR #352)
+## In review: empty desktop files can be downloaded (2026-12-26, PR #353)
+
+Downloads, ZIPs, previews, file history and public links serve an empty file from a desktop
+client as an empty file, and a ZIP accepts empty folders. Part of
+[pilot phase 1, item 4](docs/PILOT-PRIORITIES-2027-01.md#phase-1-before-internal-users).
+No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous merged slice: writes to a folder that cannot be read (2026-12-26, PR #352)
 
 A v2 write that cannot read a folder fails, with `503` if it has published nothing. It used
 to take the folder as empty and publish it without its content. A batch that stops halfway
