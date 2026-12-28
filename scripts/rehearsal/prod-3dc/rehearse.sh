@@ -8,10 +8,21 @@ REPO="$(cd "$HERE/../../.." && pwd)"
 WORK_REL=".rehearsal-3dc"            # generated env files, relative to the repo root
 WORK="$REPO/$WORK_REL"
 IMAGE="${REHEARSAL_IMAGE:-sesamefs-rehearsal:local}"
+# shipped: the repository's 001. per-library: the same code on `libraries` rekeyed, see
+# compose/per-library.Dockerfile. `up` chooses it; changing it needs down and up.
+SCHEMA="${REHEARSAL_SCHEMA:-shipped}"
+case "$SCHEMA" in
+  shipped) RUN_IMAGE="$IMAGE" ;;
+  per-library) RUN_IMAGE="${REHEARSAL_PER_LIBRARY_IMAGE:-sesamefs-rehearsal:per-library}" ;;
+  *) echo "REHEARSAL_SCHEMA: shipped or per-library, got '$SCHEMA'" >&2; exit 2 ;;
+esac
 FRONTEND_IMAGE="${REHEARSAL_FRONTEND_IMAGE:-sesamefs-rehearsal-frontend:local}"
 REGIONS="na eu asia"
 declare -A IP=([na]=10.77.0.11 [eu]=10.77.0.12 [asia]=10.77.0.13)
-declare -A SUBNET=([na]=172.30.51.0/24 [eu]=172.30.52.0/24 [asia]=172.30.53.0/24)
+# Another project's Docker network may already hold the default range. Not 10.77: `latency`
+# finds the inter-region interface by that prefix.
+NETP="${REHEARSAL_INTERNAL_PREFIX:-172.30}"
+declare -A SUBNET=([na]=$NETP.51.0/24 [eu]=$NETP.52.0/24 [asia]=$NETP.53.0/24)
 
 cd "$REPO"
 say(){ echo "##### $(date -u +%H:%M:%S) $*"; }
@@ -74,6 +85,9 @@ cmd_up(){
   ext up -d --wait minio && ext up minio-init >/dev/null && ext up -d idp central-nginx || { echo "stand-ins failed to start" >&2; exit 1; }
   if [ "${REHEARSAL_SKIP_BUILD:-0}" != 1 ]; then
     docker build -q -t "$IMAGE" -f Dockerfile . >/dev/null && docker build -q -t "$FRONTEND_IMAGE" frontend >/dev/null || { echo "image build failed" >&2; exit 1; }
+    if [ "$SCHEMA" = per-library ]; then
+      docker build -q -t "$RUN_IMAGE" --build-arg BASE_IMAGE="$IMAGE" -f "$HERE_REL/compose/per-library.Dockerfile" . >/dev/null || die "per-library image build failed"
+    fi
   fi
 
   say "DEPLOY Step M1: one env per region from the shipped template, secrets generated once"
@@ -82,7 +96,7 @@ cmd_up(){
   cp "$tmp/.env" "$WORK/.env.base"; rm -rf "$tmp"
   for r in $REGIONS; do
     local f="$WORK/.env.$r" ip=${IP[$r]}; cp "$WORK/.env.base" "$f"
-    set_kv "$f" SESAMEFS_IMAGE "$IMAGE"; set_kv "$f" FRONTEND_IMAGE "$FRONTEND_IMAGE"
+    set_kv "$f" SESAMEFS_IMAGE "$RUN_IMAGE"; set_kv "$f" FRONTEND_IMAGE "$FRONTEND_IMAGE"
     set_kv "$f" S3_ACCESS_KEY_ID rehearsalkey; set_kv "$f" S3_SECRET_ACCESS_KEY rehearsalsecret123
     for c in NA EU ASIA; do
       set_kv "$f" "S3_CLASS_HOT_S3_${c}_BUCKET" "rehearsal-$(echo "$c" | tr 'A-Z' 'a-z')"
@@ -137,7 +151,46 @@ cmd_up(){
   docker run --name r3-driver --network sfs-net -v "$(hostpath "$HERE/driver"):/h:ro" -d alpine:3.21 sleep infinity >/dev/null
   docker network connect r3-idpnet r3-driver
   docker exec r3-driver sh -c 'apk add --no-cache curl jq coreutils findutils >/dev/null 2>&1; for f in /h/*.sh; do sed "s/\r$//" "$f" > /tmp/$(basename "$f"); done'
+  echo "$(libraries_key)"
+  case "$SCHEMA:$(libraries_key)" in
+    "shipped:PRIMARY KEY (org_id, library_id)"|"per-library:PRIMARY KEY ((org_id, library_id))") ;;
+    *) die "the libraries key does not match REHEARSAL_SCHEMA=$SCHEMA" ;;
+  esac
   cmd_smoke || die "cross-region matrix failed"
+}
+
+# The key the running cluster really has, so a result cannot be filed under the wrong schema.
+libraries_key(){
+  local pw; pw=$(grep '^CASSANDRA_PASSWORD=' "$WORK/.env.base" | cut -d= -f2)
+  docker exec sfs-na-cassandra-1 cqlsh -u sesamefs_app -p "$pw" -e 'DESCRIBE TABLE sesamefs.libraries' 2>/dev/null \
+    | grep -oE 'PRIMARY KEY .*\)' | head -1
+}
+# Internode messages each node has dropped since it started. A shape during which these grow
+# ran on an overloaded host.
+dropped(){
+  local r t=0 n
+  for r in $REGIONS; do
+    n=$(docker exec "sfs-$r-cassandra-1" nodetool tpstats | awk '/^Message type/{f=1;next} f{s+=$2} END{print s+0}'); t=$((t+n))
+  done
+  echo "$t"
+}
+SHAPES="seq diff3 same3 same1 mkdir-diff mkdir-same office-same office-diff"
+cmd_writers(){ # writers [label] [shape...]
+  local label=${1:-run} shape since before rc=0 r; shift || true
+  [ $# -gt 0 ] || set -- $SHAPES
+  local key; key=$(libraries_key); [ -n "$key" ] || die "writers: cannot read the libraries key; is the cluster up?"
+  say "writers $label; libraries $key"
+  docker cp "$HERE_REL/driver/writers.sh" r3-driver:/tmp/writers.sh >/dev/null || die "writers: no driver container"
+  for shape in "$@"; do
+    since=$(docker exec r3-driver date -u +%Y-%m-%dT%H:%M:%SZ); before=$(dropped)
+    driver writers "$shape" "$label" || rc=1
+    echo "    dropped_messages=$(( $(dropped)-before ))"
+    # The step each failed upload stopped at, from the backends' own error lines.
+    for r in $REGIONS; do docker logs --since "$since" "sfs-$r-sesamefs-1" 2>&1; done | grep 'Unexpected upload failure' \
+      | sed -E 's/.*(acquire upload finalize lease|failed to update library head|failed to authorize commit|failed to store block|register|identity|lost exclusivity|failed to (stage|queue|create|get|add)[a-z -]*).*/\1/' \
+      | cut -c1-160 | sort | uniq -c | sort -rn | sed 's/^/    failed at: /'
+  done
+  return $rc
 }
 
 cmd_smoke(){ say "cross-region matrix"; driver func; }
@@ -212,6 +265,7 @@ probe_run(){ local pkg=$1; shift
     -e GOFLAGS=-buildvcs=false "$@" golang:1.26.12-trixie go run -tags rehearsal "./scripts/rehearsal/prod-3dc/probe/$pkg"
 }
 cmd_probe(){ say "raw Cassandra latency, no SesameFS"; probe_run lwt -e N="${N:-40}"; }
+cmd_granularity_probe(){ say "raw CAS by granularity, no SesameFS"; probe_run granularity -e SECS="${SECS:-20}"; }
 cmd_contention_probe(){ say "raw same-partition CAS, no SesameFS"; probe_run contention -e SECS="${SECS:-20}"; }
 
 cmd_status(){
@@ -247,7 +301,7 @@ cmd_down(){
   [ "$rc" = 0 ] || die "teardown incomplete; env files kept in $WORK_REL for another down"
   rm -f "$WORK"/.env.na "$WORK"/.env.eu "$WORK"/.env.asia "$WORK"/.env.base
   rmdir "$WORK" 2>/dev/null
-  echo "done; images kept: $IMAGE $FRONTEND_IMAGE"
+  echo "done; images kept: $RUN_IMAGE $FRONTEND_IMAGE"
 }
 
 case "${1:-}" in
@@ -260,6 +314,8 @@ case "${1:-}" in
   timeouts) cmd_timeouts "${@:2}" ;;
   dc) cmd_dc "${@:2}" ;;
   probe) cmd_probe ;;
+  writers) cmd_writers "${@:2}" ;;
+  granularity-probe) cmd_granularity_probe ;;
   contention-probe) cmd_contention_probe ;;
   status) cmd_status ;;
   down) cmd_down ;;

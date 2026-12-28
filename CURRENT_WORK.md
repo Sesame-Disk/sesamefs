@@ -9,6 +9,13 @@ ready for either phase. First: the maintainer decisions, starting with option B 
 real data. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`.
 Updated 2026-12-23 on `main@134c6fa3f`. No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
+## In review: where the publication lock should sit (2026-12-28)
+
+Characterization only: rehearsal harness and docs. [The record](docs/PAXOS-GRANULARITY-CHARACTERIZATION.md)
+measures the per-library key of option B against today's key, and compares it with a lock per
+file. The key fixes different libraries, not a library shared across regions. D1 still needs the
+maintainer. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
 ## Previous slice: Cassandra topology options (2026-12-09)
 
 Docs only. [Cassandra topology options](docs/CASSANDRA-TOPOLOGY-OPTIONS.md) compares RF

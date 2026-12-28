@@ -111,6 +111,11 @@ disagreement and index unavailability. Rekeying before `001` freezes requires re
 the keyspaces. The effect on cross-region failures remains unmeasured. A maintainer decision
 is pending. Still OPEN.
 
+**Update (2026-12-28):** [measured with a prototype](./PAXOS-GRANULARITY-CHARACTERIZATION.md) at about
+80 ms RTT. Three regions writing to different libraries: 58 of 72 uploads with today's key, 72 of
+72 with one partition per library. Writers sharing one library do not improve: 38 of 72 with
+either key. A maintainer decision is pending. Still OPEN.
+
 ### ISSUE-HOTPATH-GLOBAL-PAXOS-01: Every upload runs global Paxos rounds per new fs object, besides the per-block install
 
 **Status:** OPEN (2026-11-09), counted on real Cassandra; latency on the real three DCs not
@@ -13634,6 +13639,12 @@ Do not weaken the per-file admission or turn a missing object into an empty dire
 
 **2026-11-06:** reproduced on the [production compose](./PROD-READINESS-VERIFICATION-20261106.md#three-dc-rehearsal);
 45 uploads into one library from three regions succeeded 30–36 times on an idle host, either timeout setting.
+
+**2026-12-28:** [reproduced at office pace](./PAXOS-GRANULARITY-CHARACTERIZATION.md#the-abandoned-lease). Six people in two
+regions, each uploading to one library every 10–30 s, at about 80 ms RTT: 119 of 144 succeeded, and every
+failure was a lease acquisition. Some leases are left with no live holder and block web uploads to
+the library until they expire, 30 s later: 6 of 15 holders seen. An acquisition that times out returns without
+releasing its token, and a release can time out too. Rekeying `libraries` does not change this.
 
 **Status:** OPEN. **Severity:** P2 / CURRENT-RUNTIME availability follow-up, multi-DC; pre-existing. The measured lease-acquisition failures precede HEAD publication. No X1 safety closure or violation follows from these availability results.
 

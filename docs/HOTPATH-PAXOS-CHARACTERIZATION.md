@@ -8,6 +8,9 @@ which owns its design constraints; this record only measures its count. **Test:*
 `internal/integration/hotpath_paxos_characterization_test.go`, gate
 `SESAMEFS_REQUIRE_HOTPATH_PAXOS_CHARACTERIZATION`.
 
+**Update (2026-12-28):** option B was measured with a prototype, next to a lock per file and other
+ways to share a library across regions: [granularity record](./PAXOS-GRANULARITY-CHARACTERIZATION.md).
+
 Every conditional write (LWT) and every `SERIAL` read runs a Paxos round. Under global `SERIAL`
 on three DCs, each round waits on another DC. This record counts those rounds on the two upload
 routes clients use, says what each one protects, and lists the ways to take the rounds other

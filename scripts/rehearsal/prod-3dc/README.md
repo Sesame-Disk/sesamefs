@@ -33,7 +33,8 @@ Docker with Compose v2, bash, about 8 GB free memory and 7 CPUs for the rates in
 evidence. **Run it with Docker to yourself:** a first run on a shared host produced much
 worse failure rates than the clean rerun. Windows works from Git Bash. Networks named
 `r3-vrack`, `r3-idpnet` and `r3-s3net` and the subnets `10.77.0.0/24`, `203.0.113.0/24`
-and `172.30.51-53.0/24` must be free. An existing `sfs-net` is reused and left in place by
+and `172.30.51-53.0/24` must be free; `REHEARSAL_INTERNAL_PREFIX=10.78` moves the last three.
+Set it for every command, `down` included. An existing `sfs-net` is reused and left in place by
 `down`; one that `up` creates is removed by `down`.
 
 ## Commands
@@ -53,11 +54,18 @@ rehearse.sh ops prepare | check <region>... | list
                                     one probe of each main operation per region, for outage checks
 rehearse.sh probe                   raw LWT and write latency per DC, without SesameFS
 rehearse.sh contention-probe        raw same-partition CAS from three DCs, without SesameFS
+rehearse.sh writers [label] [shape...]
+                                    concurrent writers by shape: different or same library, regions,
+                                    office pace, folders; reports the step where uploads failed
+rehearse.sh granularity-probe       raw CAS by lock position (organization, library, file...), without SesameFS
 rehearse.sh status | down           state, or remove everything the rehearsal created
 ```
 
 Environment: `REHEARSAL_IMAGE` and `REHEARSAL_FRONTEND_IMAGE` choose image tags;
-`REHEARSAL_SKIP_BUILD=1` reuses them. Generated env files go to `.rehearsal-3dc/` in the
+`REHEARSAL_SKIP_BUILD=1` reuses them.
+`REHEARSAL_SCHEMA=per-library` makes `up` run a prototype with `libraries` keyed per library, for
+the [granularity record](../../../docs/PAXOS-GRANULARITY-CHARACTERIZATION.md). `up` checks the key
+the cluster really has. Generated env files go to `.rehearsal-3dc/` in the
 repo root, which git ignores, and `down` deletes them. Credentials are test values or are
 generated per run.
 
@@ -77,10 +85,12 @@ generated per run.
   During a DC outage that is the expected result for the stopped region.
 - `latency` and `timeouts` fail unless the change is verified on all three nodes. `dc down`
   fails unless a running node reports the stopped one down; `dc up` unless all three are up.
+- `writers` fails when a listing fails, an acknowledged change is missing, or a change that
+  answered an error was published. The last happens with the shipped schema.
 - `down` fails and keeps the env files when something could not be removed, so it can be
   run again.
 
-`usage`, `probe`, `contention-probe`, `ops list` and `status` are measurements to read;
+`granularity-probe` fails only if an acknowledged change is missing. `usage`, `probe`, `contention-probe`, `ops list` and `status` are measurements to read;
 their exit status does not judge the numbers.
 
 ## Results to expect

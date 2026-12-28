@@ -82,8 +82,13 @@ the first real upload, or keep it and accept the errors described below? Work on
   ([study](./HOTPATH-PAXOS-CHARACTERIZATION.md#the-organization-hard-delete-guard-needs-an-authoritative-read)).
 - **Why now.** Cassandra cannot change a primary key. Today it means recreating empty keyspaces;
   with real data it means a new table, rewritten statements and a data copy.
-- **What it does not fix.** The time of a single upload, or two regions writing to the *same*
-  library. Its effect on the failure rate has not been measured: measuring it is part of the work.
+- **Measured (2026-12-28), with a prototype.** Three regions, *different* libraries: 58 of 72
+  uploads with today's key, 72 of 72 with the new one
+  ([record](./PAXOS-GRANULARITY-CHARACTERIZATION.md)).
+- **What it does not fix.** The time of a single upload, or several regions writing to the *same*
+  library: six people in two regions at office pace got 59 of 72 before and 60 of 72 after.
+  A lock per file does not fix it either. It is separate work that does not need `001` open
+  (`ISSUE-SEAFHTTP-UPLOAD-FINALIZE-LEASE-ERROR-500-01`), and whether the pilot can start without it is undecided.
 - **Cost.** It touches the path that publishes files, so the X1 three-region suites must run again.
 
 Design, options and required evidence:
