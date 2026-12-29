@@ -1,0 +1,235 @@
+diff --git a/internal/api/seafhttp.go b/internal/api/seafhttp.go
+index 6100d9b..5156c5f 100644
+--- a/internal/api/seafhttp.go
++++ b/internal/api/seafhttp.go
+@@ -2064,11 +2064,36 @@ func acquireSeafHTTPDistributedUploadFinalizeLeaseWithIntervals(ctx context.Cont
+ 			renewInterval = time.Second
+ 		}
+ 	}
++	if v2.RehearsalProto("no-lease") {
++		return ctx, func() {}, nil
++	}
+ 	leaseRole := "upload-finalize:" + repoID
+ 	leaseToken := uuid.NewString()
+ 	ttlSeconds := int((ttl + time.Second - time.Nanosecond) / time.Second)
+-	for {
+-		applied, err := tryAcquireSeafHTTPUploadFinalizeLeaseFn(ctx, database, leaseRole, leaseToken, ttlSeconds)
++	recoverLease := v2.RehearsalProto("lease-recover")
++	for polls := 0; ; polls++ {
++		var applied bool
++		var err error
++		if recoverLease {
++			// The same token on every try: a timed-out insert that was applied comes back
++			// as a row holding our own token, and is ours once renewed.
++			row := map[string]interface{}{}
++			applied, err = database.Session().Query(`
++				INSERT INTO gc_leases (role, instance_id, heartbeat)
++				VALUES (?, ?, ?) IF NOT EXISTS USING TTL ?
++			`, leaseRole, leaseToken, time.Now().UTC(), ttlSeconds).WithContext(ctx).MapScanCAS(row)
++			if holder, _ := row["instance_id"].(string); err == nil && !applied && holder == leaseToken {
++				applied, err = renewSeafHTTPUploadFinalizeLeaseFn(ctx, database, leaseRole, leaseToken, ttlSeconds)
++				log.Printf("[rehearsalProto] recovered own lease repo=%s applied=%v err=%v", repoID, applied, err)
++			}
++			if err != nil && ctx.Err() == nil {
++				log.Printf("[rehearsalProto] lease acquire retry repo=%s: %v", repoID, err)
++				err = nil
++				applied = false
++			}
++		} else {
++			applied, err = tryAcquireSeafHTTPUploadFinalizeLeaseFn(ctx, database, leaseRole, leaseToken, ttlSeconds)
++		}
+ 		if err != nil {
+ 			return nil, nil, fmt.Errorf("acquire upload finalize lease for repo %s: %w", repoID, err)
+ 		}
+@@ -2078,7 +2103,13 @@ func acquireSeafHTTPDistributedUploadFinalizeLeaseWithIntervals(ctx context.Cont
+ 				stopRenewal()
+ 				releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+ 				defer cancel()
+-				if err := releaseSeafHTTPUploadFinalizeLeaseFn(releaseCtx, database, leaseRole, leaseToken); err != nil {
++				err := releaseSeafHTTPUploadFinalizeLeaseFn(releaseCtx, database, leaseRole, leaseToken)
++				for try := 0; recoverLease && err != nil && try < 3; try++ {
++					retryCtx, retryCancel := context.WithTimeout(context.Background(), 5*time.Second)
++					err = releaseSeafHTTPUploadFinalizeLeaseFn(retryCtx, database, leaseRole, leaseToken)
++					retryCancel()
++				}
++				if err != nil {
+ 					log.Printf("[uploadFinalizeLease] Best-effort lease release failed for repo=%s token=%s: %v", repoID, leaseToken, err)
+ 				}
+ 			}, nil
+@@ -2088,6 +2119,10 @@ func acquireSeafHTTPDistributedUploadFinalizeLeaseWithIntervals(ctx context.Cont
+ 			return nil, nil, ctx.Err()
+ 		default:
+ 		}
++		if v2.RehearsalProto("lease-backoff") {
++			pollInterval = min(250*time.Millisecond<<min(polls, 2), time.Second)
++			pollInterval += time.Duration(time.Now().UnixNano() % int64(pollInterval/2))
++		}
+ 		seafHTTPUploadFinalizeLeaseSleepFn(pollInterval)
+ 	}
+ }
+diff --git a/internal/api/v2/files.go b/internal/api/v2/files.go
+index 2485c22..2dcb243 100644
+--- a/internal/api/v2/files.go
++++ b/internal/api/v2/files.go
+@@ -898,6 +898,7 @@ func (h *FileHandler) CreateDirectory(c *gin.Context) {
+ 		case errors.Is(err, ErrLibraryHeadConflict):
+ 			c.JSON(http.StatusConflict, gin.H{"error": "library was modified concurrently; retry the create"})
+ 		default:
++			log.Printf("[rehearsalProto] create directory failed repo=%s: %v", repoID, err)
+ 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create directory"})
+ 		}
+ 		return
+diff --git a/internal/api/v2/fs_helpers.go b/internal/api/v2/fs_helpers.go
+index fac35bd..89ed51d 100644
+--- a/internal/api/v2/fs_helpers.go
++++ b/internal/api/v2/fs_helpers.go
+@@ -801,6 +801,12 @@ func (h *FSHelper) UpdateLibraryHead(orgID, repoID, commitID, expectedHead strin
+ 	`, commitID, totalSize, fileCount, now, orgID, repoID, expectedHead).
+ 		SerialConsistency(db.LibraryHeadSerialConsistency).
+ 		MapScanCAS(casState)
++	if err != nil && RehearsalProto("head-recover") && (isAmbiguousLibraryHeadUpdateError(err) || rehearsalReadTimeout(err)) {
++		if err = h.rehearsalResolveHead(orgID, repoID, commitID, expectedHead, err); err != nil {
++			return err
++		}
++		applied = true
++	}
+ 	if err != nil {
+ 		return resolveLibraryHeadUpdateError(repoID, commitID, err, func() (string, bool, error) {
+ 			return h.confirmLibraryHeadCommitVisible(orgID, repoID, commitID)
+diff --git a/internal/api/v2/rehearsal_proto.go b/internal/api/v2/rehearsal_proto.go
+new file mode 100644
+index 0000000..cf3ee4e
+--- /dev/null
++++ b/internal/api/v2/rehearsal_proto.go
+@@ -0,0 +1,58 @@
++package v2
++
++import (
++	"errors"
++	"fmt"
++	"log"
++	"time"
++
++	"github.com/Sesame-Disk/sesamefs/internal/db"
++	gocql "github.com/apache/cassandra-gocql-driver/v2"
++)
++
++func RehearsalProto(name string) bool { return db.RehearsalProto(name) }
++
++// rehearsalReadTimeout: under contention the HEAD update can also end as a read timeout, which
++// the product takes for a definite failure and answers with 500.
++func rehearsalReadTimeout(err error) bool {
++	var rt *gocql.RequestErrReadTimeout
++	return errors.As(err, &rt)
++}
++
++// rehearsalResolveHead settles a HEAD CAS whose outcome is unknown. The SERIAL read finishes or
++// discards the pending proposal, so its answer is final: nil if commitID is HEAD or an ancestor
++// of it, a conflict (safe to rebuild and retry) if it never was, unknown otherwise.
++func (h *FSHelper) rehearsalResolveHead(orgID, repoID, commitID, expectedHead string, cause error) error {
++	var err error
++	for try := 1; try <= 5; try++ {
++		var current string
++		var visible bool
++		current, visible, err = h.confirmLibraryHeadCommitVisible(orgID, repoID, commitID)
++		if err != nil {
++			time.Sleep(RetryBackoff(try))
++			continue
++		}
++		if visible {
++			log.Printf("[rehearsalProto] unknown HEAD was published repo=%s", repoID)
++			return nil
++		}
++		for at, hops := current, 0; hops < 50; hops++ {
++			if at == commitID {
++				log.Printf("[rehearsalProto] unknown HEAD was published and superseded repo=%s", repoID)
++				return nil
++			}
++			if at == expectedHead {
++				log.Printf("[rehearsalProto] unknown HEAD was not published repo=%s", repoID)
++				return fmt.Errorf("%w: expected %s but found %s", ErrLibraryHeadConflict, expectedHead, current)
++			}
++			var parent string
++			if err = h.db.Session().Query(`SELECT parent_id FROM commits WHERE library_id = ? AND commit_id = ?`, repoID, at).Scan(&parent); err != nil {
++				break
++			}
++			at = parent
++		}
++		time.Sleep(RetryBackoff(try))
++	}
++	log.Printf("[rehearsalProto] unknown HEAD unresolved repo=%s: %v", repoID, err)
++	return errors.Join(ErrLibraryHeadPublicationUnknown, cause, err)
++}
+diff --git a/internal/db/identity_authority.go b/internal/db/identity_authority.go
+index b69c7f0..95aee36 100644
+--- a/internal/db/identity_authority.go
++++ b/internal/db/identity_authority.go
+@@ -328,6 +328,9 @@ func ClaimIdentityAuthorityAt(ctx context.Context, session *gocql.Session, libra
+ 	createdAt = canonicalIdentityCreatedAt(createdAt)
+ 
+ 	existing := map[string]interface{}{}
++	if RehearsalProto("claim-recover") {
++		return rehearsalClaim(ctx, session, canonicalLibraryID, kind, identityID, digestVersion, digest, createdAt)
++	}
+ 	applied, err := session.Query(`
+ 		INSERT INTO identity_authority_claims (library_id, identity_kind, identity_id, digest_version, digest, created_at)
+ 		VALUES (?, ?, ?, ?, ?, ?) IF NOT EXISTS
+diff --git a/internal/db/rehearsal_proto.go b/internal/db/rehearsal_proto.go
+new file mode 100644
+index 0000000..1c82f05
+--- /dev/null
++++ b/internal/db/rehearsal_proto.go
+@@ -0,0 +1,53 @@
++package db
++
++import (
++	"context"
++	"fmt"
++	"log"
++	"os"
++	"strings"
++	"time"
++
++	gocql "github.com/apache/cassandra-gocql-driver/v2"
++)
++
++// Rehearsal-only switches, never part of the product: see
++// docs/PAXOS-GRANULARITY-CHARACTERIZATION.md.
++var rehearsalProto = "," + os.Getenv("SESAMEFS_REHEARSAL_PROTO") + ","
++
++func RehearsalProto(name string) bool { return strings.Contains(rehearsalProto, ","+name+",") }
++
++// rehearsalClaim looks for the claim in the local region before it runs the global transaction.
++// A claim is written once and never changes, so finding it settles the outcome; not finding it
++// settles nothing and the transaction decides, as today. After an error it starts again: the same
++// claim repeated is idempotent.
++func rehearsalClaim(ctx context.Context, session *gocql.Session, libraryID string, kind IdentityKind, identityID, version, digest string, createdAt time.Time) (IdentityClaimResult, error) {
++	var last error
++	for try := 0; try < 4 && ctx.Err() == nil; try++ {
++		row := map[string]interface{}{}
++		err := session.Query(`
++			SELECT digest_version, digest, created_at FROM identity_authority_claims
++			WHERE library_id = ? AND identity_kind = ? AND identity_id = ?
++		`, libraryID, string(kind), identityID).WithContext(ctx).Consistency(gocql.LocalQuorum).MapScan(row)
++		if err != nil {
++			row = map[string]interface{}{}
++			applied, casErr := session.Query(`
++				INSERT INTO identity_authority_claims (library_id, identity_kind, identity_id, digest_version, digest, created_at)
++				VALUES (?, ?, ?, ?, ?, ?) IF NOT EXISTS
++			`, libraryID, string(kind), identityID, version, digest, createdAt).
++				WithContext(ctx).SerialConsistency(LibraryHeadSerialConsistency).MapScanCAS(row)
++			if casErr != nil {
++				log.Printf("[rehearsalProto] claim retry library=%s: %v", libraryID, casErr)
++				last = casErr
++				time.Sleep(time.Duration(100+time.Now().UnixNano()%400) * time.Millisecond)
++				continue
++			}
++			if applied {
++				return IdentityClaimResult{Outcome: IdentityClaimEstablished}, nil
++			}
++		}
++		stored := identityClaimFromCAS(libraryID, kind, identityID, row)
++		return IdentityClaimResult{Outcome: classifyIdentityClaim(stored, version, digest), Stored: stored}, nil
++	}
++	return IdentityClaimResult{Outcome: IdentityClaimUnknown}, fmt.Errorf("claim identity authority %s/%s: %w", kind, identityID, last)
++}

@@ -111,6 +111,11 @@ disagreement and index unavailability. Rekeying before `001` freezes requires re
 the keyspaces. The effect on cross-region failures remains unmeasured. A maintainer decision
 is pending. Still OPEN.
 
+**Update (2026-12-28):** [measured with a prototype](./PAXOS-GRANULARITY-CHARACTERIZATION.md) at about
+80 ms RTT. Three regions writing to different libraries: 58 of 72 uploads with today's key, 72 of
+72 with one partition per library. Writers sharing one library do not improve: 38 of 72 with
+either key. The key change was approved on 2026-12-28 (PR #356). Still OPEN until it merges.
+
 ### ISSUE-HOTPATH-GLOBAL-PAXOS-01: Every upload runs global Paxos rounds per new fs object, besides the per-block install
 
 **Status:** OPEN (2026-11-09), counted on real Cassandra; latency on the real three DCs not
@@ -13635,6 +13640,13 @@ Do not weaken the per-file admission or turn a missing object into an empty dire
 **2026-11-06:** reproduced on the [production compose](./PROD-READINESS-VERIFICATION-20261106.md#three-dc-rehearsal);
 45 uploads into one library from three regions succeeded 30–36 times on an idle host, either timeout setting.
 
+**2026-12-28:** [reproduced at office pace](./PAXOS-GRANULARITY-CHARACTERIZATION.md#the-abandoned-lease). Six people in two
+regions, each uploading to one library every 10–30 s, at about 80 ms RTT: 119 of 144 succeeded, and every
+failure was a lease acquisition. Some leases are left with no live holder and block web uploads to
+the library until they expire, 30 s later: 6 of 15 holders seen. [Prototype fixes](./PAXOS-GRANULARITY-CHARACTERIZATION.md#what-each-fix-adds)
+(recover the lease with the same token, wait longer between attempts) took three regions from 40 to 72 of 72. No runtime fix yet. An acquisition that times out returns without
+releasing its token, and a release can time out too. Rekeying `libraries` does not change this.
+
 **Status:** OPEN. **Severity:** P2 / CURRENT-RUNTIME availability follow-up, multi-DC; pre-existing. The measured lease-acquisition failures precede HEAD publication. No X1 safety closure or violation follows from these availability results.
 
 `TestMultiInstanceSeafHTTPUploadWhileMovingNoLostFiles` fails intermittently on a real three-DC fixture, where concurrent SeafHTTP uploads race a same-repo move:
@@ -13670,6 +13682,28 @@ or content may already be published despite an error response. Do not infer a
 negative publication proof from the 500 or blindly retry/rollback. Preserve the
 existing unknown-outcome contract and isolate a future correction with its own
 public-path RED/GREEN evidence. This PR adds diagnostic visibility only.
+
+**2026-12-28:** under contention the HEAD update can also end as a read timeout.
+`isAmbiguousLibraryHeadUpdateError` takes it for a definite failure, so the server does not
+check and answers `500`. Treat it as unknown until evidence shows otherwise. A
+[prototype](./PAXOS-GRANULARITY-CHARACTERIZATION.md#what-each-fix-adds) that checks HEAD and its ancestors,
+and retries only a change that was never published, removed these failures without
+duplicates. Affects every caller of `UpdateLibraryHead`, not only uploads. Sync was not measured.
+
+## ISSUE-EMPTY-FOLDER-IDENTITY-CLAIM-CONTENTION-01
+
+**Status:** OPEN (2026-12-28). **Severity:** P2 / CURRENT-RUNTIME availability, multi-DC;
+pre-existing. Creating folders from several regions at once in one library answers `500`: 91 of
+144 succeeded at about 80 ms RTT. A new folder is an empty directory object, identical for the
+whole library, and `ClaimIdentityAuthority` runs its global `INSERT ... IF NOT EXISTS` every time,
+even when the claim exists. 21 of the 22 failures whose cause was logged stopped there,
+before HEAD publication. No data is lost.
+
+**Next step.** Read the claim at `LOCAL_QUORUM` first and run the transaction only when it is
+missing; claims are never changed or deleted. The prototype also retried a failed claim, up to four
+tries, and the read alone was not measured. It needs the HEAD fix of
+`ISSUE-V2-UPLOAD-HEAD-CAS-TIMEOUT-500-01` too: alone it gave 49 of 72, together 108 of 108
+([record](./PAXOS-GRANULARITY-CHARACTERIZATION.md#what-each-fix-adds)).
 
 ## ISSUE-GC-SYNTHETIC-SIBLING-TEARDOWN-01
 

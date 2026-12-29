@@ -16,6 +16,9 @@ services:
       vrack:
         ipv4_address: ${CASSANDRA_BROADCAST_ADDRESS}
   sesamefs:
+    environment:
+      # Read only by the shared-library prototype image; see rehearse.sh fix.
+      - SESAMEFS_REHEARSAL_PROTO=${SESAMEFS_REHEARSAL_PROTO:-}
     networks: [internal, vrack, idpnet, s3net]
 networks:
   internal:
