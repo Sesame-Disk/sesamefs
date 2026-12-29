@@ -1,6 +1,15 @@
 # Current Work
 
-## Active slice: January 2027 pilot priorities (2026-12-22)
+## Active slice: one partition per library (2026-12-28)
+
+Pilot decision D1. `libraries` is keyed `((org_id, library_id))`, so uploads to different libraries
+of one organization no longer share a Paxos state
+([record](docs/HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-implementation-2026-12-28)). **Every existing
+keyspace must be recreated.** Also fixes `ISSUE-LIBRARY-TRANSFER-DROPS-READ-MODELS-01`. New, PRE-GC:
+`ISSUE-GC-ORG-PURGE-GUARD-LOCAL-VISIBILITY-01`. Next: freeze `001`, then the fixes for a library shared
+by several people. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous slice: January 2027 pilot priorities (2026-12-22)
 
 Docs only. [Pilot priorities](docs/PILOT-PRIORITIES-2027-01.md) order what must close before
 internal users and then before invited customers, checked on `main@102c7cbad` with the
@@ -9,10 +18,10 @@ ready for either phase. First: the maintainer decisions, starting with option B 
 real data. New: `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`, `ISSUE-WEB-BLOCK-UPLOAD-ROLLOUT-01`.
 Updated 2026-12-23 on `main@134c6fa3f`. No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
-## In review: where the publication lock should sit (2026-12-28)
+## Previous slice: where the publication lock should sit (PR #355, 2026-12-28)
 
 Characterization only: rehearsal harness and docs. [The record](docs/PAXOS-GRANULARITY-CHARACTERIZATION.md)
-measures the per-library key of option B against today's key, and compares it with a lock per
+measures the per-library key of option B against the organization key, and compares it with a lock per
 file. The key fixes different libraries, not a library shared across regions. Prototypes show
 that three runtime fixes (HEAD recovery, claim read first, upload lease) do fix the shared one. D1
 was approved on 2026-12-28 (PR #356). No gate closes; PRE-GC/A1 OPEN, GC OFF.

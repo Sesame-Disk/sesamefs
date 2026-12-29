@@ -391,6 +391,9 @@ fi
 # full map here makes both creators produce the same keyspace, so the outcome no longer
 # depends on who wins.
 step "2. Apply the schema through the local DC"
+# The server configuration refuses to load without these outside development.
+export AUTH_DEV_MODE=true GC_ENABLED=false SHARE_LINK_HMAC_KEY=x2-test-share-key
+export ACCOUNTS_DISABLE_ORG_USER_WRITES=true
 CASSANDRA_HOSTS="127.0.0.1:${CASSANDRA_NA_HOST_PORT:-9242}" CASSANDRA_LOCAL_DC=dc-na \
   CASSANDRA_REPLICATION_CLASS=NetworkTopologyStrategy \
   CASSANDRA_REPLICATION_DCS=dc-na:1,dc-eu:1,dc-asia:1 \

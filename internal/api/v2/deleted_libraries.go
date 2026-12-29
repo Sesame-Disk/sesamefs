@@ -85,32 +85,27 @@ func (h *DeletedLibraryHandler) ListDeletedRepos(c *gin.Context) {
 		return
 	}
 
-	// Query all libraries for this org, filter for soft-deleted ones owned by user
-	iter := h.db.Session().Query(`
-		SELECT library_id, owner_id, name, size_bytes, deleted_at
-		FROM libraries WHERE org_id = ?
-	`, orgID).Iter()
+	trashed, err := dbpkg.ListTrashedLibraries(h.db.Session(), orgID)
+	if err != nil {
+		// Still answers 200: ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01.
+		log.Printf("[ListDeletedRepos] failed to read the trash of org %s: %v", orgID, err)
+	}
 
 	var repos []DeletedRepoInfo
-	var libID, ownerID, name string
-	var sizeBytes int64
-	var deletedAt time.Time
-
-	for iter.Scan(&libID, &ownerID, &name, &sizeBytes, &deletedAt) {
+	for _, lib := range trashed {
 		// Only show deleted libraries owned by this user
-		if deletedAt.IsZero() || ownerID != userID {
+		if lib.OwnerID != userID {
 			continue
 		}
 
 		repos = append(repos, DeletedRepoInfo{
-			RepoID:   libID,
-			RepoName: name,
-			OwnerID:  h.libHandler.resolveOwnerEmail(orgID, ownerID),
-			DelTime:  deletedAt.Format(time.RFC3339),
-			Size:     sizeBytes,
+			RepoID:   lib.LibraryID,
+			RepoName: lib.Name,
+			OwnerID:  h.libHandler.resolveOwnerEmail(orgID, lib.OwnerID),
+			DelTime:  lib.DeletedAt.Format(time.RFC3339),
+			Size:     lib.SizeBytes,
 		})
 	}
-	iter.Close()
 
 	if repos == nil {
 		repos = []DeletedRepoInfo{}

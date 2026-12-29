@@ -45,13 +45,6 @@ func adminLibraryProjectionDeletedAtEqual(left, right *time.Time) bool {
 	return left.Equal(*right)
 }
 
-func adminLibraryProjectionDeleteRequired(previous, next AdminLibraryProjectionRow) bool {
-	if previous.OrgID != next.OrgID || previous.OwnerID != next.OwnerID || !previous.CreatedAt.Equal(next.CreatedAt) {
-		return true
-	}
-	return false
-}
-
 func AdminLibraryBucketDay(createdAt time.Time) string {
 	return createdAt.UTC().Format("2006-01-02")
 }
@@ -151,17 +144,45 @@ func AddDeleteDeletedAdminLibraryReadModelFallbackQueries(session *gocql.Session
 	return nil
 }
 
+// AddRefreshAdminLibraryReadModelQueries replaces previous with row. It deletes
+// only the previous rows whose primary key changes: every statement of a batch
+// has the same timestamp and a delete wins a tie, so deleting a key that the
+// batch also inserts would remove the library from that read model.
 func AddRefreshAdminLibraryReadModelQueries(batch *gocql.Batch, row AdminLibraryProjectionRow, previous *AdminLibraryProjectionRow) {
-	if previous != nil && adminLibraryProjectionDeleteRequired(*previous, row) {
-		AddDeleteAdminLibraryReadModelQuery(batch, *previous)
+	if previous != nil {
+		addDeleteRekeyedAdminLibraryRows(batch, *previous, row)
 	}
-	if previous != nil && !adminLibraryProjectionDeletedAtEqual(previous.DeletedAt, row.DeletedAt) && previous.DeletedAt != nil && !previous.DeletedAt.IsZero() && row.DeletedAt == nil {
+	AddUpsertAdminLibraryReadModelQuery(batch, row)
+}
+
+func addDeleteRekeyedAdminLibraryRows(batch *gocql.Batch, previous, next AdminLibraryProjectionRow) {
+	orgChanged := previous.OrgID != next.OrgID
+	if orgChanged || previous.OwnerID != next.OwnerID {
+		batch.Query(`
+			DELETE FROM libraries_by_owner
+			WHERE org_id = ? AND owner_id = ? AND library_id = ?
+		`, previous.OrgID, previous.OwnerID, previous.LibraryID)
+	}
+	if orgChanged {
+		batch.Query(`
+			DELETE FROM libraries_by_org_updated
+			WHERE org_id = ? AND library_id = ?
+		`, previous.OrgID, previous.LibraryID)
+	}
+	previousBucket := AdminLibraryBucketDay(previous.CreatedAt)
+	if orgChanged || previousBucket != AdminLibraryBucketDay(next.CreatedAt) {
+		batch.Query(`
+			DELETE FROM libraries_admin_global_by_updated
+			WHERE bucket_day = ? AND org_id = ? AND library_id = ?
+		`, previousBucket, previous.OrgID, previous.LibraryID)
+	}
+	if previous.DeletedAt != nil && !previous.DeletedAt.IsZero() &&
+		(orgChanged || !adminLibraryProjectionDeletedAtEqual(previous.DeletedAt, next.DeletedAt)) {
 		batch.Query(`
 			DELETE FROM libraries_deleted_by_org
 			WHERE org_id = ? AND deleted_at = ? AND library_id = ?
 		`, previous.OrgID, *previous.DeletedAt, previous.LibraryID)
 	}
-	AddUpsertAdminLibraryReadModelQuery(batch, row)
 }
 
 func AddUpsertAdminLibraryReadModelQuery(batch *gocql.Batch, row AdminLibraryProjectionRow) {

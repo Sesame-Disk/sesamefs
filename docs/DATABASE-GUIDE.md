@@ -450,8 +450,15 @@ PRIMARY KEY ((oidc_issuer), oidc_sub)  -- Partition by issuer
 
 **Schema:**
 ```sql
-PRIMARY KEY ((org_id), library_id)  -- Partition by org
+PRIMARY KEY ((org_id, library_id))  -- One partition, and one Paxos state, per library
 ```
+
+`WHERE org_id = ?` alone is rejected. To read an organization's libraries use:
+
+- `libraries_by_owner`, `libraries_by_org_updated` or `libraries_deleted_by_org`, then the
+  canonical rows by id (`db.LibraryIDChunks`) when the answer must be canonical;
+- `db.ScanOrgLibraries`, a full-table scan, only for rare background decisions that need
+  every canonical row, such as the organization purge guard.
 
 **Fields:**
 | Field | Type | Description |

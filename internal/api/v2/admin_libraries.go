@@ -1264,23 +1264,11 @@ func (h *AdminHandler) AdminCleanTrashLibraries(c *gin.Context) {
 			cleaned += cleanedStale
 		}
 
-		var candidates []trashLibraryCandidate
-		iter := h.db.Session().Query(`
-			SELECT library_id, storage_class, deleted_at FROM libraries WHERE org_id = ?
-		`, orgID).Iter()
-		var libID, storageClass string
-		var deletedAt time.Time
-		for iter.Scan(&libID, &storageClass, &deletedAt) {
-			if !deletedAt.IsZero() {
-				candidates = append(candidates, trashLibraryCandidate{
-					OrgID:        orgID,
-					LibraryID:    libID,
-					StorageClass: storageClass,
-					DeletedAt:    deletedAt,
-				})
-			}
+		candidates, err := listTrashLibraryCandidates(h.db.Session(), orgID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to scan trash libraries"})
+			return
 		}
-		iter.Close()
 
 		processedCleaned, processedFailed := h.processAdminTrashCandidates(candidates, libEnqueuer)
 		cleaned += processedCleaned

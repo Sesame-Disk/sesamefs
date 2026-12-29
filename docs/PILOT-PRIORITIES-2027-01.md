@@ -30,8 +30,8 @@ regions. But five defects can lose a file, block a user or leave the data withou
 Items 1–4 block the internal phase. Item 5 is [accepted for internal users only](#accepted-for-this-phase)
 and blocks invited ones.
 
-**Next step:** the team decides [D1](#d1-in-detail), because everything after it assumes the keyspaces
-will not be recreated again.
+**Next step:** merge [D1](#d1-in-detail) and recreate the keyspaces, because everything after it
+assumes they will not be recreated again.
 
 ## Premises
 
@@ -48,7 +48,7 @@ Maintainer decisions, 2026-12-22, and the upload flow, 2026-12-23. They replace 
 
 ## Decisions needed first
 
-**All six are pending.** D1 is for the team to decide; the maintainer decides the others. The
+**D1 is approved (2026-12-28); the other five are pending** and the maintainer decides them. The
 recommendation is a proposal.
 
 | # | Decision | Recommendation and trade-off |
@@ -62,8 +62,9 @@ recommendation is a proposal.
 
 ### D1 in detail
 
-**Pending a team decision (2026-12-24).** The question: do we change the key of `libraries` before
-the first real upload, or keep it and accept the errors described below? Work on it has not started.
+**Approved on 2026-12-28 and [implemented](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-implementation-2026-12-28);
+pending merge.** The purge check scans the canonical table and no index was added. The text below is
+the question as it was put to the team.
 
 - **Problem.** Publishing a change to a library updates one row of `libraries` with a Cassandra
   transaction (Paxos), which is serialized per partition. The partition is the organization, so

@@ -1068,7 +1068,7 @@ Cassandra tables use partition keys (PK) for data distribution:
 | Table | Partition Key | Clustering Key | Purpose |
 |-------|---------------|----------------|---------|
 | `users` | `org_id` | `user_id` | Group users by org |
-| `libraries` | `org_id` | `library_id` | Group libraries by org |
+| `libraries` | `org_id, library_id` | — | One HEAD Paxos state per library |
 | `commits` | `library_id` | `commit_id` | History per library |
 | `fs_objects` | `library_id` | `fs_id` | Tree per library |
 | `blocks` | `org_id` | `block_id` | Blocks per org (dedup) |

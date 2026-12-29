@@ -8,6 +8,16 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
+## 2026-12-28 — One partition per library (PR #356)
+
+Uploads to different libraries of one organization, from different regions, made each other fail
+because they shared one Paxos state. `libraries` is now keyed `((org_id, library_id))`: at a
+simulated 80 ms between regions, 144 of 144 uploads to different libraries completed, against 110 of 144.
+Uploads to the same library still contend. **Every existing keyspace must be recreated, which
+deletes its data.** Transferring a library no longer removes it from the administrator lists and
+the library limit. Closes `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01` and
+`ISSUE-LIBRARY-TRANSFER-DROPS-READ-MODELS-01`.
+
 ## 2026-12-27 — Release abandoned web block uploads (PR #354)
 
 Each web block upload holds one of 8 places per user, and only a finished one gave it back:

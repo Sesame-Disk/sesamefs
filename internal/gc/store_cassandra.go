@@ -5809,18 +5809,14 @@ func deletedUsersScanStartDay(lastProcessedDay, cutoffDay time.Time) time.Time {
 }
 
 func (s *CassandraStore) ListLibrariesByOwner(orgID, ownerID uuid.UUID) ([]uuid.UUID, error) {
-	iter := s.db.Session().Query(`
-		SELECT library_id, owner_id FROM libraries WHERE org_id = ?
-	`, orgID.String()).Iter()
-
-	var libIDStr, ownerIDStr string
 	var result []uuid.UUID
-	for iter.Scan(&libIDStr, &ownerIDStr) {
-		if ownerIDStr == ownerID.String() {
-			result = append(result, parseUUID(libIDStr))
+	err := db.ScanOrgLibraries(s.db.Session(), orgID.String(), func(row db.OrgLibraryRow) bool {
+		if row.OwnerID == ownerID.String() {
+			result = append(result, parseUUID(row.LibraryID))
 		}
-	}
-	if err := iter.Close(); err != nil {
+		return true
+	})
+	if err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -6340,22 +6336,17 @@ func (s *CassandraStore) ListGroupsByOrg(orgID uuid.UUID) ([]uuid.UUID, error) {
 }
 
 func (s *CassandraStore) ListLibrariesForOrg(orgID uuid.UUID) ([]OrgLibraryInfo, error) {
-	iter := s.db.Session().Query(`
-		SELECT library_id, storage_class, owner_id, deleted_at FROM libraries WHERE org_id = ?
-	`, orgID.String()).Iter()
-
-	var libIDStr, storageClass, ownerIDStr string
-	var deletedAt time.Time
 	var result []OrgLibraryInfo
-	for iter.Scan(&libIDStr, &storageClass, &ownerIDStr, &deletedAt) {
+	err := db.ScanOrgLibraries(s.db.Session(), orgID.String(), func(row db.OrgLibraryRow) bool {
 		result = append(result, OrgLibraryInfo{
-			LibraryID:    parseUUID(libIDStr),
-			StorageClass: storageClass,
-			OwnerID:      parseUUID(ownerIDStr),
-			DeletedAt:    deletedAt,
+			LibraryID:    parseUUID(row.LibraryID),
+			StorageClass: row.StorageClass,
+			OwnerID:      parseUUID(row.OwnerID),
+			DeletedAt:    row.DeletedAt,
 		})
-	}
-	if err := iter.Close(); err != nil {
+		return true
+	})
+	if err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -6523,10 +6514,18 @@ func (s *CassandraStore) HardDeleteOrg(orgID uuid.UUID) error {
 func (s *CassandraStore) ensureOrgHasNoLiveChildren(orgID uuid.UUID) error {
 	session := s.db.Session()
 	var childID string
-	if err := session.Query(`SELECT library_id FROM libraries WHERE org_id = ? LIMIT 1`, orgID.String()).Scan(&childID); err == nil {
+	// A canonical scan, not a read model: a late update can leave a partial
+	// libraries row that no read model lists, and it must still block the purge.
+	hasLibrary := false
+	scanErr := db.ScanOrgLibraries(session, orgID.String(), func(db.OrgLibraryRow) bool {
+		hasLibrary = true
+		return false
+	})
+	if hasLibrary {
 		return fmt.Errorf("org %s still has live libraries", orgID)
-	} else if !errors.Is(err, gocql.ErrNotFound) {
-		return err
+	}
+	if scanErr != nil {
+		return fmt.Errorf("scan libraries of org %s: %w", orgID, scanErr)
 	}
 	if err := session.Query(`SELECT user_id FROM users WHERE org_id = ? LIMIT 1`, orgID.String()).Scan(&childID); err == nil {
 		return fmt.Errorf("org %s still has live users", orgID)

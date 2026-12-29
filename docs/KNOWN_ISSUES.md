@@ -114,7 +114,43 @@ is pending. Still OPEN.
 **Update (2026-12-28):** [measured with a prototype](./PAXOS-GRANULARITY-CHARACTERIZATION.md) at about
 80 ms RTT. Three regions writing to different libraries: 58 of 72 uploads with today's key, 72 of
 72 with one partition per library. Writers sharing one library do not improve: 38 of 72 with
-either key. The key change was approved on 2026-12-28 (PR #356). Still OPEN until it merges.
+either key.
+
+**Update (2026-12-28):** CLOSED-FIX on merge of the option B change; OPEN until then.
+`libraries` is keyed `((org_id, library_id))` in `001`, so each library has its own Paxos
+state. No index was added: reads by organization use the existing read models and canonical
+rows by id, and the GC reads scan the canonical table
+([record](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-implementation-2026-12-28)). It does not
+help several people writing to the **same** library, which stays with
+`ISSUE-SEAFHTTP-UPLOAD-FINALIZE-LEASE-ERROR-500-01`.
+
+### ISSUE-LIBRARY-TRANSFER-DROPS-READ-MODELS-01: Transferring a library removes it from the organization's lists
+
+**Status:** CLOSED-FIX on merge of the option B change (2026-12-28); reproduced RED on real
+Cassandra through the HTTP route. **Severity:** P2 / correctness; pre-existing. **Affected:**
+`AddRefreshAdminLibraryReadModelQueries` (`internal/db/admin_library_read_models.go`).
+
+A transfer deleted the library's previous rows from every read model and inserted the new ones in
+the same batch. Only the owner's row changes key. Statements of a batch share one timestamp and a
+delete wins a tie, so the library disappeared from `libraries_by_org_updated` and
+`libraries_admin_global_by_updated`: the administrator lists missed it and it did not count against
+the organization's library limit until a later write rebuilt the rows. A deleted library also left
+the administrators' trash. The batch now deletes only rows whose key changes. Rows lost before the
+fix come back with the next write that refreshes them; keyspaces recreated for the new key have none.
+
+### ISSUE-GC-ORG-PURGE-GUARD-LOCAL-VISIBILITY-01: The organization purge guard reads one region
+
+**Status:** OPEN PRE-GC (2026-12-28), code-verified, not reproduced. **Severity:** P3 / retention;
+pre-existing and unreachable while `GC_ENABLED=false`. **Affected:** `ListLibrariesForOrg` and
+`ensureOrgHasNoLiveChildren` (`internal/gc/store_cassandra.go`).
+
+The guard and the cascade that precedes it read libraries, users and groups at the session
+consistency, `LOCAL_QUORUM`. If a library was acknowledged in EU while NA was unreachable for longer
+than the hint window and no repair ran, a worker in NA finds no library and deletes the
+organization row. The library, its references and its bytes stay, with no organization that would
+ever reclaim them. No live block is deleted: that decision keeps its own `EACH_QUORUM` read
+([X2](./GC-X2-MULTIDC-VALIDATION.md)). Scanning the canonical table does not change this. Before
+GC is enabled, decide whether the guard must read at `EACH_QUORUM` and refuse when a region is down.
 
 ### ISSUE-HOTPATH-GLOBAL-PAXOS-01: Every upload runs global Paxos rounds per new fs object, besides the per-block install
 
@@ -204,6 +240,10 @@ found in review of the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#what
 **Affected:** the library counts (`internal/api/v2/org_admin.go`, `admin_extra.go`), user
 trash (`deleted_libraries.go`), superadmin trash clean-up (`admin_libraries.go`) and search
 (`search.go`).
+
+**Update (2026-12-28):** the option B change logs these errors, and the superadmin trash clean-up
+now answers `500`, as it already did when its previous step failed to read. The counts, the user
+trash and search still answer `200`. The text below describes the code before that change.
 
 The first four ignore the error from `iter.Close()` on `SELECT ... FROM libraries WHERE
 org_id = ?`. Search returns it, but the handler drops it. An initial failure can produce a

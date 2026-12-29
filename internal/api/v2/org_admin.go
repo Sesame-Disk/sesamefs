@@ -300,16 +300,14 @@ func (h *OrgAdminHandler) GetOrgInfo(c *gin.Context) {
 	usersCount := h.countOrgMembers(orgID)
 	activeUsersCount := h.countOrgActiveMembers(orgID)
 
-	var reposCount int
-	iter := h.db.Session().Query(`SELECT library_id FROM libraries WHERE org_id = ?`, orgID).Iter()
-	var libraryID gocql.UUID
-	for iter.Scan(&libraryID) {
-		reposCount++
+	reposCount, err := db.CountOrgLibraries(h.db.Session(), orgID)
+	if err != nil {
+		// Still reported as a count: ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01.
+		log.Printf("[OrgAdminInfo] failed to count the libraries of org %s: %v", orgID, err)
 	}
-	_ = iter.Close()
 
 	var groupsCount int
-	iter = h.db.Session().Query(`SELECT group_id FROM groups WHERE org_id = ?`, orgID).Iter()
+	iter := h.db.Session().Query(`SELECT group_id FROM groups WHERE org_id = ?`, orgID).Iter()
 	var groupID gocql.UUID
 	for iter.Scan(&groupID) {
 		groupsCount++

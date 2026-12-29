@@ -60,7 +60,7 @@ func hotPathPaxosMissing() []string {
 		missing = append(missing, "TestHotPathPaxosUploadCharacterization")
 	}
 	if !hotPathHeadPartitionObserved {
-		missing = append(missing, "TestHotPathPaxosLibraryHeadSharesOrgPartition")
+		missing = append(missing, "TestHotPathPaxosLibraryHeadHasOwnPartition")
 	}
 	return missing
 }
@@ -605,13 +605,12 @@ func hotPathPaxosStateSession(t *testing.T) *gocql.Session {
 	return nil
 }
 
-// TestHotPathPaxosLibraryHeadSharesOrgPartition shows where the HEAD CAS runs
-// its Paxos round. libraries is keyed ((org_id), library_id) and Cassandra
-// keeps one Paxos state per partition, so a HEAD publication in one library
-// advances the same state as a publication in any other library of the
-// organization: concurrent publications in different libraries contend. Each
-// step goes through the production upload route.
-func TestHotPathPaxosLibraryHeadSharesOrgPartition(t *testing.T) {
+// TestHotPathPaxosLibraryHeadHasOwnPartition shows where the HEAD CAS runs its
+// Paxos round. Cassandra keeps one Paxos state per partition, and libraries is
+// keyed ((org_id, library_id)): a HEAD publication advances the state of its own
+// library and of no other library of the organization. Each step goes through
+// the production upload route.
+func TestHotPathPaxosLibraryHeadHasOwnPartition(t *testing.T) {
 	requireHotPathPaxosStack(t)
 	database := shareProjectionDBForTest(t)
 	paxos := hotPathPaxosStateSession(t)
@@ -631,21 +630,30 @@ func TestHotPathPaxosLibraryHeadSharesOrgPartition(t *testing.T) {
 	if err := iter.Close(); err != nil {
 		t.Fatalf("libraries columns: %v", err)
 	}
-	if len(partitionColumns) != 1 || partitionColumns[0] != "org_id" {
-		t.Fatalf("libraries partition key = %v; this characterization covers the ((org_id), library_id) layout", partitionColumns)
+	if len(partitionColumns) != 2 {
+		t.Fatalf("libraries partition key = %v, want org_id and library_id", partitionColumns)
 	}
 	// Paxos state of one libraries partition: the time of its last committed
-	// round. The row key of a single-UUID partition key is the 16 UUID bytes.
-	lastCommit := func(id string) (time.Time, bool) {
+	// round. A composite partition key stores each component as a two-byte
+	// length, its bytes and a zero byte; a single-UUID key is the 16 UUID bytes.
+	lastCommit := func(ids ...string) (time.Time, bool) {
 		t.Helper()
-		key := uuid.MustParse(id)
+		var key []byte
+		for _, id := range ids {
+			raw := uuid.MustParse(id)
+			if len(ids) == 1 {
+				key = raw[:]
+				break
+			}
+			key = append(append(append(key, 0, 16), raw[:]...), 0)
+		}
 		var at gocql.UUID
-		err := paxos.Query(`SELECT most_recent_commit_at FROM system.paxos WHERE row_key = ? AND cf_id = ?`, key[:], tableID).Scan(&at)
+		err := paxos.Query(`SELECT most_recent_commit_at FROM system.paxos WHERE row_key = ? AND cf_id = ?`, key, tableID).Scan(&at)
 		if err == gocql.ErrNotFound {
 			return time.Time{}, false
 		}
 		if err != nil {
-			t.Fatalf("read Paxos state of %s: %v", id, err)
+			t.Fatalf("read Paxos state of %v: %v", ids, err)
 		}
 		return at.Time(), true
 	}
@@ -656,20 +664,21 @@ func TestHotPathPaxosLibraryHeadSharesOrgPartition(t *testing.T) {
 		t.Fatalf("libraries in different organizations: %s, %s", first.orgID, second.orgID)
 	}
 	hotPathSeafHTTPUpload(t, database, first, hotPathRandomBytes(t, 1024), seafHTTPSingleShot, "")
-	afterFirst, found := lastCommit(first.orgID)
+	firstAt, found := lastCommit(first.orgID, first.repoID)
 	if !found {
-		t.Fatalf("no Paxos state for organization partition %s after a HEAD publication", first.orgID)
+		t.Fatalf("no Paxos state for library %s after its HEAD publication", first.repoID)
 	}
 	hotPathSeafHTTPUpload(t, database, second, hotPathRandomBytes(t, 1024), seafHTTPSingleShot, "")
-	afterSecond, found := lastCommit(second.orgID)
-	if !found || !afterSecond.After(afterFirst) {
-		t.Fatalf("publication in library %s did not advance the organization's Paxos state: before=%v after=%v found=%v", second.repoID, afterFirst, afterSecond, found)
+	secondAt, found := lastCommit(second.orgID, second.repoID)
+	if !found {
+		t.Fatalf("no Paxos state for library %s after its HEAD publication", second.repoID)
 	}
-	for _, lib := range []hotPathLibrary{first, second} {
-		if at, found := lastCommit(lib.repoID); found {
-			t.Fatalf("library %s has Paxos state of its own in libraries (at %v); the partition is no longer the organization", lib.repoID, at)
-		}
+	if again, _ := lastCommit(first.orgID, first.repoID); !again.Equal(firstAt) {
+		t.Fatalf("a publication in library %s moved the Paxos state of library %s: %v -> %v", second.repoID, first.repoID, firstAt, again)
 	}
-	t.Logf("PAXOS libraries: HEAD publications in libraries %s and %s advanced one Paxos state, partition org_id=%s (%v -> %v)", first.repoID, second.repoID, first.orgID, afterFirst, afterSecond)
+	if at, found := lastCommit(first.orgID); found {
+		t.Fatalf("organization %s has a Paxos state in libraries (at %v)", first.orgID, at)
+	}
+	t.Logf("PAXOS libraries: libraries %s and %s of org_id=%s have separate Paxos states (%v, %v)", first.repoID, second.repoID, first.orgID, firstAt, secondAt)
 	hotPathHeadPartitionObserved = !t.Failed()
 }
