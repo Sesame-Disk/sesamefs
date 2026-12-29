@@ -57,8 +57,10 @@ effect of the key. Each cell adds two runs.
 - **Where uploads failed.** Different libraries: always the HEAD update. Same library: always
   the finalize lease. Folder creation takes no lease and also fails in one library, for
   [another reason](#why-writes-to-a-shared-library-fail).
-- In every run the wall clock did not move against the monotonic one, and Cassandra dropped no
-  internode message. Both had made December's earlier rates unreliable.
+- Cassandra dropped no internode message in any run. Drops had made December's earlier rates
+  unreliable. **Whether the clock stepped is unknown:** the harness's check overflowed and always
+  printed `clock_moved=0ms`. Fixed on 2026-12-29; the same Docker VM then stepped about 2.5 s
+  every 35 s, which also makes the times here a few percent too low if it did so during these runs.
 
 ### The abandoned lease
 
