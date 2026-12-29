@@ -238,6 +238,10 @@ See the [harness](../scripts/rehearsal/prod-3dc/README.md) for requirements. One
 about 16 minutes: shapes run one after another because running them together would change
 the result.
 
+Run it from commit `dee1d1405`, the last one with the organization key. Since then the shipped key
+is per library, `REHEARSAL_SCHEMA=per-library` no longer exists, and only the last block, from
+`shared-library` on, runs on the current code.
+
 ```bash
 R=scripts/rehearsal/prod-3dc/rehearse.sh
 $R up && $R latency add 40 && $R writers A1 ; $R granularity-probe ; $R down

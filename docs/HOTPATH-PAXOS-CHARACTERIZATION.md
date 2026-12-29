@@ -507,7 +507,8 @@ scripts have the same gap in their migration step and were not run.
   code.
 - Reading a user's libraries by id: 48 ms median for 100, 430 ms for 1,000. Reading a partition of
   10,000 libraries with the old key: 179 ms. A user with very many libraries pays more than before.
-- Scan of 50,000 libraries, as the GC would do for each organization purge: 2.0–2.2 s.
+- One scan of 50,000 libraries: 2.0–2.2 s. With GC on, an organization purge scans twice (cascade and
+  guard) and each purged user scans once, so purging many users costs one scan of the platform each.
 
 ### Still open
 

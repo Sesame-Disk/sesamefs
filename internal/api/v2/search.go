@@ -1,6 +1,7 @@
 package v2
 
 import (
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -107,6 +108,9 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		libraryResults, err := h.searchLibraries(orgID, query, accessibleMap)
 		if err == nil {
 			results = append(results, libraryResults...)
+		} else {
+			// Still answers 200: ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01.
+			log.Printf("[Search] failed to search the libraries of org %s: %v", orgID, err)
 		}
 	}
 
@@ -115,6 +119,8 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		fileResults, err := h.searchFiles(orgID, query, repoIDParam, typeFilter, accessibleMap)
 		if err == nil {
 			results = append(results, fileResults...)
+		} else {
+			log.Printf("[Search] failed to search files in org %s: %v", orgID, err)
 		}
 	}
 
