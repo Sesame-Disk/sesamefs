@@ -99,6 +99,11 @@ CREATE TABLE IF NOT EXISTS gc_deleted_users_by_deleted_day (
 
 -- ─── Libraries ───────────────────────────────────────────────────────────────
 
+-- One partition per library. Cassandra keeps one Paxos state per partition, so
+-- a HEAD publication must not share it with the organization's other libraries.
+-- There is no organization read here: use libraries_by_org_updated,
+-- libraries_by_owner or libraries_deleted_by_org, or scan the table when a
+-- destructive decision needs every canonical row.
 CREATE TABLE IF NOT EXISTS libraries (
     org_id            UUID,
     library_id        UUID,
@@ -131,7 +136,7 @@ CREATE TABLE IF NOT EXISTS libraries (
     -- certified witness exists for the current HEAD.
     continuity_certified_head_commit_id TEXT,
     continuity_contract_version         TEXT,
-    PRIMARY KEY ((org_id), library_id)
+    PRIMARY KEY ((org_id, library_id))
 );
 
 -- Lookup table: find library by library_id without knowing org_id.

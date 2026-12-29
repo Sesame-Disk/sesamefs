@@ -57,8 +57,10 @@ effect of the key. Each cell adds two runs.
 - **Where uploads failed.** Different libraries: always the HEAD update. Same library: always
   the finalize lease. Folder creation takes no lease and also fails in one library, for
   [another reason](#why-writes-to-a-shared-library-fail).
-- In every run the wall clock did not move against the monotonic one, and Cassandra dropped no
-  internode message. Both had made December's earlier rates unreliable.
+- Cassandra dropped no internode message in any run. Drops had made December's earlier rates
+  unreliable. **Whether the clock stepped is unknown:** the harness's check overflowed and always
+  printed `clock_moved=0ms`. Fixed on 2026-12-29; the same Docker VM then stepped about 2.5 s
+  every 35 s, which also makes the times here a few percent too low if it did so during these runs.
 
 ### The abandoned lease
 
@@ -237,6 +239,10 @@ region fails is not designed or tested.
 See the [harness](../scripts/rehearsal/prod-3dc/README.md) for requirements. One series takes
 about 16 minutes: shapes run one after another because running them together would change
 the result.
+
+Run it from commit `dee1d1405`, the last one with the organization key. Since then the shipped key
+is per library, `REHEARSAL_SCHEMA=per-library` no longer exists, and only the last block, from
+`shared-library` on, runs on the current code.
 
 ```bash
 R=scripts/rehearsal/prod-3dc/rehearse.sh

@@ -115,6 +115,8 @@ docker run -d --name "$RUNNER" --network "$NETWORK" "$IMAGE" sleep 3600 >/dev/nu
 
 step "Apply migrations through the isolated dc-na runner"
 docker exec "$RUNNER" env \
+	AUTH_DEV_MODE=true GC_ENABLED=false \
+	SHARE_LINK_HMAC_KEY=pc-d1a-test-share-key ACCOUNTS_DISABLE_ORG_USER_WRITES=true \
 	CASSANDRA_HOSTS=cassandra-na:9042 CASSANDRA_LOCAL_DC=dc-na \
 	CASSANDRA_KEYSPACE=sesamefs CASSANDRA_REPLICATION_CLASS=NetworkTopologyStrategy \
 	CASSANDRA_REPLICATION_DCS=dc-na:1,dc-eu:1,dc-asia:1 \

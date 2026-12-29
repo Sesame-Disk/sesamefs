@@ -27,6 +27,24 @@ type trashLibraryCandidate struct {
 	DeletedAt time.Time
 }
 
+// listTrashLibraryCandidates returns the soft-deleted libraries of an organization.
+func listTrashLibraryCandidates(session *gocql.Session, orgID string) ([]trashLibraryCandidate, error) {
+	trashed, err := dbpkg.ListTrashedLibraries(session, orgID)
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]trashLibraryCandidate, 0, len(trashed))
+	for _, lib := range trashed {
+		candidates = append(candidates, trashLibraryCandidate{
+			OrgID:        orgID,
+			LibraryID:    lib.LibraryID,
+			StorageClass: lib.StorageClass,
+			DeletedAt:    lib.DeletedAt,
+		})
+	}
+	return candidates, nil
+}
+
 var (
 	resolveDeleteBlockRepresentationFn = func(database *dbpkg.DB, orgID, libraryID string) (string, error) {
 		return dbpkg.ResolveBlockRepresentationIDForDelete(database.Session(), orgID, libraryID)

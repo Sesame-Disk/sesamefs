@@ -770,13 +770,11 @@ func (h *AdminHandler) countOrgGroups(orgID string) int {
 }
 
 func (h *AdminHandler) countOrgLibraries(orgID string) int {
-	count := 0
-	iter := h.db.Session().Query(`SELECT library_id FROM libraries WHERE org_id = ?`, orgID).Iter()
-	var dummy string
-	for iter.Scan(&dummy) {
-		count++
+	count, err := dbpkg.CountOrgLibraries(h.db.Session(), orgID)
+	if err != nil {
+		// Still reported as a count: ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01.
+		log.Printf("[countOrgLibraries] failed to count the libraries of org %s: %v", orgID, err)
 	}
-	iter.Close()
 	return count
 }
 

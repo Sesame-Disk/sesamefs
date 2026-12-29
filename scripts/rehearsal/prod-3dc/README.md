@@ -69,10 +69,11 @@ rehearse.sh status | down           state, or remove everything the rehearsal cr
 
 Environment: `REHEARSAL_IMAGE` and `REHEARSAL_FRONTEND_IMAGE` choose image tags;
 `REHEARSAL_SKIP_BUILD=1` reuses them.
-`REHEARSAL_SCHEMA=per-library` makes `up` run a prototype with `libraries` keyed per library, for
-the [granularity record](../../../docs/PAXOS-GRANULARITY-CHARACTERIZATION.md). `up` checks the key
-the cluster really has. `shared-library` is the same prototype plus
-`compose/shared-library.patch`, whose fixes stay off until `fix` names them. Generated env files go to `.rehearsal-3dc/` in the
+`REHEARSAL_SCHEMA=shared-library` makes `up` build the backend with `compose/shared-library.patch`,
+whose fixes stay off until `fix` names them. `up` checks that `libraries` has one partition per
+library. The old key and the first prototype exist only at `dee1d1405`; see the
+[granularity record](../../../docs/PAXOS-GRANULARITY-CHARACTERIZATION.md#repeat-it).
+Generated env files go to `.rehearsal-3dc/` in the
 repo root, which git ignores, and `down` deletes them. Credentials are test values or are
 generated per run.
 

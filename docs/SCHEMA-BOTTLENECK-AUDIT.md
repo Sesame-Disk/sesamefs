@@ -385,9 +385,12 @@ scans (item H) onto the projections, since the projections are now complete.
 
 ---
 
-## L. (Evaluated, not pursued) `libraries` canonical PK → per-library partition
+## L. `libraries` canonical PK → per-library partition
 
-**Status**: evaluated and deferred (2026-06-09)
+**Status**: done (2026-12-28). Deferred on 2026-06-09 for the reasons below; later measurements
+showed that uploads from several regions to different libraries of one organization fail on the
+shared Paxos partition. See the
+[implementation record](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-implementation-2026-12-28).
 
 **Idea**: change `libraries` PK from `((org_id), library_id)` to
 `((org_id, library_id))` so the head-commit CAS

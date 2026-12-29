@@ -43,7 +43,7 @@ i=0; while [ $i -lt $n ]; do i=$((i+1)); L=$(mklib $i); [ -n "$L" ] || { echo "R
 sleep 8
 set -- $libs
 # Largest movement of the wall clock against the monotonic one while the shape runs.
-( while :; do awk -v d="$(date +%s%3N)" '{printf "%d\n", d-$1*1000}' /proc/uptime >> "$W/clock"; sleep 1; done ) & SAMPLER=$!
+( while :; do awk -v d="$(date +%s%3N)" '{printf "%.0f\n", d-$1*1000}' /proc/uptime >> "$W/clock"; sleep 1; done ) & SAMPLER=$!
 t0=$(ms)
 case $SHAPE in
   seq) i=0; while [ $i -lt 12 ]; do i=$((i+1)); up na $1 s$i; done;;

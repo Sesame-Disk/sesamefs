@@ -8,15 +8,13 @@ REPO="$(cd "$HERE/../../.." && pwd)"
 WORK_REL=".rehearsal-3dc"            # generated env files, relative to the repo root
 WORK="$REPO/$WORK_REL"
 IMAGE="${REHEARSAL_IMAGE:-sesamefs-rehearsal:local}"
-# shipped: the repository's 001. per-library: the same code on `libraries` rekeyed, see
-# compose/per-library.Dockerfile. `up` chooses it; changing it needs down and up.
+# shipped: the repository's code. shared-library: the same plus the candidate fixes of
+# compose/shared-library.patch, chosen with `fix`. `up` chooses it; changing it needs down and up.
 SCHEMA="${REHEARSAL_SCHEMA:-shipped}"
 case "$SCHEMA" in
   shipped) RUN_IMAGE="$IMAGE" ;;
-  per-library) RUN_IMAGE="${REHEARSAL_PER_LIBRARY_IMAGE:-sesamefs-rehearsal:per-library}" ;;
-  # per-library plus the candidate fixes of compose/shared-library.patch, chosen with `fix`.
   shared-library) RUN_IMAGE="${REHEARSAL_SHARED_LIBRARY_IMAGE:-sesamefs-rehearsal:shared-library}" ;;
-  *) echo "REHEARSAL_SCHEMA: shipped, per-library or shared-library, got '$SCHEMA'" >&2; exit 2 ;;
+  *) echo "REHEARSAL_SCHEMA: shipped (one partition per library) or shared-library, got '$SCHEMA'" >&2; exit 2 ;;
 esac
 FRONTEND_IMAGE="${REHEARSAL_FRONTEND_IMAGE:-sesamefs-rehearsal-frontend:local}"
 REGIONS="na eu asia"
@@ -88,8 +86,7 @@ cmd_up(){
   if [ "${REHEARSAL_SKIP_BUILD:-0}" != 1 ]; then
     docker build -q -t "$IMAGE" -f Dockerfile . >/dev/null && docker build -q -t "$FRONTEND_IMAGE" frontend >/dev/null || { echo "image build failed" >&2; exit 1; }
     if [ "$SCHEMA" != shipped ]; then
-      local shared=0; [ "$SCHEMA" = shared-library ] && shared=1
-      docker build -q -t "$RUN_IMAGE" --build-arg BASE_IMAGE="$IMAGE" --build-arg SHARED_LIBRARY=$shared -f "$HERE_REL/compose/per-library.Dockerfile" . >/dev/null || die "$SCHEMA image build failed"
+      docker build -q -t "$RUN_IMAGE" --build-arg BASE_IMAGE="$IMAGE" -f "$HERE_REL/compose/shared-library.Dockerfile" . >/dev/null || die "$SCHEMA image build failed"
     fi
   fi
 
@@ -156,10 +153,8 @@ cmd_up(){
   docker network connect r3-idpnet r3-driver
   docker exec r3-driver sh -c 'apk add --no-cache curl jq coreutils findutils >/dev/null 2>&1; for f in /h/*.sh; do sed "s/\r$//" "$f" > /tmp/$(basename "$f"); done'
   echo "$(libraries_key)"
-  case "$SCHEMA:$(libraries_key)" in
-    "shipped:PRIMARY KEY (org_id, library_id)"|"per-library:PRIMARY KEY ((org_id, library_id))"|"shared-library:PRIMARY KEY ((org_id, library_id))") ;;
-    *) die "the libraries key does not match REHEARSAL_SCHEMA=$SCHEMA" ;;
-  esac
+  # An image from before the rekey, reused with REHEARSAL_SKIP_BUILD=1, would answer for the old key.
+  [ "$(libraries_key)" = "PRIMARY KEY ((org_id, library_id))" ] || die "libraries is not keyed per library; rebuild $RUN_IMAGE"
   cmd_smoke || die "cross-region matrix failed"
 }
 

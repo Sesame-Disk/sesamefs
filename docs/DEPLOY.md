@@ -2230,11 +2230,12 @@ username+password) **always returns 401** when `AUTH_DEV_MODE=false`.
   and early production. For HA, deploy multi-region (see above).
 - **No backup or restore procedure exists** (`ISSUE-BACKUP-RESTORE-MISSING-01`) —
   put one in place and test a restore before storing data that must survive.
-- **Concurrent writers in different regions still contend** (`ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`) —
+- **Concurrent writers in different regions still contend when they write to the same library**
+  (`ISSUE-SEAFHTTP-UPLOAD-FINALIZE-LEASE-ERROR-500-01`); different libraries no longer share a lock —
   the production compose raises Cassandra's `cas_contention_timeout` and `write_request_timeout`
   from the image's 1 s / 2 s to 5 s (`ISSUE-CASSANDRA-TIMEOUTS-WAN-01`). In a simulated 80 ms RTT
-  rehearsal, concurrent uploads from different regions then succeeded 24 and 31 of 36 in two runs,
-  against 12 and 10 of 36 with the image values.
+  rehearsal with the earlier `libraries` key, concurrent uploads from different regions then succeeded
+  24 and 31 of 36 in two runs, against 12 and 10 of 36 with the image values.
 - **Upload failures log at INFO** (`ISSUE-LOG-PRINTF-LEVEL-01`) — alert on HTTP 5xx, not log level.
 - **No scheduled `nodetool repair` procedure exists** (`ISSUE-CASSANDRA-REPAIR-RUNBOOK-01`) —
   multi-DC deployments need one; the repair steps above cover only adding a DC.

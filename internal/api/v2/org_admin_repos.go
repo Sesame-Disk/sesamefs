@@ -392,26 +392,11 @@ func (h *OrgAdminHandler) CleanOrgTrashLibraries(c *gin.Context) {
 	}
 
 	// Collect this org's trashed libraries, then hand them to the shared candidate processor.
-	// Keeping the org-wide SELECT here and the per-library work in processOrgTrashCandidates
+	// Keeping the org-wide read here and the per-library work in processOrgTrashCandidates
 	// mirrors AdminCleanTrashLibraries and lets the bulk loop be tested with explicit
 	// candidates (no org-wide side effects).
-	var candidates []trashLibraryCandidate
-	iter := h.db.Session().Query(`
-		SELECT library_id, storage_class, deleted_at FROM libraries WHERE org_id = ?
-	`, targetOrgID).Iter()
-	var libID, storageClass string
-	var deletedAt time.Time
-	for iter.Scan(&libID, &storageClass, &deletedAt) {
-		if !deletedAt.IsZero() {
-			candidates = append(candidates, trashLibraryCandidate{
-				OrgID:        targetOrgID,
-				LibraryID:    libID,
-				StorageClass: storageClass,
-				DeletedAt:    deletedAt,
-			})
-		}
-	}
-	if err := iter.Close(); err != nil {
+	candidates, err := listTrashLibraryCandidates(h.db.Session(), targetOrgID)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to scan trash libraries"})
 		return
 	}

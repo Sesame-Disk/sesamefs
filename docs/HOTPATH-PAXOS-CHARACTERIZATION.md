@@ -1,7 +1,7 @@
 # Hot-path Paxos characterization (2026-11-09)
 
-**Status:** characterization only; no runtime or schema change. The options at the end need a
-maintainer decision. **Issues:** `ISSUE-HOTPATH-GLOBAL-PAXOS-01` (registered here) and
+**Status:** characterization, plus [option B, implemented on 2026-12-28](#option-b-implementation-2026-12-28).
+The other options need a maintainer decision. **Issues:** `ISSUE-HOTPATH-GLOBAL-PAXOS-01` (registered here) and
 `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`. The per-block install stays with X4,
 `ISSUE-UPLOAD-PER-BLOCK-PAXOS-01`, and its [X1/X4 record](./UPLOAD-PAXOS-HOT-PATH-X1-CHARACTERIZATION.md),
 which owns its design constraints; this record only measures its count. **Test:**
@@ -41,7 +41,7 @@ In general, with N new blocks and a file d directories below the root:
 | Finalize lease, acquire and release | 2, plus renewals and waiting; see below | 0 | `gc_leases`, row `upload-finalize:<repo>` | session default (`SERIAL` in prod) |
 | Identity claim, per new fs object | d + 2 (file, each directory, root) | one per object in `recv-fs` | `identity_authority_claims ((library_id, kind, id))` | `SERIAL`, pinned |
 | Identity claim and `SERIAL` read of the commit | 2 | 2 (`put-commit`) | same | `SERIAL`, pinned |
-| HEAD CAS | 1 | 1 | `libraries ((org_id), library_id)` | `SERIAL`, pinned |
+| HEAD CAS | 1 | 1 | `libraries ((org_id), library_id)`; since option B, `((org_id, library_id))` | `SERIAL`, pinned |
 
 The HEAD CAS of every library of an organization runs in one Paxos state, the organization's
 partition. The second test shows it: publications in two libraries of one organization
@@ -441,3 +441,108 @@ HTTP and Seafile sync contracts.
 6. Rerun the X1 three-DC HEAD suites on the rekeyed table in an isolated test stack.
 7. Measure list latency in a large organization and sequential single-upload latency before
    and after the change. Measure HEAD CAS with and without SAI to isolate the index write cost.
+
+## Option B implementation (2026-12-28)
+
+`libraries` is `PRIMARY KEY ((org_id, library_id))` in `001`. The HEAD statements did not change.
+
+**No index was added.** The study's candidates were a SAI index or a scan for eight reads. Two
+read models already list an organization's libraries in one partition, so only the GC needs a scan:
+
+| Reads | Now |
+|---|---|
+| Library lists and search, four | Canonical rows by id, 50 per query, over the libraries the user can access |
+| User trash and trash clean-up, three | `libraries_deleted_by_org` and `libraries_by_org_updated` name the candidates; the canonical row decides whether each one is deleted and who owns it |
+| Library counts, two | `libraries_by_org_updated`, which the administrator lists and the library limit already use |
+| GC, three, including the purge guard | Full scan of the canonical table. An error is never read as "empty" |
+
+The study rejected a projection for the user trash because a transferred library could be missing
+from `libraries_by_owner`. `libraries_deleted_by_org` is keyed by organization, so a transfer does
+not move its row. That needed a fix: a transfer deleted the row it was inserting
+(`ISSUE-LIBRARY-TRANSFER-DROPS-READ-MODELS-01`).
+
+What changes for a caller:
+
+- A deleted library is no longer in the user's trash or reached by the clean-up only if both read
+  models miss it. One is not enough: the administrators' trash can prune a `libraries_deleted_by_org`
+  row for good (`ISSUE-ADMIN-TRASH-PRUNES-LAGGING-ROW-01`). Neither model's `deleted_at` is trusted: a
+  rename that read the library before its deletion can leave `libraries_by_org_updated` saying it is
+  live. The GC finds the library through `deleted_libraries`.
+- Listing the trash therefore reads the canonical row of every library of the organization.
+- The counts now agree with the administrator lists and the library limit, not with the canonical
+  table. They leave out a partial row that a late update recreated. They include a library whose
+  creation was rolled back until its read models are cleaned, which the reaper retries every 30 s.
+- The superadmin trash clean-up answers `500` when it cannot read the candidates.
+
+### Evidence
+
+**Failures first.** The full integration suite had one failure in this run:
+`TestMultiInstanceSameRepoMovePreservesAllEntries`, one of nine concurrent moves in the *same*
+library ended in `409`. It is on the [known flaky list](./KNOWN_ISSUES.md) and then passed 8 of 8
+alone. The first H1 three-region run failed while writing its seed row (`EACH_QUORUM` timeout right
+after the migration, before any HEAD logic); the second run passed.
+
+**Different libraries no longer fail each other.** Three simulated regions, one Cassandra node each,
+80 ms round trip between Cassandra nodes, three writers at once, one library each. Production
+compose and settings, order old, new, new, old:
+
+| Shape | Old key | New key |
+|---|---|---|
+| Upload, different libraries | 110 of 144; p50 4.6–5.1 s | **144 of 144**; p50 3.4–3.6 s |
+| Create folder, different libraries | 117 of 144; p50 3.2–3.4 s | **144 of 144**; p50 2.1 s |
+| One upload at a time | 24 of 24; p50 2.8 s | 24 of 24; p50 2.7 s |
+| Upload, **same** library | 36 of 72 | 42 of 72; not an improvement, it fails at the finalize lease |
+
+With the old key, 33 of the 61 failed requests had published their change and still answered `500`.
+With the new key there were none. No run lost or duplicated a file. The 36 functional checks
+between regions passed in all four rounds.
+
+**Three-region suites**, real Cassandra with three datacenters: library HEAD `SERIAL` domain, H1
+initial HEAD, PC-D1A and PC-D1B.4 passed. X2 was repeated and passed: it stays closed, because this
+change does not touch the reference tables, their `EACH_QUORUM` read or the topology gate. The five
+scripts lacked settings the server now requires to load; that is fixed here. Other three-region
+scripts have the same gap in their migration step and were not run.
+
+**Errors in the three-region rehearsal are not new (2026-12-29).** Repeated runs of this change showed
+some `500`, `404` and `400`. The same loop ran against `main@dee1d1405` and against this change, with
+no added latency: delete and restore a library and upload to another, each step in the next region.
+
+| | Failed requests | Uploads acknowledged and listed |
+|---|---|---|
+| `main`, three rounds | 65 of 6,279 | 1,023 of 1,023 |
+| This change, two rounds | 31 of 4,998 | 760 of 760 |
+
+A third round of this change is not counted: both library creations it starts with answered `500`
+after 5 s. On both sides failures come in blocks while Cassandra drops messages between regions as
+expired, with the same reported ages (5,839 and 7,007 ms). The clock of the test machine steps 2 s
+every 30 to 40 s, which is the likely cause; it is not proven. The rates are not a comparison of the
+two keys.
+
+**One Cassandra node, busy host:**
+
+- Unit tests pass, and race tests of `db`, `api/v2` and `gc`. The library HEAD mutation gate detects
+  28 of 28 mutations and every PC-D1B.4 guard mutation is detected. The `api` script suite passes,
+  20 of 20, and so does `oidc`.
+- `library_partition_key_test.go` covers the transfer through HTTP, the trash across several id
+  chunks and the purge guard on a partial row. Its two transfer tests fail with the old projection
+  code. The trash test also covers a pruned row together with a late refresh, called through the
+  read-model functions and not through a concurrent rename.
+- Listing the trash of an organization: 15 ms median with 100 libraries, 131 ms with 1,000 (small
+  rows, one of them deleted).
+- Reading a user's libraries by id: 48 ms median for 100, 430 ms for 1,000. Reading a partition of
+  10,000 libraries with the old key: 179 ms. A user with very many libraries pays more than before.
+- One scan of 50,000 libraries: 2.0–2.2 s. With GC on, an organization purge scans twice (cascade and
+  guard) and each purged user scans once, so purging many users costs one scan of the platform each.
+
+### Still open
+
+- The purge guard reads one region, as before (`ISSUE-GC-ORG-PURGE-GUARD-LOCAL-VISIBILITY-01`, PRE-GC).
+- Several people writing to the same library still contend.
+- Not measured: more than one Cassandra node per region, and the scan while a replica is missing rows.
+
+### Deployment
+
+Cassandra cannot change a primary key. Every existing keyspace must be recreated, which deletes its
+data: stop every backend, recreate the keyspace, then start only the new version. A keyspace with
+the old `001` fails the checksum check at startup, in both directions. Rolling back is the same
+procedure. After the first real upload this is no longer possible.

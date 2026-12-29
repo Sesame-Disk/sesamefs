@@ -288,7 +288,8 @@ func TestBlockMappingAuthorityUnavailable3DC(t *testing.T) {
 
 	readLibraryMarker := func() (string, string) {
 		var libraryID, head string
-		if err := na.Session().Query(`SELECT library_id, head_commit_id FROM libraries WHERE org_id = ? LIMIT 1`, orgID).WithContext(ctx).Consistency(gocql.LocalOne).Scan(&libraryID, &head); err != nil {
+		// The outage phase knows only the organization; the fixture's table is tiny.
+		if err := na.Session().Query(`SELECT library_id, head_commit_id FROM libraries WHERE org_id = ? LIMIT 1 ALLOW FILTERING`, orgID).WithContext(ctx).Consistency(gocql.LocalOne).Scan(&libraryID, &head); err != nil {
 			t.Fatalf("read prepared mapping-unavailable library: %v", err)
 		}
 		return libraryID, head

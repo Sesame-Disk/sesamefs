@@ -1,7 +1,9 @@
 package v2
 
 import (
+	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -106,6 +108,9 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		libraryResults, err := h.searchLibraries(orgID, query, accessibleMap)
 		if err == nil {
 			results = append(results, libraryResults...)
+		} else {
+			// Still answers 200: ISSUE-LIBRARY-ORG-READ-ERRORS-AS-EMPTY-01.
+			log.Printf("[Search] failed to search the libraries of org %s: %v", orgID, err)
 		}
 	}
 
@@ -114,6 +119,8 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		fileResults, err := h.searchFiles(orgID, query, repoIDParam, typeFilter, accessibleMap)
 		if err == nil {
 			results = append(results, fileResults...)
+		} else {
+			log.Printf("[Search] failed to search files in org %s: %v", orgID, err)
 		}
 	}
 
@@ -129,23 +136,11 @@ func (h *SearchHandler) searchLibraries(orgID, query string, accessibleMap map[s
 	var results []SearchResult
 	queryLower := strings.ToLower(query)
 
-	iter := h.db.Session().Query("SELECT library_id, name, deleted_at FROM libraries WHERE org_id = ?", orgID).Iter()
-
-	var libraryID string
-	var name string
-	var deletedAt time.Time
-
-	for iter.Scan(&libraryID, &name, &deletedAt) {
-		// Skip soft-deleted libraries
-		if !deletedAt.IsZero() {
-			continue
-		}
-
-		// Skip libraries the user doesn't have access to
-		if !accessibleMap[libraryID] {
-			continue
-		}
-
+	libraryNames, err := h.accessibleLibraryNames(orgID, accessibleMap)
+	if err != nil {
+		return nil, err
+	}
+	for libraryID, name := range libraryNames {
 		// Case-insensitive contains check
 		if !strings.Contains(strings.ToLower(name), queryLower) {
 			continue
@@ -160,12 +155,34 @@ func (h *SearchHandler) searchLibraries(orgID, query string, accessibleMap map[s
 			Type:     "repo",
 		})
 	}
-
-	if err := iter.Close(); err != nil {
-		return nil, err
-	}
+	sort.Slice(results, func(i, j int) bool { return results[i].RepoID < results[j].RepoID })
 
 	return results, nil
+}
+
+// accessibleLibraryNames maps each accessible library that is not soft-deleted to its name.
+func (h *SearchHandler) accessibleLibraryNames(orgID string, accessibleMap map[string]bool) (map[string]string, error) {
+	ids := make([]string, 0, len(accessibleMap))
+	for id := range accessibleMap {
+		ids = append(ids, id)
+	}
+	names := make(map[string]string, len(ids))
+	for _, chunk := range db.LibraryIDChunks(ids) {
+		iter := h.db.Session().Query(`
+			SELECT library_id, name, deleted_at FROM libraries WHERE org_id = ? AND library_id IN ?
+		`, orgID, chunk).Iter()
+		var libraryID, name string
+		var deletedAt time.Time
+		for iter.Scan(&libraryID, &name, &deletedAt) {
+			if deletedAt.IsZero() {
+				names[libraryID] = name
+			}
+		}
+		if err := iter.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return names, nil
 }
 
 // searchFiles searches for files and directories by name
@@ -175,19 +192,8 @@ func (h *SearchHandler) searchFiles(orgID, query, repoIDParam, typeFilter string
 	var results []SearchResult
 	queryLower := strings.ToLower(query)
 
-	// Build a map of libraryID -> libraryName for display
-	libraryNames := make(map[string]string)
-	libIter := h.db.Session().Query("SELECT library_id, name, deleted_at FROM libraries WHERE org_id = ?", orgID).Iter()
-	var libID, libName string
-	var deletedAt time.Time
-	for libIter.Scan(&libID, &libName, &deletedAt) {
-		// Only include non-deleted, accessible libraries
-		if !deletedAt.IsZero() || !accessibleMap[libID] {
-			continue
-		}
-		libraryNames[libID] = libName
-	}
-	if err := libIter.Close(); err != nil {
+	libraryNames, err := h.accessibleLibraryNames(orgID, accessibleMap)
+	if err != nil {
 		return nil, err
 	}
 

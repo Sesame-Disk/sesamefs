@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -273,8 +274,10 @@ func (h *LibraryHandler) ListLibraries(c *gin.Context) {
 
 	// Build map of accessible library IDs for quick lookup
 	accessibleMap := make(map[string]middleware.LibraryPermission)
+	accessibleIDs := make([]string, 0, len(accessibleLibs))
 	for _, lib := range accessibleLibs {
 		accessibleMap[lib.LibraryID.String()] = lib.Permission
+		accessibleIDs = append(accessibleIDs, lib.LibraryID.String())
 	}
 
 	// If user has no accessible libraries, return empty array
@@ -285,110 +288,115 @@ func (h *LibraryHandler) ListLibraries(c *gin.Context) {
 
 	// Query libraries from database (use string for UUID binding)
 	// Include encryption fields (enc_version, magic, random_key, salt) for encrypted libraries
-	iter := h.db.Session().Query(`
-		SELECT library_id, owner_id, name, description, encrypted,
-			   storage_class, size_bytes, file_count, head_commit_id, created_at, updated_at,
-			   enc_version, magic, random_key, salt, deleted_at
-		FROM libraries WHERE org_id = ?
-	`, orgID).Iter()
-
 	var libraries []gin.H
-	var libID, ownerID string
-	var name, description, storageClass string
-	var headCommitID string
-	var encrypted bool
-	var sizeBytes, fileCount int64
-	var createdAt, updatedAt time.Time
-	var encVersion int
-	var magic, randomKey, salt string
-	var deletedAt time.Time
+	for _, chunk := range db.LibraryIDChunks(accessibleIDs) {
+		iter := h.db.Session().Query(`
+			SELECT library_id, owner_id, name, description, encrypted,
+				   storage_class, size_bytes, file_count, head_commit_id, created_at, updated_at,
+				   enc_version, magic, random_key, salt, deleted_at
+			FROM libraries WHERE org_id = ? AND library_id IN ?
+		`, orgID, chunk).Iter()
 
-	for iter.Scan(
-		&libID, &ownerID, &name, &description,
-		&encrypted, &storageClass, &sizeBytes,
-		&fileCount, &headCommitID, &createdAt, &updatedAt,
-		&encVersion, &magic, &randomKey, &salt, &deletedAt,
-	) {
-		// Skip soft-deleted libraries
-		if !deletedAt.IsZero() {
-			continue
-		}
+		var libID, ownerID string
+		var name, description, storageClass string
+		var headCommitID string
+		var encrypted bool
+		var sizeBytes, fileCount int64
+		var createdAt, updatedAt time.Time
+		var encVersion int
+		var magic, randomKey, salt string
+		var deletedAt time.Time
 
-		// ========================================================================
-		// PERMISSION FILTER: Skip libraries user doesn't have access to
-		// ========================================================================
-		permission, hasAccess := accessibleMap[libID]
-		if !hasAccess {
-			continue // Skip this library - user doesn't have access
-		}
-
-		ownerEmail := h.resolveOwnerEmail(orgID, ownerID)
-
-		// Convert encrypted bool to int (0/1) for Seafile frontend compatibility
-		encryptedInt := 0
-		if encrypted {
-			encryptedInt = 1
-		}
-
-		// Seafile desktop client expects these specific field names:
-		// - id (not repo_id)
-		// - name (not repo_name)
-		// - mtime (not last_modified)
-		// - owner (not owner_email)
-		// - desc (not description)
-		//
-		// CRITICAL field formats (verified against stock Seafile):
-		// - root: empty string "" (not "0000...000")
-		// - salt: always present (empty string "" for unencrypted)
-		// - modifier_email, modifier_contact_email, modifier_name: required by desktop client
-		// - encrypted: integer 0 or 1 (not boolean)
-		lib := gin.H{
-			"type":                   "repo",
-			"id":                     libID,
-			"name":                   name,
-			"desc":                   description,
-			"owner":                  ownerEmail,
-			"owner_name":             strings.Split(ownerEmail, "@")[0],
-			"owner_contact_email":    ownerEmail,
-			"modifier_email":         ownerEmail, // Desktop client requires these
-			"modifier_contact_email": ownerEmail,
-			"modifier_name":          strings.Split(ownerEmail, "@")[0],
-			"mtime":                  updatedAt.Unix(),
-			"mtime_relative":         "", // Optional human-readable time
-			"encrypted":              encryptedInt,
-			"permission":             apiPermission(permission), // Use Seafile-compatible permission level
-			"virtual":                false,
-			"root":                   "", // CRITICAL: empty string (stock Seafile format)
-			"head_commit_id":         headCommitID,
-			"version":                1,
-			"size":                   sizeBytes,
-			"size_formatted":         formatSize(sizeBytes),
-			"salt":                   "", // CRITICAL: always present (stock Seafile format)
-			"file_count":             fileCount,
-			"storage_id":             storageClass,
-			"storage_name":           h.displayStorageName(storageClass),
-		}
-
-		// Add encryption fields for encrypted libraries
-		// Client needs these to prompt for password
-		if encrypted {
-			// Return enc_version 2 for Seafile client compatibility (we store 12 for dual-mode)
-			lib["enc_version"] = 2
-			lib["magic"] = magic
-			lib["random_key"] = randomKey
-			// Override salt with actual value for encrypted libraries
-			if salt != "" {
-				lib["salt"] = salt
+		for iter.Scan(
+			&libID, &ownerID, &name, &description,
+			&encrypted, &storageClass, &sizeBytes,
+			&fileCount, &headCommitID, &createdAt, &updatedAt,
+			&encVersion, &magic, &randomKey, &salt, &deletedAt,
+		) {
+			// Skip soft-deleted libraries
+			if !deletedAt.IsZero() {
+				continue
 			}
+
+			// ========================================================================
+			// PERMISSION FILTER: Skip libraries user doesn't have access to
+			// ========================================================================
+			permission, hasAccess := accessibleMap[libID]
+			if !hasAccess {
+				continue // Skip this library - user doesn't have access
+			}
+
+			ownerEmail := h.resolveOwnerEmail(orgID, ownerID)
+
+			// Convert encrypted bool to int (0/1) for Seafile frontend compatibility
+			encryptedInt := 0
+			if encrypted {
+				encryptedInt = 1
+			}
+
+			// Seafile desktop client expects these specific field names:
+			// - id (not repo_id)
+			// - name (not repo_name)
+			// - mtime (not last_modified)
+			// - owner (not owner_email)
+			// - desc (not description)
+			//
+			// CRITICAL field formats (verified against stock Seafile):
+			// - root: empty string "" (not "0000...000")
+			// - salt: always present (empty string "" for unencrypted)
+			// - modifier_email, modifier_contact_email, modifier_name: required by desktop client
+			// - encrypted: integer 0 or 1 (not boolean)
+			lib := gin.H{
+				"type":                   "repo",
+				"id":                     libID,
+				"name":                   name,
+				"desc":                   description,
+				"owner":                  ownerEmail,
+				"owner_name":             strings.Split(ownerEmail, "@")[0],
+				"owner_contact_email":    ownerEmail,
+				"modifier_email":         ownerEmail, // Desktop client requires these
+				"modifier_contact_email": ownerEmail,
+				"modifier_name":          strings.Split(ownerEmail, "@")[0],
+				"mtime":                  updatedAt.Unix(),
+				"mtime_relative":         "", // Optional human-readable time
+				"encrypted":              encryptedInt,
+				"permission":             apiPermission(permission), // Use Seafile-compatible permission level
+				"virtual":                false,
+				"root":                   "", // CRITICAL: empty string (stock Seafile format)
+				"head_commit_id":         headCommitID,
+				"version":                1,
+				"size":                   sizeBytes,
+				"size_formatted":         formatSize(sizeBytes),
+				"salt":                   "", // CRITICAL: always present (stock Seafile format)
+				"file_count":             fileCount,
+				"storage_id":             storageClass,
+				"storage_name":           h.displayStorageName(storageClass),
+			}
+
+			// Add encryption fields for encrypted libraries
+			// Client needs these to prompt for password
+			if encrypted {
+				// Return enc_version 2 for Seafile client compatibility (we store 12 for dual-mode)
+				lib["enc_version"] = 2
+				lib["magic"] = magic
+				lib["random_key"] = randomKey
+				// Override salt with actual value for encrypted libraries
+				if salt != "" {
+					lib["salt"] = salt
+				}
+			}
+
+			libraries = append(libraries, lib)
 		}
 
-		libraries = append(libraries, lib)
+		if err := iter.Close(); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list libraries", "details": err.Error()})
+			return
+		}
 	}
-
-	if err := iter.Close(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list libraries", "details": err.Error()})
-		return
-	}
+	sort.Slice(libraries, func(i, j int) bool {
+		return libraries[i]["id"].(string) < libraries[j]["id"].(string)
+	})
 
 	// Return empty array instead of null
 	if libraries == nil {
@@ -1370,8 +1378,10 @@ func (h *LibraryHandler) ListLibrariesV21(c *gin.Context) {
 
 	// Build map of accessible library IDs for quick lookup
 	accessibleMap := make(map[string]middleware.LibraryPermission)
+	accessibleIDs := make([]string, 0, len(accessibleLibs))
 	for _, lib := range accessibleLibs {
 		accessibleMap[lib.LibraryID.String()] = lib.Permission
+		accessibleIDs = append(accessibleIDs, lib.LibraryID.String())
 	}
 
 	// If user has no accessible libraries, return empty array
@@ -1414,93 +1424,96 @@ func (h *LibraryHandler) ListLibrariesV21(c *gin.Context) {
 	typeFilter := c.Query("type")
 
 	// Query libraries from database
-	iter := h.db.Session().Query(`
-		SELECT library_id, owner_id, name, description, encrypted,
-			   storage_class, size_bytes, file_count, created_at, updated_at, deleted_at
-		FROM libraries WHERE org_id = ?
-	`, orgID).Iter()
-
 	var libraries []V21Library
-	var libID, ownerID string
-	var name, description, storageClass string
-	var encrypted bool
-	var sizeBytes, fileCount int64
-	var createdAt, updatedAt time.Time
-	var deletedAt time.Time
+	for _, chunk := range db.LibraryIDChunks(accessibleIDs) {
+		iter := h.db.Session().Query(`
+			SELECT library_id, owner_id, name, description, encrypted,
+				   storage_class, size_bytes, file_count, created_at, updated_at, deleted_at
+			FROM libraries WHERE org_id = ? AND library_id IN ?
+		`, orgID, chunk).Iter()
 
-	for iter.Scan(
-		&libID, &ownerID, &name, &description,
-		&encrypted, &storageClass, &sizeBytes,
-		&fileCount, &createdAt, &updatedAt, &deletedAt,
-	) {
-		// Skip soft-deleted libraries
-		if !deletedAt.IsZero() {
-			continue
+		var libID, ownerID string
+		var name, description, storageClass string
+		var encrypted bool
+		var sizeBytes, fileCount int64
+		var createdAt, updatedAt time.Time
+		var deletedAt time.Time
+
+		for iter.Scan(
+			&libID, &ownerID, &name, &description,
+			&encrypted, &storageClass, &sizeBytes,
+			&fileCount, &createdAt, &updatedAt, &deletedAt,
+		) {
+			// Skip soft-deleted libraries
+			if !deletedAt.IsZero() {
+				continue
+			}
+
+			// ========================================================================
+			// PERMISSION FILTER: Skip libraries user doesn't have access to
+			// ========================================================================
+			permission, hasAccess := accessibleMap[libID]
+			if !hasAccess {
+				continue // Skip this library - user doesn't have access
+			}
+
+			ownerEmail := h.resolveOwnerEmail(orgID, ownerID)
+
+			// Determine library type (mine, shared, public)
+			libType := "mine"
+			if ownerID != userID {
+				libType = "shared"
+			}
+
+			// Apply type filter if specified
+			if typeFilter != "" && libType != typeFilter {
+				continue
+			}
+
+			// Check if this library is starred
+			isStarred := starredLibs[libID]
+
+			// Check if encrypted library needs decryption (not yet unlocked by user)
+			libNeedDecrypt := false
+			if encrypted && userID != "" {
+				libNeedDecrypt = !GetDecryptSessions().IsUnlocked(userID, libID)
+			}
+
+			// Convert encrypted bool to int (0/1) for Seafile frontend compatibility
+			encryptedInt := 0
+			if encrypted {
+				encryptedInt = 1
+			}
+
+			libraries = append(libraries, V21Library{
+				Type:                 libType,
+				RepoID:               libID,
+				RepoName:             name,
+				OwnerEmail:           ownerEmail,
+				OwnerName:            strings.Split(ownerEmail, "@")[0], // Extract name from email
+				OwnerContactEmail:    ownerEmail,
+				LastModified:         updatedAt.Format(time.RFC3339), // ISO 8601 format
+				ModifierEmail:        ownerEmail,
+				ModifierName:         strings.Split(ownerEmail, "@")[0],
+				ModifierContactEmail: ownerEmail,
+				Size:                 sizeBytes,
+				Encrypted:            encryptedInt,
+				LibNeedDecrypt:       libNeedDecrypt,
+				Permission:           apiPermission(permission), // Use Seafile-compatible permission level
+				Starred:              isStarred,
+				Monitored:            monitoredLibs[libID],
+				Status:               "normal",
+				Salt:                 "",
+				StorageName:          h.displayStorageName(storageClass),
+			})
 		}
 
-		// ========================================================================
-		// PERMISSION FILTER: Skip libraries user doesn't have access to
-		// ========================================================================
-		permission, hasAccess := accessibleMap[libID]
-		if !hasAccess {
-			continue // Skip this library - user doesn't have access
+		if err := iter.Close(); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list libraries", "details": err.Error()})
+			return
 		}
-
-		ownerEmail := h.resolveOwnerEmail(orgID, ownerID)
-
-		// Determine library type (mine, shared, public)
-		libType := "mine"
-		if ownerID != userID {
-			libType = "shared"
-		}
-
-		// Apply type filter if specified
-		if typeFilter != "" && libType != typeFilter {
-			continue
-		}
-
-		// Check if this library is starred
-		isStarred := starredLibs[libID]
-
-		// Check if encrypted library needs decryption (not yet unlocked by user)
-		libNeedDecrypt := false
-		if encrypted && userID != "" {
-			libNeedDecrypt = !GetDecryptSessions().IsUnlocked(userID, libID)
-		}
-
-		// Convert encrypted bool to int (0/1) for Seafile frontend compatibility
-		encryptedInt := 0
-		if encrypted {
-			encryptedInt = 1
-		}
-
-		libraries = append(libraries, V21Library{
-			Type:                 libType,
-			RepoID:               libID,
-			RepoName:             name,
-			OwnerEmail:           ownerEmail,
-			OwnerName:            strings.Split(ownerEmail, "@")[0], // Extract name from email
-			OwnerContactEmail:    ownerEmail,
-			LastModified:         updatedAt.Format(time.RFC3339), // ISO 8601 format
-			ModifierEmail:        ownerEmail,
-			ModifierName:         strings.Split(ownerEmail, "@")[0],
-			ModifierContactEmail: ownerEmail,
-			Size:                 sizeBytes,
-			Encrypted:            encryptedInt,
-			LibNeedDecrypt:       libNeedDecrypt,
-			Permission:           apiPermission(permission), // Use Seafile-compatible permission level
-			Starred:              isStarred,
-			Monitored:            monitoredLibs[libID],
-			Status:               "normal",
-			Salt:                 "",
-			StorageName:          h.displayStorageName(storageClass),
-		})
 	}
-
-	if err := iter.Close(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list libraries", "details": err.Error()})
-		return
-	}
+	sort.Slice(libraries, func(i, j int) bool { return libraries[i].RepoID < libraries[j].RepoID })
 
 	// Return empty array instead of null
 	if libraries == nil {
