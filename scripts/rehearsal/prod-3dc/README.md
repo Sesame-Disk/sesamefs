@@ -61,7 +61,7 @@ rehearse.sh writers [label] [shape...]
 rehearse.sh fix none | <name>[,<name>...]
                                     restart the backends with candidate fixes for a shared library:
                                     lease-recover, lease-backoff, no-lease, head-recover, claim-recover.
-                                    Needs REHEARSAL_SCHEMA=shared-library
+                                    Needs REHEARSAL_SCHEMA=shared-library and an image with the patch
 rehearse.sh granularity-probe       raw CAS by lock position (organization, library, file...), without SesameFS;
                                     MODES=org-outcome also reads what each failed change left
 rehearse.sh status | down           state, or remove everything the rehearsal created

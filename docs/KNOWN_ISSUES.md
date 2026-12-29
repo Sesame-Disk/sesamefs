@@ -114,7 +114,7 @@ is pending. Still OPEN.
 **Update (2026-12-28):** [measured with a prototype](./PAXOS-GRANULARITY-CHARACTERIZATION.md) at about
 80 ms RTT. Three regions writing to different libraries: 58 of 72 uploads with today's key, 72 of
 72 with one partition per library. Writers sharing one library do not improve: 38 of 72 with
-either key. A maintainer decision is pending. Still OPEN.
+either key. The key change was approved on 2026-12-28 (PR #356). Still OPEN until it merges.
 
 ### ISSUE-HOTPATH-GLOBAL-PAXOS-01: Every upload runs global Paxos rounds per new fs object, besides the per-block install
 
@@ -13700,7 +13700,8 @@ even when the claim exists. 21 of the 22 failures whose cause was logged stopped
 before HEAD publication. No data is lost.
 
 **Next step.** Read the claim at `LOCAL_QUORUM` first and run the transaction only when it is
-missing; claims are never changed or deleted. It needs the HEAD fix of
+missing; claims are never changed or deleted. The prototype also retried a failed claim, up to four
+tries, and the read alone was not measured. It needs the HEAD fix of
 `ISSUE-V2-UPLOAD-HEAD-CAS-TIMEOUT-500-01` too: alone it gave 49 of 72, together 108 of 108
 ([record](./PAXOS-GRANULARITY-CHARACTERIZATION.md#what-each-fix-adds)).
 

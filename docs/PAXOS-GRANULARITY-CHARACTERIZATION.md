@@ -1,7 +1,7 @@
 # Where the publication lock should sit: organization, library or file (2026-12-28)
 
 **Status:** characterization only; no runtime or schema change. Decision
-[D1](./PILOT-PRIORITIES-2027-01.md#d1-in-detail) stays with the maintainer. **Base:**
+[D1](./PILOT-PRIORITIES-2027-01.md#d1-in-detail) was approved on 2026-12-28; PR #356 implements it. **Base:**
 `main@de8335347`. **Issues:** `ISSUE-LIBRARY-HEAD-ORG-PARTITION-CONTENTION-01`,
 `ISSUE-SEAFHTTP-UPLOAD-FINALIZE-LEASE-ERROR-500-01`. It adds the before-and-after
 measurement that the [option B study](./HOTPATH-PAXOS-CHARACTERIZATION.md#option-b-study-2026-12-08)
@@ -27,7 +27,7 @@ in different regions share a library?
 6. **No acknowledged change was missing** from the listing in any run, and no prototype
    published a file twice.
 
-**Recommendation:** approve the per-library key before `001` freezes. Fix the shared library as
+**Recommendation:** merge the per-library key before `001` freezes. Fix the shared library as
 separate runtime PRs in the [order below](#recommended-order). They do not need `001` open.
 
 ## Measurements
@@ -117,6 +117,9 @@ cluster and run in alternating order. They exist only in the rehearsal
   success. Never published: a normal conflict, which is already retried.
 - **Claim read first:** look for the claim in the local region, and run the transaction only if it
   is missing. A claim is written once and never changed or deleted, so finding it is enough.
+  The prototype also repeats the read and the transaction after an error, up to four tries with
+  100–500 ms between them; today's code does not retry. Every "claim read first" result includes
+  those retries. The read alone was not measured.
 - **No lease:** publish with the HEAD transaction alone, as folder operations, OnlyOffice, block
   uploads and desktop clients already do.
 
@@ -156,7 +159,7 @@ cluster and run in alternating order. They exist only in the rehearsal
 | Schema | None. `001` can freeze first. The prototypes were measured only on the per-library key |
 | API and clients | No new fields or codes. Some answers change from `500` to success, or to an existing `409`. The web client retries that `409` for file uploads only; for a new folder the user sees the error and must try again. The desktop protocol does not change |
 | HEAD recovery | One place, `UpdateLibraryHead`, serves 19 of the 21 callers; Sync has its own function for the other two. A blind retry is not enough: if the first attempt was published and another change followed, it would create a second copy |
-| Claim read first | One function, `ClaimIdentityAuthority`. The writers' protection stays: a missing claim still goes through the transaction, and a different digest is still a conflict |
+| Claim read first, with retry | One function, `ClaimIdentityAuthorityAt`. Repeating the same claim is idempotent. The writers' protection stays: a missing claim still goes through the transaction, and a different digest is still a conflict |
 | Lease | Only web uploads (`internal/api/seafhttp.go`). Its unit tests pin today's behaviour on errors and need changes |
 | X1 | HEAD and claims are in the X1 evidence. The three-region suites and the mutation scripts that match these statements must run again |
 | Tests to add first | A HEAD timeout that was applied, one that was not, and one applied and then superseded; a lease insert that timed out but was applied; two regions creating folders at once |
@@ -165,7 +168,8 @@ cluster and run in alternating order. They exist only in the rehearsal
 
 1. **HEAD recovery**, read timeouts included, for v2 and Sync. It corrects a wrong answer today
    and the other steps depend on it.
-2. **Claim read first.** Small, and with step 1 it fixes folder creation.
+2. **Claim read first, with the retry that was measured.** Small, and with step 1 it fixes folder
+   creation. Without the retry, measure it again.
 3. **Lease recovery with longer waits.** It fixes uploads and keeps the queue that exists today.
 4. **Then decide whether to remove the lease.** It was faster and it is less code, but it was
    added against upload races, and this record did not rerun those tests or larger groups.

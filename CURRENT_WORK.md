@@ -15,7 +15,7 @@ Characterization only: rehearsal harness and docs. [The record](docs/PAXOS-GRANU
 measures the per-library key of option B against today's key, and compares it with a lock per
 file. The key fixes different libraries, not a library shared across regions. Prototypes show
 that three runtime fixes (HEAD recovery, claim read first, upload lease) do fix the shared one. D1
-still needs the maintainer. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+was approved on 2026-12-28 (PR #356). No gate closes; PRE-GC/A1 OPEN, GC OFF.
 
 ## Previous slice: Cassandra topology options (2026-12-09)
 

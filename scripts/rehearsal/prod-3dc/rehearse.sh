@@ -181,9 +181,16 @@ dropped(){
 }
 cmd_fix(){ # fix none | fix <name>[,<name>...] : restart the backends with those candidate fixes on
   local list=${1:?none or a comma list of lease-recover,lease-backoff,no-lease,head-recover,claim-recover} r n got
+  local image
   for n in ${list//,/ }; do case $n in none|lease-recover|lease-backoff|no-lease|head-recover|claim-recover) ;; *) die "fix: unknown '$n'";; esac; done
   for r in $REGIONS; do
     grep -q '^REHEARSAL_SCHEMA=shared-library$' "$WORK/.env.$r" || die "fix: needs REHEARSAL_SCHEMA=shared-library at up"
+    # The schema does not prove the patch: with REHEARSAL_SKIP_BUILD=1 the image can be any. An
+    # unpatched backend ignores the variable, and its results would be filed under the fixes.
+    image=$(grep '^SESAMEFS_IMAGE=' "$WORK/.env.$r" | cut -d= -f2-)
+    docker run --rm --entrypoint grep "$image" -q SESAMEFS_REHEARSAL_PROTO /app/sesamefs || die "fix: cannot find compose/shared-library.patch in image '$image'"
+  done
+  for r in $REGIONS; do
     set_kv "$WORK/.env.$r" SESAMEFS_REHEARSAL_PROTO "$list"
     pc "$r" up -d --no-deps --force-recreate sesamefs frontend >/dev/null 2>&1 || die "[$r] restart failed"
   done
