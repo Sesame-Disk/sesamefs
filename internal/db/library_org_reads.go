@@ -98,7 +98,8 @@ func ListTrashedLibraries(session *gocql.Session, orgID string) ([]TrashedLibrar
 
 // CountOrgLibraries counts the libraries of an organization, soft-deleted ones
 // included, as the administrator lists and the library limit see them. A library
-// whose creation was rolled back counts until its read models are cleaned. After an error the count covers only the rows read before it.
+// whose creation was rolled back counts until its read models are cleaned. After
+// an error the count covers only the rows read before it.
 func CountOrgLibraries(session *gocql.Session, orgID string) (int, error) {
 	iter := session.Query(`
 		SELECT library_id FROM libraries_by_org_updated WHERE org_id = ?

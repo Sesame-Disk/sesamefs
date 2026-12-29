@@ -501,10 +501,26 @@ change does not touch the reference tables, their `EACH_QUORUM` read or the topo
 scripts lacked settings the server now requires to load; that is fixed here. Other three-region
 scripts have the same gap in their migration step and were not run.
 
+**Errors in the three-region rehearsal are not new (2026-12-29).** Repeated runs of this change showed
+some `500`, `404` and `400`. The same loop ran against `main@dee1d1405` and against this change, with
+no added latency: delete and restore a library and upload to another, each step in the next region.
+
+| | Failed requests | Uploads acknowledged and listed |
+|---|---|---|
+| `main`, three rounds | 65 of 6,279 | 1,023 of 1,023 |
+| This change, two rounds | 31 of 4,998 | 760 of 760 |
+
+A third round of this change is not counted: both library creations it starts with answered `500`
+after 5 s. On both sides failures come in blocks while Cassandra drops messages between regions as
+expired, with the same reported ages (5,839 and 7,007 ms). The clock of the test machine steps 2 s
+every 30 to 40 s, which is the likely cause; it is not proven. The rates are not a comparison of the
+two keys.
+
 **One Cassandra node, busy host:**
 
-- Unit tests pass. The library HEAD mutation gate detects 28 of 28 mutations. The PC-D1B.4 guard
-  mutation gate, the `api` and `oidc` script suites and race tests were not run.
+- Unit tests pass, and race tests of `db`, `api/v2` and `gc`. The library HEAD mutation gate detects
+  28 of 28 mutations and every PC-D1B.4 guard mutation is detected. The `api` script suite passes,
+  20 of 20. The `oidc` script suite was not run.
 - `library_partition_key_test.go` covers the transfer through HTTP, the trash across several id
   chunks and the purge guard on a partial row. Its two transfer tests fail with the old projection
   code.
