@@ -465,8 +465,10 @@ What changes for a caller:
 
 - A deleted library is no longer in the user's trash or reached by the clean-up only if both read
   models miss it. One is not enough: the administrators' trash can prune a `libraries_deleted_by_org`
-  row for good (`ISSUE-ADMIN-TRASH-PRUNES-LAGGING-ROW-01`). They are written in one logged batch, and
-  the GC finds the library through `deleted_libraries`.
+  row for good (`ISSUE-ADMIN-TRASH-PRUNES-LAGGING-ROW-01`). Neither model's `deleted_at` is trusted: a
+  rename that read the library before its deletion can leave `libraries_by_org_updated` saying it is
+  live. The GC finds the library through `deleted_libraries`.
+- Listing the trash therefore reads the canonical row of every library of the organization.
 - The counts now agree with the administrator lists and the library limit, not with the canonical
   table. They leave out a partial row that a late update recreated. They include a library whose
   creation was rolled back until its read models are cleaned, which the reaper retries every 30 s.
@@ -520,10 +522,13 @@ two keys.
 
 - Unit tests pass, and race tests of `db`, `api/v2` and `gc`. The library HEAD mutation gate detects
   28 of 28 mutations and every PC-D1B.4 guard mutation is detected. The `api` script suite passes,
-  20 of 20. The `oidc` script suite was not run.
+  20 of 20, and so does `oidc`.
 - `library_partition_key_test.go` covers the transfer through HTTP, the trash across several id
   chunks and the purge guard on a partial row. Its two transfer tests fail with the old projection
-  code.
+  code. The trash test also covers a pruned row together with a late refresh, called through the
+  read-model functions and not through a concurrent rename.
+- Listing the trash of an organization: 15 ms median with 100 libraries, 131 ms with 1,000 (small
+  rows, one of them deleted).
 - Reading a user's libraries by id: 48 ms median for 100, 430 ms for 1,000. Reading a partition of
   10,000 libraries with the old key: 179 ms. A user with very many libraries pays more than before.
 - One scan of 50,000 libraries: 2.0–2.2 s. With GC on, an organization purge scans twice (cascade and

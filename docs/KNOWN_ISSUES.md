@@ -224,6 +224,13 @@ partial canonical row as active. The desktop listing can return it with an empty
 [Desktop listing](../internal/api/v2/libraries.go#L312) ·
 [Web listing](../internal/api/v2/libraries.go#L1427)
 
+**Late refresh after a move to trash.** The same writers can also land after a soft delete. The
+canonical row stays deleted, but the read models are rewritten from the earlier snapshot as live:
+the administrator lists show the library as active, it counts against the library limit and its
+name stays taken for its owner. The user's trash and the clean-up ignore that state
+(`TestTrashSurvivesPrunedReadModelRow`). Code-verified; the concurrent HTTP requests were not
+reproduced.
+
 **GC soft delete.** The user cascade holds the user lease and calls `SoftDeleteLibrary`
 without acquiring the library lease. It can read an already trashed library, pause after
 its final canonical read, and resume its unconditional batch after API permanent deletion.

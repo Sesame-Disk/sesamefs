@@ -51,27 +51,26 @@ type TrashedLibrary struct {
 // The read models only name the candidates: whether a library is deleted, when,
 // and who owns it come from its canonical row. Both are read because
 // ReconcileDeletedAdminLibraryRowsByOrg deletes a libraries_deleted_by_org row
-// for good when its region has not received the canonical deletion yet; it never
-// touches libraries_by_org_updated.
+// for good when its region has not received the canonical deletion yet. The
+// deleted_at of libraries_by_org_updated is not a filter either: a refresh that
+// read the library before its deletion can clear it. So this reads the
+// canonical row of every library of the organization.
 func ListTrashedLibraries(session *gocql.Session, orgID string) ([]TrashedLibrary, error) {
 	var ids []string
 	collect := func(iter *gocql.Iter) error {
 		var id string
-		var deletedAt time.Time
-		for iter.Scan(&id, &deletedAt) {
-			if !deletedAt.IsZero() {
-				ids = append(ids, id)
-			}
+		for iter.Scan(&id) {
+			ids = append(ids, id)
 		}
 		return iter.Close()
 	}
 	if err := collect(session.Query(`
-		SELECT library_id, deleted_at FROM libraries_deleted_by_org WHERE org_id = ?
+		SELECT library_id FROM libraries_deleted_by_org WHERE org_id = ?
 	`, orgID).Iter()); err != nil {
 		return nil, err
 	}
 	if err := collect(session.Query(`
-		SELECT library_id, deleted_at FROM libraries_by_org_updated WHERE org_id = ?
+		SELECT library_id FROM libraries_by_org_updated WHERE org_id = ?
 	`, orgID).Iter()); err != nil {
 		return nil, err
 	}

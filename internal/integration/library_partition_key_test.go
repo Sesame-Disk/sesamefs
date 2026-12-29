@@ -196,6 +196,20 @@ func TestTrashSurvivesPrunedReadModelRow(t *testing.T) {
 	if err != nil || len(trashed) != 1 || trashed[0].LibraryID != repoID || trashed[0].OwnerID != ownerID {
 		t.Fatalf("trash after the canonical deletion arrived = %+v, %v; want library %s", trashed, err, repoID)
 	}
+
+	// A rename that read the library before the deletion refreshes the read
+	// models last, so the remaining one says the library is live.
+	renamed := row
+	renamed.Name = "late rename"
+	batch = session.Batch(gocql.LoggedBatch)
+	dbpkg.AddRefreshAdminLibraryReadModelQueries(batch, renamed, &row)
+	if err := batch.Exec(); err != nil {
+		t.Fatal(err)
+	}
+	trashed, err = dbpkg.ListTrashedLibraries(session, orgID)
+	if err != nil || len(trashed) != 1 || trashed[0].LibraryID != repoID || !trashed[0].DeletedAt.Equal(now) {
+		t.Fatalf("trash after a late refresh = %+v, %v; want library %s", trashed, err, repoID)
+	}
 }
 
 // The purge guard must see a row that no read model lists: a late update after
