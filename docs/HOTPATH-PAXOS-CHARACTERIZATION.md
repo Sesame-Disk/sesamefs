@@ -452,7 +452,7 @@ read models already list an organization's libraries in one partition, so only t
 | Reads | Now |
 |---|---|
 | Library lists and search, four | Canonical rows by id, 50 per query, over the libraries the user can access |
-| User trash and trash clean-up, three | `libraries_deleted_by_org` names the candidates; the canonical row decides whether each one is deleted and who owns it |
+| User trash and trash clean-up, three | `libraries_deleted_by_org` and `libraries_by_org_updated` name the candidates; the canonical row decides whether each one is deleted and who owns it |
 | Library counts, two | `libraries_by_org_updated`, which the administrator lists and the library limit already use |
 | GC, three, including the purge guard | Full scan of the canonical table. An error is never read as "empty" |
 
@@ -463,10 +463,13 @@ not move its row. That needed a fix: a transfer deleted the row it was inserting
 
 What changes for a caller:
 
-- A deleted library whose `libraries_deleted_by_org` row is missing is no longer in the user's
-  trash or reached by the clean-up. The administrators' trash already behaved like that. Both rows
-  are written in one logged batch, and the GC finds the library through `deleted_libraries`.
-- The counts leave out a partial row that a late update recreated.
+- A deleted library is no longer in the user's trash or reached by the clean-up only if both read
+  models miss it. One is not enough: the administrators' trash can prune a `libraries_deleted_by_org`
+  row for good (`ISSUE-ADMIN-TRASH-PRUNES-LAGGING-ROW-01`). They are written in one logged batch, and
+  the GC finds the library through `deleted_libraries`.
+- The counts now agree with the administrator lists and the library limit, not with the canonical
+  table. They leave out a partial row that a late update recreated. They include a library whose
+  creation was rolled back until its read models are cleaned, which the reaper retries every 30 s.
 - The superadmin trash clean-up answers `500` when it cannot read the candidates.
 
 ### Evidence

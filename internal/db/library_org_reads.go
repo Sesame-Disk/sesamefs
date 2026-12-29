@@ -48,18 +48,31 @@ type TrashedLibrary struct {
 }
 
 // ListTrashedLibraries returns the soft-deleted libraries of an organization.
-// libraries_deleted_by_org only names the candidates: whether a library is
-// deleted, when, and who owns it come from its canonical row.
+// The read models only name the candidates: whether a library is deleted, when,
+// and who owns it come from its canonical row. Both are read because
+// ReconcileDeletedAdminLibraryRowsByOrg deletes a libraries_deleted_by_org row
+// for good when its region has not received the canonical deletion yet; it never
+// touches libraries_by_org_updated.
 func ListTrashedLibraries(session *gocql.Session, orgID string) ([]TrashedLibrary, error) {
-	iter := session.Query(`
-		SELECT library_id FROM libraries_deleted_by_org WHERE org_id = ?
-	`, orgID).Iter()
 	var ids []string
-	var id string
-	for iter.Scan(&id) {
-		ids = append(ids, id)
+	collect := func(iter *gocql.Iter) error {
+		var id string
+		var deletedAt time.Time
+		for iter.Scan(&id, &deletedAt) {
+			if !deletedAt.IsZero() {
+				ids = append(ids, id)
+			}
+		}
+		return iter.Close()
 	}
-	if err := iter.Close(); err != nil {
+	if err := collect(session.Query(`
+		SELECT library_id, deleted_at FROM libraries_deleted_by_org WHERE org_id = ?
+	`, orgID).Iter()); err != nil {
+		return nil, err
+	}
+	if err := collect(session.Query(`
+		SELECT library_id, deleted_at FROM libraries_by_org_updated WHERE org_id = ?
+	`, orgID).Iter()); err != nil {
 		return nil, err
 	}
 
@@ -84,7 +97,8 @@ func ListTrashedLibraries(session *gocql.Session, orgID string) ([]TrashedLibrar
 }
 
 // CountOrgLibraries counts the libraries of an organization, soft-deleted ones
-// included. After an error the count covers only the rows read before it.
+// included, as the administrator lists and the library limit see them. A library
+// whose creation was rolled back counts until its read models are cleaned. After an error the count covers only the rows read before it.
 func CountOrgLibraries(session *gocql.Session, orgID string) (int, error) {
 	iter := session.Query(`
 		SELECT library_id FROM libraries_by_org_updated WHERE org_id = ?

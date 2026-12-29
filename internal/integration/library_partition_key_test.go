@@ -12,6 +12,7 @@ import (
 
 	dbpkg "github.com/Sesame-Disk/sesamefs/internal/db"
 	gcpkg "github.com/Sesame-Disk/sesamefs/internal/gc"
+	gocql "github.com/apache/cassandra-gocql-driver/v2"
 	"github.com/google/uuid"
 )
 
@@ -147,6 +148,53 @@ func TestListTrashedLibrariesReadsCanonicalStateAcrossChunks(t *testing.T) {
 		if lib.LibraryID != ids[i] || lib.OwnerID != ownerID || lib.Name != "canonical" || lib.StorageClass != "hot" || lib.SizeBytes != 7 || !lib.DeletedAt.Equal(deletedAt) {
 			t.Fatalf("row %d = %+v, want library %s with its canonical state", i, lib, ids[i])
 		}
+	}
+}
+
+// An administrator who lists the trash in a region that has the trash row of a
+// deletion but not yet its canonical row prunes the trash row for good. The
+// library must stay in its owner's trash and within reach of the clean-up.
+func TestTrashSurvivesPrunedReadModelRow(t *testing.T) {
+	session := shareProjectionDBForTest(t).Session()
+	orgID, ownerID, repoID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	row := dbpkg.AdminLibraryProjectionRow{
+		OrgID: orgID, LibraryID: repoID, OwnerID: ownerID, Name: "lagging", StorageClass: "hot",
+		SizeBytes: 7, CreatedAt: now, UpdatedAt: now,
+	}
+	deleted := row
+	deleted.DeletedAt = &now
+	t.Cleanup(func() {
+		batch := session.Batch(gocql.LoggedBatch)
+		batch.Query(`DELETE FROM libraries WHERE org_id = ? AND library_id = ?`, orgID, repoID)
+		dbpkg.AddDeleteAdminLibraryReadModelQuery(batch, deleted)
+		_ = batch.Exec()
+	})
+	// What the lagging region holds: the canonical row still live, the read
+	// models already deleted.
+	if err := session.Query(`INSERT INTO libraries (org_id, library_id, owner_id, name, storage_class, size_bytes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		orgID, repoID, ownerID, row.Name, row.StorageClass, row.SizeBytes, now, now).Exec(); err != nil {
+		t.Fatal(err)
+	}
+	batch := session.Batch(gocql.LoggedBatch)
+	dbpkg.AddRefreshAdminLibraryReadModelQueries(batch, deleted, &row)
+	if err := batch.Exec(); err != nil {
+		t.Fatal(err)
+	}
+	if _, pruned, err := dbpkg.ReconcileDeletedAdminLibraryRowsByOrg(session, orgID); err != nil || pruned != 1 {
+		t.Fatalf("reconcile pruned %d rows (err %v), want the lagging one", pruned, err)
+	}
+	if trashed, err := dbpkg.ListTrashedLibraries(session, orgID); err != nil || len(trashed) != 0 {
+		t.Fatalf("trash while the canonical row is live = %+v, %v; want none", trashed, err)
+	}
+
+	// The canonical deletion arrives.
+	if err := session.Query(`UPDATE libraries SET deleted_at = ? WHERE org_id = ? AND library_id = ?`, now, orgID, repoID).Exec(); err != nil {
+		t.Fatal(err)
+	}
+	trashed, err := dbpkg.ListTrashedLibraries(session, orgID)
+	if err != nil || len(trashed) != 1 || trashed[0].LibraryID != repoID || trashed[0].OwnerID != ownerID {
+		t.Fatalf("trash after the canonical deletion arrived = %+v, %v; want library %s", trashed, err, repoID)
 	}
 }
 

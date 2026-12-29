@@ -138,6 +138,19 @@ the organization's library limit until a later write rebuilt the rows. A deleted
 the administrators' trash. The batch now deletes only rows whose key changes. Rows lost before the
 fix come back with the next write that refreshes them; keyspaces recreated for the new key have none.
 
+### ISSUE-ADMIN-TRASH-PRUNES-LAGGING-ROW-01: Listing the administrators' trash can drop a library from it for good
+
+**Status:** OPEN (2026-12-29); the prune is reproduced on real Cassandra with the lagging state written
+by hand, not with a real lagging region. **Severity:** P3 / correctness, multi-DC; pre-existing.
+**Affected:** `ReconcileDeletedAdminLibraryRowsByOrg` (`internal/db/admin_library_read_models.go`).
+
+A library is deleted in EU. An administrator lists the trash in NA after the `libraries_deleted_by_org`
+row arrives there and before the canonical deletion does. The listing reads a live library, takes the
+trash row for stale and deletes it. The library never comes back to the administrators' trash. The
+user's trash and the clean-up are not affected: they also read `libraries_by_org_updated`
+(`TestTrashSurvivesPrunedReadModelRow`). **Next step:** list the administrators' trash the same way, or
+hide the row without deleting it.
+
 ### ISSUE-GC-ORG-PURGE-GUARD-LOCAL-VISIBILITY-01: The organization purge guard reads one region
 
 **Status:** OPEN PRE-GC (2026-12-28), code-verified, not reproduced. **Severity:** P3 / retention;
