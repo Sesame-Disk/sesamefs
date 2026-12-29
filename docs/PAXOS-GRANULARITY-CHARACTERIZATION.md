@@ -98,8 +98,10 @@ A single publisher removes the failures by itself; grouping gives the rest of th
 | 2 | **The identity claim of the empty folder.** All new folders contain the same object, so each creation claims the same row again | 21 of the 22 folder failures whose cause was logged | `500` |
 | 3 | **The HEAD update.** The server asks whether its change was published, but does not retry when it was not. A timeout in the read phase is taken as a definite failure without asking | Hidden behind 1 and 2; the main cause once they are fixed | `500`, sometimes for a published change |
 
-The web client retries on its own only after a `409`, and only once
-(`frontend/src/utils/upload-finalization.js`), so none of these is retried. Cause 2 is new:
+The web client retries a file upload on its own only after a `409`, and only once
+(`frontend/src/utils/upload-finalization.js`). It never retries creating a folder: `onAddFolder` in
+`frontend/src/pages/lib-content-view/lib-content-view.js` shows the error. So none of these is
+retried. Cause 2 is new:
 `ISSUE-EMPTY-FOLDER-IDENTITY-CLAIM-CONTENTION-01`.
 
 ### What each fix adds
@@ -152,7 +154,7 @@ cluster and run in alternating order. They exist only in the rehearsal
 | Area | Effect |
 |---|---|
 | Schema | None. `001` can freeze first. The prototypes were measured only on the per-library key |
-| API and clients | No new fields or codes. Some answers change from `500` to success, or to the `409` the web client already retries. The desktop protocol does not change |
+| API and clients | No new fields or codes. Some answers change from `500` to success, or to an existing `409`. The web client retries that `409` for file uploads only; for a new folder the user sees the error and must try again. The desktop protocol does not change |
 | HEAD recovery | One place, `UpdateLibraryHead`, serves 19 of the 21 callers; Sync has its own function for the other two. A blind retry is not enough: if the first attempt was published and another change followed, it would create a second copy |
 | Claim read first | One function, `ClaimIdentityAuthority`. The writers' protection stays: a missing claim still goes through the transaction, and a different digest is still a conflict |
 | Lease | Only web uploads (`internal/api/seafhttp.go`). Its unit tests pin today's behaviour on errors and need changes |
@@ -217,6 +219,8 @@ region fails is not designed or tested.
   the organization purge check.
 - The first series of office runs with the prototypes sent no request, because of a fault in the
   script. It was discarded and repeated; such a run now ends as `INVALID`.
+- The runs checked the names in the library against the acknowledged ones. They did not download
+  the files to compare their contents.
 - Not measured: desktop clients (`put-commit` and HEAD without the lease), chunked and block
   uploads, more than twelve people, a server that stops while it holds the lease, large libraries, latency of lists, a region down, the X1
   suites on the new key and SAI against a scan. The rest of the

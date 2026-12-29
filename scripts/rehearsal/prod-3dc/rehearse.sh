@@ -99,6 +99,7 @@ cmd_up(){
   cp "$tmp/.env" "$WORK/.env.base"; rm -rf "$tmp"
   for r in $REGIONS; do
     local f="$WORK/.env.$r" ip=${IP[$r]}; cp "$WORK/.env.base" "$f"
+    set_kv "$f" REHEARSAL_SCHEMA "$SCHEMA" # `fix` reads it; image names are free to choose
     set_kv "$f" SESAMEFS_IMAGE "$RUN_IMAGE"; set_kv "$f" FRONTEND_IMAGE "$FRONTEND_IMAGE"
     set_kv "$f" S3_ACCESS_KEY_ID rehearsalkey; set_kv "$f" S3_SECRET_ACCESS_KEY rehearsalsecret123
     for c in NA EU ASIA; do
@@ -182,7 +183,7 @@ cmd_fix(){ # fix none | fix <name>[,<name>...] : restart the backends with those
   local list=${1:?none or a comma list of lease-recover,lease-backoff,no-lease,head-recover,claim-recover} r n got
   for n in ${list//,/ }; do case $n in none|lease-recover|lease-backoff|no-lease|head-recover|claim-recover) ;; *) die "fix: unknown '$n'";; esac; done
   for r in $REGIONS; do
-    grep -q '^SESAMEFS_IMAGE=.*shared-library' "$WORK/.env.$r" || die "fix: needs REHEARSAL_SCHEMA=shared-library at up"
+    grep -q '^REHEARSAL_SCHEMA=shared-library$' "$WORK/.env.$r" || die "fix: needs REHEARSAL_SCHEMA=shared-library at up"
     set_kv "$WORK/.env.$r" SESAMEFS_REHEARSAL_PROTO "$list"
     pc "$r" up -d --no-deps --force-recreate sesamefs frontend >/dev/null 2>&1 || die "[$r] restart failed"
   done
