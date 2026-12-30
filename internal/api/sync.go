@@ -3793,6 +3793,11 @@ func (h *SyncHandler) updateFullPaths(libraryID, rootFSID string) {
 // from a fresh caller after the ErrHeadConflict the retry would now hit; the
 // projection sync is fail-hard so the integration contract that "after 200,
 // libraries_by_id and the admin projection are visible" is preserved.
+//
+// A CAS that ends in an error is settled before it is reported
+// (v2.SettleLibraryHeadUpdate); errSyncHeadCASUncertain means that failed. If
+// another request published this same commit meanwhile, both add the storage
+// delta: the row does not say which of them won.
 func (h *SyncHandler) updateLibraryHeadWithStats(orgID, repoID, commitID, userID, expectedHead string) error {
 	now := time.Now().Truncate(time.Millisecond)
 	previousCommitID := expectedHead
@@ -3801,19 +3806,35 @@ func (h *SyncHandler) updateLibraryHeadWithStats(orgID, repoID, commitID, userID
 	if err != nil {
 		return err
 	}
-	casState := map[string]interface{}{}
-	applied, err := h.db.Session().Query(`
-		UPDATE libraries SET head_commit_id = ?, updated_at = ?, size_bytes = ?, file_count = ?
-		WHERE org_id = ? AND library_id = ?
-		IF head_commit_id = ?
-	`, commitID, now, totalSize, fileCount, orgID, repoID, expectedHead).
-		SerialConsistency(db.LibraryHeadSerialConsistency).
-		MapScanCAS(casState)
+	publish := func() (bool, string, error) {
+		casState := map[string]interface{}{}
+		applied, err := h.db.Session().Query(`
+			UPDATE libraries SET head_commit_id = ?, updated_at = ?, size_bytes = ?, file_count = ?
+			WHERE org_id = ? AND library_id = ?
+			IF head_commit_id = ?
+		`, commitID, now, totalSize, fileCount, orgID, repoID, expectedHead).
+			SerialConsistency(db.LibraryHeadSerialConsistency).
+			MapScanCAS(casState)
+		currentHead, _ := casState["head_commit_id"].(string)
+		return applied, currentHead, err
+	}
+	applied, currentHead, err := publish()
 	if err != nil {
-		return fmt.Errorf("%w: conditional head update failed: %w", errSyncHeadCASUncertain, err)
+		settlement, observedHead, settleErr := v2.NewFSHelper(h.db).SettleLibraryHeadUpdate(v2.LibraryHeadUpdate{
+			OrgID: orgID, RepoID: repoID, CommitID: commitID, ExpectedHead: expectedHead, Publish: publish,
+		}, err)
+		if settlement == v2.LibraryHeadUnsettled {
+			return fmt.Errorf("%w: conditional head update failed: %w", errSyncHeadCASUncertain, errors.Join(err, settleErr))
+		}
+		applied, currentHead = settlement == v2.LibraryHeadPublished, observedHead
+		if applied && currentHead != commitID {
+			if err := h.applySupersededSyncHeadMutations(orgID, repoID, userID, expectedHead, totalSize-previousSize, fileCount-previousFileCount); err != nil {
+				return fmt.Errorf("%w: %w", errSyncHeadPostCAS, err)
+			}
+			return nil
+		}
 	}
 	if !applied {
-		currentHead, _ := casState["head_commit_id"].(string)
 		return &syncHeadConflictError{expectedHead: expectedHead, currentHead: currentHead}
 	}
 
@@ -3822,6 +3843,33 @@ func (h *SyncHandler) updateLibraryHeadWithStats(orgID, repoID, commitID, userID
 	}
 
 	log.Printf("[updateLibraryStats] Updated library %s: size=%d bytes, files=%d", repoID, totalSize, fileCount)
+	return nil
+}
+
+// applySupersededSyncHeadMutations finishes a publication whose HEAD already
+// moved on when its outcome was settled. The storage delta is still this
+// commit's own, but the derived rows must follow the newer HEAD.
+func (h *SyncHandler) applySupersededSyncHeadMutations(orgID, repoID, userID, previousHead string, deltaBytes, deltaFiles int64) error {
+	if err := traffic.AdjustStorageCountersByDeltaSync(h.db, orgID, userID, repoID, deltaBytes, deltaFiles); err != nil {
+		return fmt.Errorf("sync storage counters for %s: %w", repoID, err)
+	}
+	state, err := retrySyncDerivedStateReadUntil(
+		repoID,
+		func() (syncLibraryDerivedState, error) { return h.fetchSyncLibraryDerivedState(orgID, repoID) },
+		func(state syncLibraryDerivedState) error {
+			if state.HeadCommitID == previousHead {
+				return fmt.Errorf("stale canonical sync state for %s: head is still %s", repoID, previousHead)
+			}
+			return nil
+		},
+		time.Sleep,
+	)
+	if err != nil {
+		return fmt.Errorf("read superseding state for %s: %w", repoID, err)
+	}
+	if err := h.writeSyncLibraryDerivedState(repoID, state); err != nil {
+		return fmt.Errorf("sync derived state for %s: %w", repoID, err)
+	}
 	return nil
 }
 

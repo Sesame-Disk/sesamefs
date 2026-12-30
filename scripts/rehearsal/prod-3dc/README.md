@@ -60,7 +60,7 @@ rehearse.sh writers [label] [shape...]
                                     The shapes are listed in driver/writers.sh
 rehearse.sh fix none | <name>[,<name>...]
                                     restart the backends with candidate fixes for a shared library:
-                                    lease-recover, lease-backoff, no-lease, head-recover, claim-recover.
+                                    lease-recover, lease-backoff, no-lease, claim-recover.
                                     Needs REHEARSAL_SCHEMA=shared-library and an image with the patch
 rehearse.sh granularity-probe       raw CAS by lock position (organization, library, file...), without SesameFS;
                                     MODES=org-outcome also reads what each failed change left

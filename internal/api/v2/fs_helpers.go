@@ -693,13 +693,6 @@ func (h *FSHelper) calculateDirStats(repoID, dirFSID string) (totalSize int64, f
 	return totalSize, fileCount, nil
 }
 
-// UpdateLibraryHead updates the library's head_commit_id, size_bytes, and file_count.
-// The canonical libraries row advances via CAS; derived lookup/admin rows are
-// immediately resynced from the canonical state so lagging projections cannot
-// drive future mutations off a stale HEAD. expectedHead must be the same HEAD
-// commit that the caller used to build the new tree and commit parent; reading
-// a fresher HEAD immediately before publish is invalid because it can let a tree
-// built from an older snapshot overwrite newer metadata.
 func isAmbiguousLibraryHeadUpdateError(err error) bool {
 	// Native protocol v5's CAS_WRITE_UNKNOWN. The driver decodes it as a
 	// *RequestErrCASWriteUnknown (frame.go), so the errors.As target must be
@@ -751,30 +744,18 @@ func (h *FSHelper) confirmSnapshotIsHead(repoID string, snapshot *LibraryHeadSna
 	return nil
 }
 
-func resolveLibraryHeadUpdateError(repoID, commitID string, updateErr error, confirmVisible func() (string, bool, error)) error {
-	wrapped := fmt.Errorf("conditional library head update failed: %w", updateErr)
-	if !isAmbiguousLibraryHeadUpdateError(updateErr) {
-		return wrapped
-	}
-
-	currentHead, visible, confirmErr := confirmVisible()
-	if confirmErr == nil {
-		if visible {
-			log.Printf("[UpdateLibraryHead] WARNING: ambiguous CAS error for library %s commit %s but confirmation read shows the canonical head is already published", repoID, commitID)
-			return nil
-		}
-		log.Printf("[UpdateLibraryHead] INFO: ambiguous CAS error for library %s commit %s confirmed canonical head remains at %s", repoID, commitID, currentHead)
-		return wrapped
-	}
-
-	log.Printf("[UpdateLibraryHead] WARNING: ambiguous CAS error for library %s commit %s could not be confirmed: %v", repoID, commitID, confirmErr)
-	return errors.Join(
-		ErrLibraryHeadPublicationUnknown,
-		wrapped,
-		fmt.Errorf("confirmation read failed: %w", confirmErr),
-	)
-}
-
+// UpdateLibraryHead updates the library's head_commit_id, size_bytes, and file_count.
+// The canonical libraries row advances via CAS; derived lookup/admin rows are
+// immediately resynced from the canonical state so lagging projections cannot
+// drive future mutations off a stale HEAD. expectedHead must be the same HEAD
+// commit that the caller used to build the new tree and commit parent; reading
+// a fresher HEAD immediately before publish is invalid because it can let a tree
+// built from an older snapshot overwrite newer metadata.
+//
+// commitID must belong to this call alone. A CAS that ends in an error is settled
+// (SettleLibraryHeadUpdate): nil means the commit is published,
+// ErrLibraryHeadConflict that it never was and never will be, and
+// ErrLibraryHeadPublicationUnknown that neither could be established.
 func (h *FSHelper) UpdateLibraryHead(orgID, repoID, commitID, expectedHead string) error {
 	// Get root_fs_id from the new commit to recalculate stats
 	var rootFSID string
@@ -793,21 +774,33 @@ func (h *FSHelper) UpdateLibraryHead(orgID, repoID, commitID, expectedHead strin
 	}
 
 	now := time.Now()
-	casState := map[string]interface{}{}
-	applied, err := h.db.Session().Query(`
-		UPDATE libraries SET head_commit_id = ?, size_bytes = ?, file_count = ?, updated_at = ?
-		WHERE org_id = ? AND library_id = ?
-		IF head_commit_id = ?
-	`, commitID, totalSize, fileCount, now, orgID, repoID, expectedHead).
-		SerialConsistency(db.LibraryHeadSerialConsistency).
-		MapScanCAS(casState)
+	publish := func() (bool, string, error) {
+		casState := map[string]interface{}{}
+		applied, err := h.db.Session().Query(`
+			UPDATE libraries SET head_commit_id = ?, size_bytes = ?, file_count = ?, updated_at = ?
+			WHERE org_id = ? AND library_id = ?
+			IF head_commit_id = ?
+		`, commitID, totalSize, fileCount, now, orgID, repoID, expectedHead).
+			SerialConsistency(db.LibraryHeadSerialConsistency).
+			MapScanCAS(casState)
+		currentHead, _ := casState["head_commit_id"].(string)
+		return applied, currentHead, err
+	}
+	applied, currentHead, err := publish()
 	if err != nil {
-		return resolveLibraryHeadUpdateError(repoID, commitID, err, func() (string, bool, error) {
-			return h.confirmLibraryHeadCommitVisible(orgID, repoID, commitID)
-		})
+		wrapped := fmt.Errorf("conditional library head update failed: %w", err)
+		if !isUnsettledLibraryHeadCASError(err) {
+			return wrapped
+		}
+		settlement, observedHead, settleErr := h.SettleLibraryHeadUpdate(LibraryHeadUpdate{
+			OrgID: orgID, RepoID: repoID, CommitID: commitID, ExpectedHead: expectedHead, Publish: publish,
+		}, err)
+		if settlement == LibraryHeadUnsettled {
+			return errors.Join(ErrLibraryHeadPublicationUnknown, wrapped, settleErr)
+		}
+		applied, currentHead = settlement == LibraryHeadPublished, observedHead
 	}
 	if !applied {
-		currentHead, _ := casState["head_commit_id"].(string)
 		return fmt.Errorf("%w: expected %s but found %s", ErrLibraryHeadConflict, expectedHead, currentHead)
 	}
 	if err := h.syncLibraryHeadDerivedState(orgID, repoID); err != nil {

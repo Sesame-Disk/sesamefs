@@ -1,0 +1,135 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	v2pkg "github.com/Sesame-Disk/sesamefs/internal/api/v2"
+	gocql "github.com/apache/cassandra-gocql-driver/v2"
+)
+
+// headErrorHook runs once, when the driver reports the first failed HEAD update
+// and before the server reacts to it.
+type headErrorHook struct {
+	once sync.Once
+	run  func()
+}
+
+func (o *headErrorHook) ObserveQuery(_ context.Context, q gocql.ObservedQuery) {
+	if w2IsHeadCAS(q.Statement) && q.Err != nil {
+		o.once.Do(o.run)
+	}
+}
+
+// Every way of publishing a file loses the request or the response of its HEAD
+// update on the wire. The caller must get the true answer, the change must be
+// published exactly once, and no change of anyone else may be lost.
+func TestLibraryHeadUpdateRecoversFromLostFrames(t *testing.T) {
+	requireCassandra(t)
+	for _, funnel := range w2ClosureFunnels {
+		for _, leg := range []struct {
+			name        string
+			requestLost bool
+			otherCommit bool // someone else publishes before the server checks
+		}{
+			{"request lost", true, false},
+			{"response lost, HEAD moved on", false, true},
+			{"request lost, HEAD moved on", true, true},
+		} {
+			t.Run(funnel+"/"+leg.name, func(t *testing.T) {
+				fx, data := w2ClosureFixture(t, funnel)
+				helper := v2pkg.NewFSHelper(fx.database)
+				otherCommit := ""
+				hook := &headErrorHook{run: func() {
+					if !leg.otherCommit {
+						return
+					}
+					snapshot, err := helper.GetLibraryHeadSnapshot(fx.repoID)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					otherCommit, err = helper.CreateCommit(fx.repoID, fx.userID, snapshot.RootFSID, snapshot.HeadCommitID, "someone else")
+					if err == nil {
+						err = helper.UpdateLibraryHeadFromSnapshot(snapshot, fx.repoID, otherCommit, snapshot.HeadCommitID)
+					}
+					if err != nil {
+						t.Error(err)
+					}
+				}}
+				proxy := newW2WireProxy(t)
+				proxy.single = true
+				writer := w2EvidenceSession(t, proxy.listener.Addr().String(), hook)
+				var once sync.Once
+				t.Cleanup(v2pkg.SetW2PublicationAfterAuthorityForTest(fx.repoID, func() {
+					once.Do(func() { proxy.arm(leg.requestLost, false) })
+				}))
+
+				_, filesBefore := headRecoveryDerivedState(t, fx)
+				rec := w2InvokeWriter(t, fx, data, writer)
+				select {
+				case <-proxy.reached:
+				default:
+					t.Fatal("no HEAD frame was lost")
+				}
+				if rec.Code < 200 || rec.Code >= 300 {
+					t.Fatalf("status=%d body=%s, want success", rec.Code, rec.Body.String())
+				}
+
+				// One commit for this change, and the other one if there was one.
+				history := map[string]bool{}
+				head := borrowedFSReadHead(t, fx.database, fx.orgID, fx.repoID)
+				for at := head; at != fx.headBefore; {
+					var parent string
+					if err := fx.database.Session().Query(`SELECT parent_id FROM commits WHERE library_id = ? AND commit_id = ?`, fx.repoID, at).Scan(&parent); err != nil {
+						t.Fatalf("history from %s at %s: %v", head, at, err)
+					}
+					history[at] = true
+					at = parent
+				}
+				want := 1
+				if leg.otherCommit {
+					want = 2
+					if !history[otherCommit] {
+						t.Errorf("the other commit %s is not in the history", otherCommit)
+					}
+				}
+				if len(history) != want {
+					t.Errorf("%d new commits, want %d", len(history), want)
+				}
+				for _, row := range w2Repairs(t, fx) {
+					// A desktop commit that lost keeps its repair: another request may share it.
+					if row.commitID != data.TargetCommit || history[data.TargetCommit] {
+						t.Errorf("repair left: %+v", row)
+					}
+				}
+				if !fx.hasOwnFSReferrer(t) {
+					t.Error("the published file has no permanent block reference")
+				}
+
+				lookupHead, filesAfter := headRecoveryDerivedState(t, fx)
+				if lookupHead != head {
+					t.Errorf("libraries_by_id head=%s, want %s", lookupHead, head)
+				}
+				if filesAfter != filesBefore+1 {
+					t.Errorf("administrator list file_count %d -> %d, want one more", filesBefore, filesAfter)
+				}
+			})
+		}
+	}
+}
+
+func headRecoveryDerivedState(t *testing.T, fx *w2CreateFileFixture) (lookupHead string, files int64) {
+	t.Helper()
+	session := fx.database.Session()
+	if err := session.Query(`SELECT head_commit_id FROM libraries_by_id WHERE library_id = ?`, fx.repoID).Scan(&lookupHead); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Query(`SELECT file_count FROM libraries_by_org_updated WHERE org_id = ? AND library_id = ?`, fx.orgID, fx.repoID).Scan(&files); err != nil {
+		t.Fatal(err)
+	}
+	return lookupHead, files
+}

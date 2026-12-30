@@ -175,9 +175,9 @@ dropped(){
   echo "$t"
 }
 cmd_fix(){ # fix none | fix <name>[,<name>...] : restart the backends with those candidate fixes on
-  local list=${1:?none or a comma list of lease-recover,lease-backoff,no-lease,head-recover,claim-recover} r n got
+  local list=${1:?none or a comma list of lease-recover,lease-backoff,no-lease,claim-recover} r n got
   local image
-  for n in ${list//,/ }; do case $n in none|lease-recover|lease-backoff|no-lease|head-recover|claim-recover) ;; *) die "fix: unknown '$n'";; esac; done
+  for n in ${list//,/ }; do case $n in none|lease-recover|lease-backoff|no-lease|claim-recover) ;; *) die "fix: unknown '$n'";; esac; done
   for r in $REGIONS; do
     grep -q '^REHEARSAL_SCHEMA=shared-library$' "$WORK/.env.$r" || die "fix: needs REHEARSAL_SCHEMA=shared-library at up"
     # The schema does not prove the patch: with REHEARSAL_SKIP_BUILD=1 the image can be any. An

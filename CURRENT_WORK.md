@@ -1,6 +1,14 @@
 # Current Work
 
-## Active slice: one partition per library (2026-12-28)
+## Active slice: HEAD recovery (2026-12-29)
+
+A HEAD update that times out is settled before the server answers, for the web and for desktop
+clients: a published change is no longer reported as `500` or `503`, and one that lost is retried. Closes
+[`ISSUE-V2-UPLOAD-HEAD-CAS-TIMEOUT-500-01`](docs/KNOWN_ISSUES.md#issue-v2-upload-head-cas-timeout-500-01)
+on merge. First of three fixes for a library shared by several people; next, read the identity claim
+first, then recover the upload lease. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous slice: one partition per library (PR #356, 2026-12-28)
 
 Pilot decision D1. `libraries` is keyed `((org_id, library_id))`, so uploads to different libraries
 of one organization no longer share a Paxos state

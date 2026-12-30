@@ -1347,50 +1347,6 @@ func TestIsAmbiguousLibraryHeadUpdateError(t *testing.T) {
 	}
 }
 
-func TestResolveLibraryHeadUpdateErrorTreatsConfirmedVisibleAmbiguousCASAsSuccess(t *testing.T) {
-	err := resolveLibraryHeadUpdateError("repo-1", "commit-1", &gocql.RequestErrCASWriteUnknown{}, func() (string, bool, error) {
-		return "commit-1", true, nil
-	})
-	if err != nil {
-		t.Fatalf("resolveLibraryHeadUpdateError() error = %v, want nil", err)
-	}
-}
-
-func TestResolveLibraryHeadUpdateErrorReturnsFailureWhenConfirmedNotVisible(t *testing.T) {
-	err := resolveLibraryHeadUpdateError("repo-1", "commit-1", &gocql.RequestErrCASWriteUnknown{}, func() (string, bool, error) {
-		return "head-old", false, nil
-	})
-	if err == nil {
-		t.Fatal("resolveLibraryHeadUpdateError() error = nil, want failure")
-	}
-	if errors.Is(err, ErrLibraryHeadPublicationUnknown) {
-		t.Fatalf("resolveLibraryHeadUpdateError() error = %v, did not want unknown-publication sentinel", err)
-	}
-	var casUnknown *gocql.RequestErrCASWriteUnknown
-	if !errors.As(err, &casUnknown) {
-		t.Fatalf("resolveLibraryHeadUpdateError() error = %v, want wrapped CAS error", err)
-	}
-}
-
-func TestResolveLibraryHeadUpdateErrorReturnsUnknownWhenConfirmationFails(t *testing.T) {
-	confirmErr := errors.New("confirm boom")
-	err := resolveLibraryHeadUpdateError("repo-1", "commit-1", gocql.ErrTimeoutNoResponse, func() (string, bool, error) {
-		return "", false, confirmErr
-	})
-	if err == nil {
-		t.Fatal("resolveLibraryHeadUpdateError() error = nil, want unknown outcome error")
-	}
-	if !errors.Is(err, ErrLibraryHeadPublicationUnknown) {
-		t.Fatalf("resolveLibraryHeadUpdateError() error = %v, want ErrLibraryHeadPublicationUnknown", err)
-	}
-	if !errors.Is(err, gocql.ErrTimeoutNoResponse) {
-		t.Fatalf("resolveLibraryHeadUpdateError() error = %v, want wrapped timeout error", err)
-	}
-	if !errors.Is(err, confirmErr) {
-		t.Fatalf("resolveLibraryHeadUpdateError() error = %v, want wrapped confirmation error", err)
-	}
-}
-
 func TestRetryLibraryHeadMutationRetriesConflicts(t *testing.T) {
 	previousDelay := libraryHeadMutationRetryDelay
 	libraryHeadMutationRetryDelay = 0

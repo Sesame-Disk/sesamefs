@@ -79,87 +79,17 @@ index 2485c22..2dcb243 100644
  			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create directory"})
  		}
  		return
-diff --git a/internal/api/v2/fs_helpers.go b/internal/api/v2/fs_helpers.go
-index fac35bd..89ed51d 100644
---- a/internal/api/v2/fs_helpers.go
-+++ b/internal/api/v2/fs_helpers.go
-@@ -801,6 +801,12 @@ func (h *FSHelper) UpdateLibraryHead(orgID, repoID, commitID, expectedHead strin
- 	`, commitID, totalSize, fileCount, now, orgID, repoID, expectedHead).
- 		SerialConsistency(db.LibraryHeadSerialConsistency).
- 		MapScanCAS(casState)
-+	if err != nil && RehearsalProto("head-recover") && (isAmbiguousLibraryHeadUpdateError(err) || rehearsalReadTimeout(err)) {
-+		if err = h.rehearsalResolveHead(orgID, repoID, commitID, expectedHead, err); err != nil {
-+			return err
-+		}
-+		applied = true
-+	}
- 	if err != nil {
- 		return resolveLibraryHeadUpdateError(repoID, commitID, err, func() (string, bool, error) {
- 			return h.confirmLibraryHeadCommitVisible(orgID, repoID, commitID)
 diff --git a/internal/api/v2/rehearsal_proto.go b/internal/api/v2/rehearsal_proto.go
 new file mode 100644
 index 0000000..cf3ee4e
 --- /dev/null
 +++ b/internal/api/v2/rehearsal_proto.go
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,5 @@
 +package v2
 +
-+import (
-+	"errors"
-+	"fmt"
-+	"log"
-+	"time"
-+
-+	"github.com/Sesame-Disk/sesamefs/internal/db"
-+	gocql "github.com/apache/cassandra-gocql-driver/v2"
-+)
++import "github.com/Sesame-Disk/sesamefs/internal/db"
 +
 +func RehearsalProto(name string) bool { return db.RehearsalProto(name) }
-+
-+// rehearsalReadTimeout: under contention the HEAD update can also end as a read timeout, which
-+// the product takes for a definite failure and answers with 500.
-+func rehearsalReadTimeout(err error) bool {
-+	var rt *gocql.RequestErrReadTimeout
-+	return errors.As(err, &rt)
-+}
-+
-+// rehearsalResolveHead settles a HEAD CAS whose outcome is unknown. The SERIAL read finishes or
-+// discards the pending proposal, so its answer is final: nil if commitID is HEAD or an ancestor
-+// of it, a conflict (safe to rebuild and retry) if it never was, unknown otherwise.
-+func (h *FSHelper) rehearsalResolveHead(orgID, repoID, commitID, expectedHead string, cause error) error {
-+	var err error
-+	for try := 1; try <= 5; try++ {
-+		var current string
-+		var visible bool
-+		current, visible, err = h.confirmLibraryHeadCommitVisible(orgID, repoID, commitID)
-+		if err != nil {
-+			time.Sleep(RetryBackoff(try))
-+			continue
-+		}
-+		if visible {
-+			log.Printf("[rehearsalProto] unknown HEAD was published repo=%s", repoID)
-+			return nil
-+		}
-+		for at, hops := current, 0; hops < 50; hops++ {
-+			if at == commitID {
-+				log.Printf("[rehearsalProto] unknown HEAD was published and superseded repo=%s", repoID)
-+				return nil
-+			}
-+			if at == expectedHead {
-+				log.Printf("[rehearsalProto] unknown HEAD was not published repo=%s", repoID)
-+				return fmt.Errorf("%w: expected %s but found %s", ErrLibraryHeadConflict, expectedHead, current)
-+			}
-+			var parent string
-+			if err = h.db.Session().Query(`SELECT parent_id FROM commits WHERE library_id = ? AND commit_id = ?`, repoID, at).Scan(&parent); err != nil {
-+				break
-+			}
-+			at = parent
-+		}
-+		time.Sleep(RetryBackoff(try))
-+	}
-+	log.Printf("[rehearsalProto] unknown HEAD unresolved repo=%s: %v", repoID, err)
-+	return errors.Join(ErrLibraryHeadPublicationUnknown, cause, err)
-+}
 diff --git a/internal/db/identity_authority.go b/internal/db/identity_authority.go
 index b69c7f0..95aee36 100644
 --- a/internal/db/identity_authority.go

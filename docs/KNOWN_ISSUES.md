@@ -529,8 +529,10 @@ changed 2026-03-05, is tracked. It is not used by the images, which build from s
 - `TestMultiInstanceSameRepoMovePreservesAllEntries` runs nine concurrent moves. In one full
   run one of them returned `409 library was modified concurrently; retry the move`; it then
   passed 20/20 on both #345 and its previous commit. A later audit repeated it and saw it
-  fail 1 of 50 times on `main` and 1 of 70 on #345; on 2026-12-25, 1 of 6 on `main` and on #352. Exhausted retries under load are likely,
-  not demonstrated.
+  fail 1 of 50 times on `main` and 1 of 70 on #345; on 2026-12-25, 1 of 6 on `main` and on #352. On
+  2026-12-29, with another project loading the host, it failed 2 of 80 on `main` and 5 of 80 on
+  the HEAD recovery change, whose new code did not run in any of them. In a full run the log shows
+  the cause: the move lost its eighth and last try to ordinary HEAD conflicts.
 - `TestSyncBlockAdmissionReleasesSlotsAfterBurst` failed once in a full run of a #350 audit:
   one request succeeded but took 305 ms, over the test's limit. It then passed 20/20 on its
   own. Load on the host is likely, not demonstrated.
@@ -13732,8 +13734,26 @@ Next step: design and verify an outcome-aware lease-acquisition recovery or retr
 
 ## ISSUE-V2-UPLOAD-HEAD-CAS-TIMEOUT-500-01
 
-**Status:** OPEN (2026-10-16). **Severity:** P2 / CURRENT-RUNTIME availability,
-pre-existing; reproduces on main before this diagnostic-only change.
+**Status:** CLOSED-FIX on merge of the HEAD recovery change (2026-12-29); OPEN until then.
+**Severity:** P2 / CURRENT-RUNTIME availability.
+
+**Fix.** A HEAD update that ends in an error is settled before the caller answers
+(`SettleLibraryHeadUpdate`, `internal/api/v2/head_recovery.go`), for v2 and for Sync:
+
+- HEAD is read at `SERIAL`. If it is still the expected commit, the same update is sent again with the
+  same commit. That is idempotent, and nothing is declared unpublished while the first one can apply.
+- If HEAD moved, its parents decide. The commit is there: success. The chain reaches the expected
+  commit without it: an ordinary conflict, which is already retried.
+- Neither can be shown in five tries, with none started after 15 s: the old answer, with every
+  reference kept.
+
+A read timeout counts as unknown too. Before, a publication confirmed after an error also left
+`libraries_by_id` and the administrator lists on the previous HEAD.
+`TestLibraryHeadUpdateRecoversFromLostFrames` loses the request or the response on the wire for
+six ways of publishing. **Remains:** if two requests publish the same desktop commit at once and
+one of them loses its answer, both can add its size to the storage counters.
+
+**Before the fix (2026-10-16).** Pre-existing; reproduces on main before that diagnostic-only change.
 TestConcurrentTwoRegionV2UploadsNoLostCommits fails 2/3 in the three-API baseline
 with upload 500s. The [current ledger](./E1-THREE-API-RESIDUALS.md) captures native
 SERIAL CAS WriteTimeout during HEAD publication; a separate run also captures a

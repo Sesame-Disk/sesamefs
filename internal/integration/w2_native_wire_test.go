@@ -31,6 +31,7 @@ type w2WireProxy struct {
 	armed            bool
 	beforeServer     bool
 	hideConfirmation bool
+	single           bool   // lose only the first matching frame
 	dropQuery        string // E1-11: native loss of one SELECT family on this session only.
 	blackout         bool
 	dropped          int
@@ -154,6 +155,9 @@ func (p *w2WireProxy) lose() {
 	p.mu.Lock()
 	p.dropped++
 	p.blackout = p.hideConfirmation
+	if p.single {
+		p.armed = false
+	}
 	p.mu.Unlock()
 	p.once.Do(func() { close(p.reached) })
 }

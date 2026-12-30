@@ -200,7 +200,7 @@ func TestW2NativeHEADAmbiguity(t *testing.T) {
 						t.Fatalf("unexpected real HEAD error: %T %v", err, err)
 					}
 				}
-				if leg == "appliedReadable" && !strings.HasPrefix(funnel, "Sync") {
+				if leg == "appliedReadable" {
 					if head := borrowedFSReadHead(t, fx.database, fx.orgID, fx.repoID); head != expectedHead {
 						t.Fatalf("confirmed HEAD=%s differs from attempt repair %s", head, expectedHead)
 					}

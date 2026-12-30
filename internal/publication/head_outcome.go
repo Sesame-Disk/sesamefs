@@ -18,16 +18,12 @@ import "errors"
 //	  HEAD == target                    → HeadOutcomeApplied
 //	  ErrLibraryHeadConflict, divergent → HeadOutcomeKnownLoser
 //	  ErrLibraryHeadPublicationUnknown  → HeadOutcomeUnknown
-//	  ambiguous CAS + confirm shows a
-//	  different HEAD                    → today a plain wrapped failure with no
-//	                                      cleanup; strictly HeadOutcomeUnknown
-//	                                      (the commit may have applied and been
-//	                                      succeeded). Not unified here.
+//	  (a CAS that ended in an error is settled first by
+//	  SettleLibraryHeadUpdate, here and in Sync)
 //	Sync SyncHandler.updateLibraryHeadWithStats
 //	  nil / errSyncHeadPostCAS /
 //	  errSyncHeadRepairPending          → HeadOutcomeApplied (HEAD did apply)
-//	  errSyncHeadCASUncertain           → HeadOutcomeUnknown (any CAS error,
-//	                                      no confirmation read)
+//	  errSyncHeadCASUncertain           → HeadOutcomeUnknown
 //	  syncHeadConflictError, current
 //	  HEAD == target                    → HeadOutcomeApplied; another writer
 //	                                      published the same commit, while this
