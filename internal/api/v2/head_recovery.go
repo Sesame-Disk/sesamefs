@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log"
 	"time"
-
-	gocql "github.com/apache/cassandra-gocql-driver/v2"
 )
 
 const (
@@ -42,19 +40,11 @@ type LibraryHeadUpdate struct {
 	Publish      func() (applied bool, currentHead string, err error)
 }
 
-// isUnsettledLibraryHeadCASError also covers a read timeout or failure: a
-// conditional update reads the row between Paxos rounds, so an earlier round of
-// the same update may already have proposed the value. The other users of
-// isAmbiguousLibraryHeadUpdateError keep their classification.
-func isUnsettledLibraryHeadCASError(err error) bool {
-	var readTimeout *gocql.RequestErrReadTimeout
-	var readFailure *gocql.RequestErrReadFailure
-	return isAmbiguousLibraryHeadUpdateError(err) || errors.As(err, &readTimeout) || errors.As(err, &readFailure)
-}
-
 // SettleLibraryHeadUpdate finds out what became of a HEAD update that ended in
 // an error. It returns the HEAD it observed, and an error only when the outcome
-// stays unsettled.
+// stays unsettled. Callers bring every error here, not a list of ambiguous ones:
+// a dropped connection arrives as a bare io.EOF, and Cassandra answers
+// Unavailable when it could not commit a proposal that it had accepted.
 func (h *FSHelper) SettleLibraryHeadUpdate(update LibraryHeadUpdate, cause error) (LibraryHeadSettlement, string, error) {
 	started := time.Now()
 	settlement, currentHead, err := settleLibraryHeadUpdate(update,

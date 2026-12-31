@@ -48,6 +48,13 @@ expect_red() {
 	green "$label"
 }
 
+# Without this control a missing docker or image would look like a caught mutation.
+expect_green() {
+	docker run --rm --name sesamefs-pcd1a-mutation-test -v "$(pwd):/build" -w /build "$TEST_IMAGE" \
+		go test ./internal/db -count=1 -run '^TestLibraryContinuity|^TestValidateLibraryContinuityInput$|^TestContinuityWitnessValidity$' ||
+		fail "the tests do not pass without a mutation; is $TEST_IMAGE built?"
+}
+
 m_baseline_if() {
 	mutate 's/IF head_commit_id = \?/IF EXISTS/'
 	expect_red '^TestLibraryContinuityAuthorityCQLContracts$' "baseline witness loses HEAD fence"
@@ -64,7 +71,7 @@ m_atomic_if() {
 }
 
 m_atomic_serial() {
-	mutate 's/SerialConsistency\(LibraryHeadSerialConsistency\)(?![\s\S]*SerialConsistency\(LibraryHeadSerialConsistency\))/SerialConsistency(gocql.LocalSerial)/'
+	mutate 's/(func AdvanceLibraryCertifiedFrontier[\s\S]*?)SerialConsistency\(LibraryHeadSerialConsistency\)/$1SerialConsistency(gocql.LocalSerial)/'
 	expect_red '^TestLibraryContinuityAuthorityCQLContracts$' "atomic advance loses global SERIAL"
 }
 
@@ -133,6 +140,8 @@ if [ "${1:-}" = "--list" ]; then
 	printf '%s\n' "${ALL_MUTATIONS[@]}"
 	exit 0
 fi
+
+expect_green
 
 if [ -n "${1:-}" ]; then
 	for mutation in "${ALL_MUTATIONS[@]}"; do

@@ -31,7 +31,9 @@ type w2WireProxy struct {
 	armed            bool
 	beforeServer     bool
 	hideConfirmation bool
-	single           bool   // lose only the first matching frame
+	single           bool // lose only the first matching frame
+	cut              bool // close the connection instead of staying silent
+	reads            []w2WireRead
 	dropQuery        string // E1-11: native loss of one SELECT family on this session only.
 	blackout         bool
 	dropped          int
@@ -41,6 +43,12 @@ type w2WireProxy struct {
 	hold             string
 	release          chan struct{}
 	resumeOnce       sync.Once
+}
+
+// w2WireRead is a prepared SELECT as it crossed the wire after the lost frame.
+type w2WireRead struct {
+	stmt        string
+	consistency gocql.Consistency
 }
 
 type w2CQLFrame struct {
@@ -212,6 +220,15 @@ func (p *w2WireProxy) serve(client net.Conn) {
 			before := p.beforeServer
 			hold := p.hold != "" && !req.prepare && strings.Contains(strings.ToLower(req.stmt), p.hold)
 			p.mu.Unlock()
+			if f.header[4] == 10 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.stmt)), "select") {
+				if at := 2 + len(w2ShortBytes(f.body)); len(f.body) >= at+2 {
+					p.mu.Lock()
+					if p.dropped > 0 {
+						p.reads = append(p.reads, w2WireRead{req.stmt, gocql.Consistency(binary.BigEndian.Uint16(f.body[at:]))})
+					}
+					p.mu.Unlock()
+				}
+			}
 			if hold {
 				p.once.Do(func() { close(p.reached) })
 				<-p.release
@@ -221,6 +238,9 @@ func (p *w2WireProxy) serve(client net.Conn) {
 			}
 			if target && before {
 				p.lose()
+				if p.cut {
+					return
+				}
 				continue
 			}
 			req.lose = target
@@ -246,6 +266,9 @@ func (p *w2WireProxy) serve(client net.Conn) {
 		mu.Unlock()
 		if req.lose {
 			p.lose()
+			if p.cut {
+				break
+			}
 			continue
 		}
 		if err := f.write(client); err != nil {

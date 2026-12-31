@@ -91,6 +91,38 @@ func ReadAdminLibraryProjectionRow(session *gocql.Session, orgID, libraryID stri
 	return row, nil
 }
 
+// ReadSettledLibraryHeadRow reads HEAD and the projection columns in one SERIAL
+// read. A HEAD update settled after an error proves nothing about this region's
+// replica, which may still hold an older row.
+func ReadSettledLibraryHeadRow(session *gocql.Session, orgID, libraryID string) (string, AdminLibraryProjectionRow, error) {
+	var headCommitID string
+	row := AdminLibraryProjectionRow{OrgID: orgID, LibraryID: libraryID}
+	var deletedAt time.Time
+	if err := session.Query(`
+		SELECT head_commit_id, owner_id, name, encrypted, storage_class, size_bytes, file_count, created_at, updated_at, deleted_at
+		FROM libraries
+		WHERE org_id = ? AND library_id = ?
+	`, orgID, libraryID).Consistency(gocql.Serial).Scan(
+		&headCommitID,
+		&row.OwnerID,
+		&row.Name,
+		&row.Encrypted,
+		&row.StorageClass,
+		&row.SizeBytes,
+		&row.FileCount,
+		&row.CreatedAt,
+		&row.UpdatedAt,
+		&deletedAt,
+	); err != nil {
+		return "", AdminLibraryProjectionRow{}, err
+	}
+	if !deletedAt.IsZero() {
+		row.DeletedAt = &deletedAt
+	}
+	row.OwnerEmail, row.OwnerName = ResolveAdminLibraryOwnerFields(session, orgID, row.OwnerID)
+	return headCommitID, row, nil
+}
+
 func AddDeleteAdminLibraryReadModelQuery(batch *gocql.Batch, row AdminLibraryProjectionRow) {
 	bucketDay := AdminLibraryBucketDay(row.CreatedAt)
 	batch.Query(`

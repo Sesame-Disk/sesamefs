@@ -786,12 +786,10 @@ func (h *FSHelper) UpdateLibraryHead(orgID, repoID, commitID, expectedHead strin
 		currentHead, _ := casState["head_commit_id"].(string)
 		return applied, currentHead, err
 	}
+	syncDerivedState := h.syncLibraryHeadDerivedState
 	applied, currentHead, err := publish()
 	if err != nil {
 		wrapped := fmt.Errorf("conditional library head update failed: %w", err)
-		if !isUnsettledLibraryHeadCASError(err) {
-			return wrapped
-		}
 		settlement, observedHead, settleErr := h.SettleLibraryHeadUpdate(LibraryHeadUpdate{
 			OrgID: orgID, RepoID: repoID, CommitID: commitID, ExpectedHead: expectedHead, Publish: publish,
 		}, err)
@@ -799,11 +797,12 @@ func (h *FSHelper) UpdateLibraryHead(orgID, repoID, commitID, expectedHead strin
 			return errors.Join(ErrLibraryHeadPublicationUnknown, wrapped, settleErr)
 		}
 		applied, currentHead = settlement == LibraryHeadPublished, observedHead
+		syncDerivedState = h.syncSettledLibraryHeadDerivedState
 	}
 	if !applied {
 		return fmt.Errorf("%w: expected %s but found %s", ErrLibraryHeadConflict, expectedHead, currentHead)
 	}
-	if err := h.syncLibraryHeadDerivedState(orgID, repoID); err != nil {
+	if err := syncDerivedState(orgID, repoID); err != nil {
 		// The canonical HEAD is already published at this point. Returning an
 		// error would make callers treat the mutation as failed and can trigger
 		// unsafe rollback of block refs that are now reachable from HEAD.
@@ -912,7 +911,18 @@ func (h *FSHelper) syncLibraryHeadDerivedState(orgID, repoID string) error {
 	if err != nil {
 		return fmt.Errorf("failed to read library projection row: %w", err)
 	}
+	return h.writeLibraryHeadDerivedState(repoID, headCommitID, projectionRow)
+}
 
+func (h *FSHelper) syncSettledLibraryHeadDerivedState(orgID, repoID string) error {
+	headCommitID, projectionRow, err := db.ReadSettledLibraryHeadRow(h.db.Session(), orgID, repoID)
+	if err != nil {
+		return fmt.Errorf("failed to read settled library head: %w", err)
+	}
+	return h.writeLibraryHeadDerivedState(repoID, headCommitID, projectionRow)
+}
+
+func (h *FSHelper) writeLibraryHeadDerivedState(repoID, headCommitID string, projectionRow db.AdminLibraryProjectionRow) error {
 	batch := h.db.Session().Batch(gocql.LoggedBatch)
 	batch.Query(`
 		UPDATE libraries_by_id SET head_commit_id = ?

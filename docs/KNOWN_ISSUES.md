@@ -13747,11 +13747,25 @@ Next step: design and verify an outcome-aware lease-acquisition recovery or retr
 - Neither can be shown in five tries, with none started after 15 s: the old answer, with every
   reference kept.
 
-A read timeout counts as unknown too. Before, a publication confirmed after an error also left
-`libraries_by_id` and the administrator lists on the previous HEAD.
-`TestLibraryHeadUpdateRecoversFromLostFrames` loses the request or the response on the wire for
-six ways of publishing. **Remains:** if two requests publish the same desktop commit at once and
-one of them loses its answer, both can add its size to the storage counters.
+Every error is settled, not a list of ambiguous ones. A dropped connection reaches the server as a
+bare `EOF`, and Cassandra 5.0.9 answered `Unavailable` to five updates that it had applied.
+`TestLibraryHeadUpdateRecoversFromLostFrames` loses the request, the response or the connection for
+six ways of publishing.
+
+Before, a publication confirmed after an error also left `libraries_by_id` and the administrator
+lists on the previous HEAD. They are now copied from a `SERIAL` read, because this region's replica
+may be behind the HEAD that was settled.
+
+Two requests can publish the same desktop commit. The storage is counted by the one whose
+`updated_at` is in the row (`TestSyncHeadRecoveryCountsStorageOnce`). **Remains:**
+
+- If HEAD has moved on, or something else changed `updated_at` in between (a rename), the row no
+  longer tells who won, so nothing is added to the owner,
+  organization and platform totals. They are queued for reconciliation, like after every settled
+  desktop publication. The GC scanner processes that queue: with GC off they stay without that
+  commit, as before the fix. The library total is always set from its row.
+- Two requests for the same commit that start in the same millisecond cannot be told apart. If one
+  of them also loses its answer, those three totals can count it twice until that reconciliation.
 
 **Before the fix (2026-10-16).** Pre-existing; reproduces on main before that diagnostic-only change.
 TestConcurrentTwoRegionV2UploadsNoLostCommits fails 2/3 in the three-API baseline

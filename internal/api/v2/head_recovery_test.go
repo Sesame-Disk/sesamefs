@@ -113,14 +113,3 @@ func TestSettleLibraryHeadUpdateStopsWithItsBudget(t *testing.T) {
 		t.Fatalf("settlement=%v reads=%d err=%v, want one read and an unsettled outcome", got, reads, err)
 	}
 }
-
-func TestReadTimeoutLeavesAHeadUpdateUnsettled(t *testing.T) {
-	for _, err := range []error{&gocql.RequestErrReadTimeout{}, &gocql.RequestErrReadFailure{}, gocql.ErrTimeoutNoResponse} {
-		if !isUnsettledLibraryHeadCASError(err) {
-			t.Errorf("%T must be settled, not reported as a definite failure", err)
-		}
-	}
-	if isUnsettledLibraryHeadCASError(errors.New("invalid query")) {
-		t.Error("a rejected statement is a definite failure")
-	}
-}
