@@ -19,11 +19,12 @@ import "errors"
 //	  ErrLibraryHeadConflict, divergent → HeadOutcomeKnownLoser
 //	  ErrLibraryHeadPublicationUnknown  → HeadOutcomeUnknown
 //	  (a CAS that ended in an error is settled first by
-//	  SettleLibraryHeadUpdate, here and in Sync)
+//	  SettleLibraryHeadUpdate; Sync does not use it yet)
 //	Sync SyncHandler.updateLibraryHeadWithStats
 //	  nil / errSyncHeadPostCAS /
 //	  errSyncHeadRepairPending          → HeadOutcomeApplied (HEAD did apply)
-//	  errSyncHeadCASUncertain           → HeadOutcomeUnknown
+//	  errSyncHeadCASUncertain           → HeadOutcomeUnknown (any CAS error,
+//	                                      no confirmation read)
 //	  syncHeadConflictError, current
 //	  HEAD == target                    → HeadOutcomeApplied; another writer
 //	                                      published the same commit, while this

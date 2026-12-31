@@ -169,7 +169,7 @@ cluster and run in alternating order. They exist only in the rehearsal
 ### Recommended order
 
 1. **HEAD recovery**, read timeouts included, for v2 and Sync. It corrects a wrong answer today
-   and the other steps depend on it. **Implemented 2026-12-29**, see
+   and the other steps depend on it. **Implemented for v2 on 2026-12-29**; Sync is separate, see
    [the issue](./KNOWN_ISSUES.md#issue-v2-upload-head-cas-timeout-500-01). It differs from the
    prototype: while HEAD is unchanged it repeats the same update instead of declaring it unpublished.
    Measured alone against `main`, three alternating runs each, 80 ms RTT, one library from three

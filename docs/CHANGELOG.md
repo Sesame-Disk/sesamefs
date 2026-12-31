@@ -13,9 +13,9 @@ Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mecha
 When the update that publishes a change timed out, the server could answer an error although the
 change was published, or was about to be, and a retry made a second copy. It now finds out first:
 it repeats the same update while HEAD is unchanged, and looks for the commit in the history once
-HEAD has moved. It applies to every v2 change and to desktop sync, whatever the error, including a
-dropped connection to Cassandra. An error remains only when the outcome
-cannot be established. Closes `ISSUE-V2-UPLOAD-HEAD-CAS-TIMEOUT-500-01`. It does not yet fix uploads
+HEAD has moved. It applies to every v2 and SeafHTTP change, whatever the error, including a dropped
+connection to Cassandra. An error remains only when the outcome cannot be established. Desktop sync
+is unchanged: it still answers `503` and the client retries. Closes `ISSUE-V2-UPLOAD-HEAD-CAS-TIMEOUT-500-01`. It does not yet fix uploads
 from several regions into one library: the upload lease still stops those.
 
 ## 2026-12-28 — One partition per library (PR #356)

@@ -13738,7 +13738,7 @@ Next step: design and verify an outcome-aware lease-acquisition recovery or retr
 **Severity:** P2 / CURRENT-RUNTIME availability.
 
 **Fix.** A HEAD update that ends in an error is settled before the caller answers
-(`SettleLibraryHeadUpdate`, `internal/api/v2/head_recovery.go`), for v2 and for Sync:
+(`SettleLibraryHeadUpdate`, `internal/api/v2/head_recovery.go`), for every v2 and SeafHTTP change:
 
 - HEAD is read at `SERIAL`. If it is still the expected commit, the same update is sent again with the
   same commit. That is idempotent, and nothing is declared unpublished while the first one can apply.
@@ -13750,22 +13750,15 @@ Next step: design and verify an outcome-aware lease-acquisition recovery or retr
 Every error is settled, not a list of ambiguous ones. A dropped connection reaches the server as a
 bare `EOF`, and Cassandra 5.0.9 answered `Unavailable` to five updates that it had applied.
 `TestLibraryHeadUpdateRecoversFromLostFrames` loses the request, the response or the connection for
-six ways of publishing.
+four ways of publishing.
 
 Before, a publication confirmed after an error also left `libraries_by_id` and the administrator
 lists on the previous HEAD. They are now copied from a `SERIAL` read, because this region's replica
 may be behind the HEAD that was settled.
 
-Two requests can publish the same desktop commit. The storage is counted by the one whose
-`updated_at` is in the row (`TestSyncHeadRecoveryCountsStorageOnce`). **Remains:**
-
-- If HEAD has moved on, or something else changed `updated_at` in between (a rename), the row no
-  longer tells who won, so nothing is added to the owner,
-  organization and platform totals. They are queued for reconciliation, like after every settled
-  desktop publication. The GC scanner processes that queue: with GC off they stay without that
-  commit, as before the fix. The library total is always set from its row.
-- Two requests for the same commit that start in the same millisecond cannot be told apart. If one
-  of them also loses its answer, those three totals can count it twice until that reconciliation.
+**Sync is not included.** Every HEAD error there still answers `503` and keeps the references, as
+before. Settling it also has to count the storage exactly once, and today's counters cannot do that:
+see the two issues below.
 
 **Before the fix (2026-10-16).** Pre-existing; reproduces on main before that diagnostic-only change.
 TestConcurrentTwoRegionV2UploadsNoLostCommits fails 2/3 in the three-API baseline
@@ -13783,6 +13776,51 @@ check and answers `500`. Treat it as unknown until evidence shows otherwise. A
 [prototype](./PAXOS-GRANULARITY-CHARACTERIZATION.md#what-each-fix-adds) that checks HEAD and its ancestors,
 and retries only a change that was never published, removed these failures without
 duplicates. Affects every caller of `UpdateLibraryHead`, not only uploads. Sync was not measured.
+
+## ISSUE-SYNC-RETRY-REAPPLIES-PUBLISHED-COMMIT-01
+
+**Status:** OPEN (2026-12-31), found by reading the code; not reproduced. **Severity:** P1 / current
+runtime, provisional until reproduced; pre-existing. **Affected:** `handleSyncHeadPromotion` and
+`tryAutoMergeSyncHeadPromotion` in `internal/api/sync.go`.
+
+A desktop client publishes a commit and does not get the answer. If the commit is still HEAD, its
+retry is recognized. If HEAD has moved on, the server does not check whether the commit is already
+in the history, and merges it again over the newer tree:
+
+- The client added `a.pdf` and someone renamed it: `a.pdf` comes back beside the new name.
+- The client added `a.pdf` and someone deleted it: the deleted file comes back.
+- The client changed an existing file and someone renamed or deleted it: the merge conflicts and the
+  answer is `503` on every retry, as in `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`.
+
+No Cassandra error is needed: losing the HTTP answer of a successful publication is enough. The real
+client does retry the same commit after a `503` (observed in `ISSUE-SYNC-CONFLICT-CLIENT-STUCK-01`);
+whether it does after losing the answer, with a newer HEAD on the server, is not verified.
+
+**Next step.** Reproduce the three cases with `seafile-cli`. Looking for the commit among the parents
+of HEAD is not enough for a fix: an auto-merge commit records only the previous HEAD as its parent,
+not the client's commit, so that link must be stored too.
+
+## ISSUE-SYNC-STORAGE-TOTALS-DRIFT-01
+
+**Status:** OPEN (2026-12-31), found by reading the code; not reproduced. **Severity:** P2 / current
+runtime, quota accuracy; pre-existing. **Affected:** `internal/api/sync.go`,
+`internal/traffic/storage.go`, `ReconcilePendingStorageCounters` in `internal/gc/store_cassandra.go`.
+
+- **A published desktop commit can be missing from the totals.** When its HEAD update ends in an
+  error, the server does not add its storage. A retry that finds the commit as HEAD repairs the
+  library total and queues the owner, organization and platform ones; after HEAD has moved on, it does
+  neither. Only the GC scanner processes that queue, so with `GC_ENABLED=false` those totals stay
+  short. Quotas read the owner and organization totals.
+- **The repair can count twice.** `ReconcileStorageScope` reads the counter and adds the difference to
+  the library row. If another commit has published but not yet added its storage, both add it. The
+  library total reaches the quotas when the library is deleted or restored.
+- **A request can be lost.** `ReconcilePendingStorageCounters` deletes the queue row by scope, without
+  checking whether a newer request replaced it while it was working.
+
+**Next step.** A design of its own. Cassandra counters are not idempotent, and one record per commit
+does not make them exact: a crash between the record and the counter loses or repeats the change.
+Moving the reconciliation out of GC as it is would keep the last two problems and needs one runner at
+a time. Measure first computing the quotas from `libraries.size_bytes`, which is written with HEAD.
 
 ## ISSUE-EMPTY-FOLDER-IDENTITY-CLAIM-CONTENTION-01
 

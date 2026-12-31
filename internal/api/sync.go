@@ -3793,14 +3793,7 @@ func (h *SyncHandler) updateFullPaths(libraryID, rootFSID string) {
 // from a fresh caller after the ErrHeadConflict the retry would now hit; the
 // projection sync is fail-hard so the integration contract that "after 200,
 // libraries_by_id and the admin projection are visible" is preserved.
-//
-// A CAS that ends in an error is settled before it is reported
-// (v2.SettleLibraryHeadUpdate); errSyncHeadCASUncertain means that failed.
-//
-// Several requests can publish the same desktop commit, and only the one that
-// won may count its storage. commitIsOwn says that no other request can publish
-// commitID, as with an auto-merge.
-func (h *SyncHandler) updateLibraryHeadWithStats(orgID, repoID, commitID, userID, expectedHead string, commitIsOwn bool) error {
+func (h *SyncHandler) updateLibraryHeadWithStats(orgID, repoID, commitID, userID, expectedHead string) error {
 	now := time.Now().Truncate(time.Millisecond)
 	previousCommitID := expectedHead
 	previousSize, previousFileCount := h.commitTreeStats(repoID, previousCommitID)
@@ -3808,33 +3801,19 @@ func (h *SyncHandler) updateLibraryHeadWithStats(orgID, repoID, commitID, userID
 	if err != nil {
 		return err
 	}
-	publish := func() (bool, string, error) {
-		casState := map[string]interface{}{}
-		applied, err := h.db.Session().Query(`
-			UPDATE libraries SET head_commit_id = ?, updated_at = ?, size_bytes = ?, file_count = ?
-			WHERE org_id = ? AND library_id = ?
-			IF head_commit_id = ?
-		`, commitID, now, totalSize, fileCount, orgID, repoID, expectedHead).
-			SerialConsistency(db.LibraryHeadSerialConsistency).
-			MapScanCAS(casState)
-		currentHead, _ := casState["head_commit_id"].(string)
-		commitIsOwn = commitIsOwn || (applied && err == nil)
-		return applied, currentHead, err
-	}
-	applied, currentHead, err := publish()
+	casState := map[string]interface{}{}
+	applied, err := h.db.Session().Query(`
+		UPDATE libraries SET head_commit_id = ?, updated_at = ?, size_bytes = ?, file_count = ?
+		WHERE org_id = ? AND library_id = ?
+		IF head_commit_id = ?
+	`, commitID, now, totalSize, fileCount, orgID, repoID, expectedHead).
+		SerialConsistency(db.LibraryHeadSerialConsistency).
+		MapScanCAS(casState)
 	if err != nil {
-		settlement, observedHead, settleErr := v2.NewFSHelper(h.db).SettleLibraryHeadUpdate(v2.LibraryHeadUpdate{
-			OrgID: orgID, RepoID: repoID, CommitID: commitID, ExpectedHead: expectedHead, Publish: publish,
-		}, err)
-		if settlement == v2.LibraryHeadUnsettled {
-			return fmt.Errorf("%w: conditional head update failed: %w", errSyncHeadCASUncertain, errors.Join(err, settleErr))
-		}
-		if settlement == v2.LibraryHeadPublished {
-			return h.finishSettledSyncHead(orgID, repoID, commitID, userID, expectedHead, now, commitIsOwn, totalSize-previousSize, fileCount-previousFileCount)
-		}
-		applied, currentHead = false, observedHead
+		return fmt.Errorf("%w: conditional head update failed: %w", errSyncHeadCASUncertain, err)
 	}
 	if !applied {
+		currentHead, _ := casState["head_commit_id"].(string)
 		return &syncHeadConflictError{expectedHead: expectedHead, currentHead: currentHead}
 	}
 
@@ -3843,48 +3822,6 @@ func (h *SyncHandler) updateLibraryHeadWithStats(orgID, repoID, commitID, userID
 	}
 
 	log.Printf("[updateLibraryStats] Updated library %s: size=%d bytes, files=%d", repoID, totalSize, fileCount)
-	return nil
-}
-
-// finishSettledSyncHead does the work that follows a publication whose HEAD
-// update ended in an error. The update also wrote publishedAt, so while the
-// commit is HEAD the row tells whether this request won. If another one did, it
-// counts the storage, and this one answers like any other request that finds its
-// commit published.
-//
-// Once HEAD has moved on nothing tells who won, and the storage is not added a
-// second time. An idempotent retry may already have repaired any total, so the
-// library's is set from its row, and the ones of the owner, the organization and
-// the platform are always queued for reconciliation.
-func (h *SyncHandler) finishSettledSyncHead(orgID, repoID, commitID, userID, expectedHead string, publishedAt time.Time, commitIsOwn bool, deltaBytes, deltaFiles int64) error {
-	headCommitID, row, err := db.ReadSettledLibraryHeadRow(h.db.Session(), orgID, repoID)
-	if err != nil {
-		return fmt.Errorf("%w: read the settled head of %s: %w", errSyncHeadCASUncertain, repoID, err)
-	}
-	state := syncLibraryDerivedState{HeadCommitID: headCommitID, ProjectionRow: row}
-	if headCommitID == commitID && !commitIsOwn {
-		if !row.UpdatedAt.Equal(publishedAt) {
-			return &syncHeadConflictError{expectedHead: expectedHead, currentHead: commitID}
-		}
-		commitIsOwn = true
-	}
-
-	var countErr error
-	if commitIsOwn {
-		countErr = traffic.AdjustStorageCountersByDeltaSync(h.db, orgID, userID, "", deltaBytes, deltaFiles)
-	}
-	if err := h.queueAggregateStorageReconciliation(orgID, row.OwnerID); err != nil {
-		return fmt.Errorf("%w: %w", errSyncHeadPostCAS, errors.Join(countErr, err))
-	}
-	if err := h.reconcilePublishedSyncLibraryStorage(orgID, repoID, state); err != nil {
-		return fmt.Errorf("%w: %w", errSyncHeadPostCAS, errors.Join(countErr, err))
-	}
-	if err := h.writeSyncLibraryDerivedState(repoID, state); err != nil {
-		return fmt.Errorf("%w: sync derived state for %s: %w", errSyncHeadPostCAS, repoID, errors.Join(countErr, err))
-	}
-	if countErr != nil {
-		return fmt.Errorf("%w: sync storage counters for %s: %w", errSyncHeadRepairPending, repoID, countErr)
-	}
 	return nil
 }
 
@@ -5388,7 +5325,7 @@ func (h *SyncHandler) tryAutoMergeSyncHeadPromotion(c *gin.Context, orgID, userI
 	repairQueued = true
 
 	v2.W2PublicationAfterAuthorityBarrier(repoID)
-	if err := h.updateLibraryHeadWithStats(orgID, repoID, mergedCommitID, userID, currentHead, true); err != nil {
+	if err := h.updateLibraryHeadWithStats(orgID, repoID, mergedCommitID, userID, currentHead); err != nil {
 		if errors.Is(err, errSyncHeadRepairPending) || errors.Is(err, errSyncHeadPostCAS) {
 			cleanupStaged = false
 			if barrierErr := syncAfterHeadCASBeforeBlockFinalizeFn(c, repoID, mergedCommitID); barrierErr != nil {
@@ -5572,7 +5509,7 @@ func (h *SyncHandler) handleSyncHeadPromotion(c *gin.Context, orgID, userID, rep
 		}
 
 		v2.W2PublicationAfterAuthorityBarrier(repoID)
-		if err := h.updateLibraryHeadWithStats(orgID, repoID, targetHead, userID, currentHead, false); err != nil {
+		if err := h.updateLibraryHeadWithStats(orgID, repoID, targetHead, userID, currentHead); err != nil {
 			if !errors.Is(err, ErrHeadConflict) {
 				if errors.Is(err, errSyncHeadRepairPending) || errors.Is(err, errSyncHeadPostCAS) {
 					cleanupStaged = false
