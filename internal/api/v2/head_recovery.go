@@ -11,7 +11,8 @@ import (
 const (
 	libraryHeadRecoveryAttempts = 5
 	// No new attempt starts after this. An attempt already running can add the
-	// time of its own queries.
+	// time of its own queries, and a last read of HEAD can follow it. The
+	// Cassandra timeout may be longer than this, as it is in config.prod.yaml.
 	libraryHeadRecoveryBudget      = 15 * time.Second
 	libraryHeadRecoveryWalkTimeout = 10 * time.Second
 )
@@ -82,7 +83,9 @@ func (h *FSHelper) SettleLibraryHeadUpdate(update LibraryHeadUpdate, cause error
 // settleLibraryHeadUpdate reads HEAD at SERIAL. While it is still the expected
 // commit, the failed update may yet apply, so nothing proves that it did not:
 // the same update is sent again, which is idempotent. Once HEAD has moved, that
-// update cannot apply any more and the parents of HEAD decide.
+// update cannot apply any more and the parents of HEAD decide. An update sent
+// here that ends in an error is always followed by a read of HEAD, even when no
+// attempt is left: it may have published the commit.
 func settleLibraryHeadUpdate(
 	update LibraryHeadUpdate,
 	readHead func() (string, error),
@@ -91,10 +94,34 @@ func settleLibraryHeadUpdate(
 ) (LibraryHeadSettlement, string, error) {
 	var currentHead string
 	var lastErr error
+	settleMovedHead := func(head string) (LibraryHeadSettlement, error) {
+		if head == update.CommitID {
+			return LibraryHeadPublished, nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), libraryHeadRecoveryWalkTimeout)
+		defer cancel()
+		walk, err := walkPublishedCommitReachabilityWitnessed(ctx, update.CommitID, head, nil,
+			publishedCommitSupersededWitness{TargetParentCommitID: update.ExpectedHead, AnchorHeadCommitID: head},
+			publishedCommitReachabilityMaxNodes, parentLookup)
+		switch walk.Outcome {
+		case publishedBlockReferenceRepairCommitReachable:
+			return LibraryHeadPublished, nil
+		case publishedBlockReferenceRepairCommitSuperseded:
+			return LibraryHeadLost, nil
+		}
+		// A commit row can reach this region after HEAD does.
+		if err == nil {
+			err = errors.New("neither the commit nor its parent is an ancestor of HEAD")
+		}
+		return LibraryHeadUnsettled, err
+	}
+
+	repeatUnanswered := false
 	for attempt := 1; attempt <= libraryHeadRecoveryAttempts; attempt++ {
 		if attempt > 1 && !wait(attempt-1) {
 			break
 		}
+		repeatUnanswered = false
 		head, err := readHead()
 		if err != nil {
 			lastErr = fmt.Errorf("confirmation read failed: %w", err)
@@ -103,6 +130,7 @@ func settleLibraryHeadUpdate(
 		if head == update.ExpectedHead && head != update.CommitID {
 			applied, observed, err := update.Publish()
 			if err != nil {
+				repeatUnanswered = true
 				currentHead = head
 				lastErr = fmt.Errorf("repeated conditional update failed: %w", err)
 				continue
@@ -113,30 +141,29 @@ func settleLibraryHeadUpdate(
 			head = observed
 		}
 		currentHead = head
-		if head == update.CommitID {
-			return LibraryHeadPublished, head, nil
-		}
-		if head == "" || head == update.ExpectedHead {
+		if head == "" || (head == update.ExpectedHead && head != update.CommitID) {
 			lastErr = fmt.Errorf("no usable HEAD observed (%q)", head)
 			continue
 		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), libraryHeadRecoveryWalkTimeout)
-		walk, err := walkPublishedCommitReachabilityWitnessed(ctx, update.CommitID, head, nil,
-			publishedCommitSupersededWitness{TargetParentCommitID: update.ExpectedHead, AnchorHeadCommitID: head},
-			publishedCommitReachabilityMaxNodes, parentLookup)
-		cancel()
-		switch walk.Outcome {
-		case publishedBlockReferenceRepairCommitReachable:
-			return LibraryHeadPublished, head, nil
-		case publishedBlockReferenceRepairCommitSuperseded:
-			return LibraryHeadLost, head, nil
-		}
-		// A commit row can reach this region after HEAD does.
-		if err == nil {
-			err = errors.New("neither the commit nor its parent is an ancestor of HEAD")
+		settlement, err := settleMovedHead(head)
+		if settlement != LibraryHeadUnsettled {
+			return settlement, head, nil
 		}
 		lastErr = err
+	}
+
+	if repeatUnanswered {
+		head, err := readHead()
+		if err != nil {
+			return LibraryHeadUnsettled, currentHead, errors.Join(lastErr, fmt.Errorf("last confirmation read failed: %w", err))
+		}
+		if head != "" && head != update.ExpectedHead {
+			settlement, err := settleMovedHead(head)
+			if settlement != LibraryHeadUnsettled {
+				return settlement, head, nil
+			}
+			return LibraryHeadUnsettled, head, errors.Join(lastErr, err)
+		}
 	}
 	return LibraryHeadUnsettled, currentHead, lastErr
 }

@@ -43,7 +43,7 @@ func (r *headRecoveryRow) publish(commit, expected string) func() (bool, string,
 	}
 }
 
-func (r *headRecoveryRow) settle() (LibraryHeadSettlement, string, error) {
+func (r *headRecoveryRow) settle(wait func(int) bool) (LibraryHeadSettlement, string, error) {
 	update := LibraryHeadUpdate{RepoID: "repo", CommitID: "mine", ExpectedHead: "base", Publish: r.publish("mine", "base")}
 	return settleLibraryHeadUpdate(update,
 		func() (string, error) {
@@ -61,7 +61,7 @@ func (r *headRecoveryRow) settle() (LibraryHeadSettlement, string, error) {
 			}
 			return parent, nil
 		},
-		func(int) bool { return true })
+		wait)
 }
 
 func TestSettleLibraryHeadUpdate(t *testing.T) {
@@ -94,9 +94,39 @@ func TestSettleLibraryHeadUpdate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			row := tt.row
 			row.parents = parents
-			got, head, err := row.settle()
+			got, head, err := row.settle(func(int) bool { return true })
 			if got != tt.want || head != tt.head || row.updates != tt.updates {
 				t.Fatalf("settlement=%v head=%q updates=%d err=%v, want %v %q %d", got, head, row.updates, err, tt.want, tt.head, tt.updates)
+			}
+			if (err != nil) != (tt.want == LibraryHeadUnsettled) {
+				t.Fatalf("err=%v for settlement %v", err, got)
+			}
+		})
+	}
+}
+
+// A repeated update that ends in an error may have published the commit. When no
+// attempt is left, HEAD is read once more, and nothing is sent again.
+func TestSettleLibraryHeadUpdateReadsHeadAfterItsLastUpdate(t *testing.T) {
+	timeout := error(&gocql.RequestErrWriteTimeout{WriteType: "CAS"})
+	for _, tt := range []struct {
+		name string
+		row  headRecoveryRow
+		want LibraryHeadSettlement
+		head string
+	}{
+		{"it was published", headRecoveryRow{head: "base", applies: true}, LibraryHeadPublished, "mine"},
+		{"another commit won", headRecoveryRow{head: "base", late: "other"}, LibraryHeadLost, "other"},
+		{"HEAD has not moved", headRecoveryRow{head: "base"}, LibraryHeadUnsettled, "base"},
+		{"HEAD commit not replicated here", headRecoveryRow{head: "base", late: "remote"}, LibraryHeadUnsettled, "remote"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			row := tt.row
+			row.parents = map[string]string{"base": "", "mine": "base", "other": "base"}
+			row.casErr = []error{timeout}
+			got, head, err := row.settle(func(int) bool { return false })
+			if got != tt.want || head != tt.head || row.updates != 1 {
+				t.Fatalf("settlement=%v head=%q updates=%d err=%v, want %v %q 1", got, head, row.updates, err, tt.want, tt.head)
 			}
 			if (err != nil) != (tt.want == LibraryHeadUnsettled) {
 				t.Fatalf("err=%v for settlement %v", err, got)

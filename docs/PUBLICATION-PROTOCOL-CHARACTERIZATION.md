@@ -793,7 +793,8 @@ operations to production. R3 budgets remain the hot-path baseline.
 
 1. Any LWT error is settled by `SettleLibraryHeadUpdate` (since 2026-12-29):
    HEAD is read at `SERIAL`, and the same LWT is sent again while HEAD is still
-   the expected commit.
+   the expected commit. A repeated LWT that ends in an error is always followed
+   by another `SERIAL` read, even when no attempt is left.
 2. The result decides:
    - HEAD is `commitID` or descends from it → **APPLIED** (`return nil`).
    - HEAD descends from the expected commit without `commitID` →

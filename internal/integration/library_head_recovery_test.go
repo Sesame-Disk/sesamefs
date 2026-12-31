@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	v2pkg "github.com/Sesame-Disk/sesamefs/internal/api/v2"
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
@@ -25,9 +26,10 @@ func (o *headErrorHook) ObserveQuery(_ context.Context, q gocql.ObservedQuery) {
 	}
 }
 
-// Every v2 and SeafHTTP way of publishing a file loses the request or the response of its HEAD
-// update on the wire. The caller must get the true answer, the change must be
-// published exactly once, and no change of anyone else may be lost.
+// Four v2 ways of publishing a file lose the request or the response of their
+// HEAD update on the wire. The caller must get the true answer, the change must
+// be published exactly once, and no change of anyone else may be lost. SeafHTTP
+// publishes through the same UpdateLibraryHead, but its handlers are not run here.
 func TestLibraryHeadUpdateRecoversFromLostFrames(t *testing.T) {
 	requireCassandra(t)
 	for _, funnel := range w2ClosureFunnels {
@@ -127,6 +129,45 @@ func TestLibraryHeadUpdateRecoversFromLostFrames(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Production waits longer for Cassandra (25 s) than the recovery budget (15 s), so
+// one repeated update without an answer uses the budget up. The first request is
+// lost and the repeated one applies, but its response is lost: the change is
+// published, and the caller must be told so.
+func TestLibraryHeadUpdateReadsOnceMoreWhenTheRepeatUsesUpTheBudget(t *testing.T) {
+	requireCassandra(t)
+	fx, data := w2ClosureFixture(t, "UploadFile")
+	proxy := newW2WireProxy(t)
+	proxy.single = true
+	hook := &headErrorHook{run: func() { proxy.arm(false, false) }}
+	writer := w2EvidenceSessionWithTimeout(t, proxy.listener.Addr().String(), hook, 16*time.Second)
+	var once sync.Once
+	t.Cleanup(v2pkg.SetW2PublicationAfterAuthorityForTest(fx.repoID, func() {
+		once.Do(func() { proxy.arm(true, false) })
+	}))
+
+	rec := w2InvokeWriter(t, fx, data, writer)
+	proxy.mu.Lock()
+	dropped := proxy.dropped
+	proxy.mu.Unlock()
+	if dropped != 2 {
+		t.Fatalf("%d HEAD frames lost, want the first request and the second response", dropped)
+	}
+	head := borrowedFSReadHead(t, fx.database, fx.orgID, fx.repoID)
+	var parent string
+	if err := fx.database.Session().Query(`SELECT parent_id FROM commits WHERE library_id = ? AND commit_id = ?`, fx.repoID, head).Scan(&parent); err != nil {
+		t.Fatal(err)
+	}
+	if parent != fx.headBefore {
+		t.Fatalf("HEAD %s has parent %s, want exactly one new commit after %s", head, parent, fx.headBefore)
+	}
+	if rec.Code < 200 || rec.Code >= 300 {
+		t.Fatalf("status=%d body=%s for a published change, want success", rec.Code, rec.Body.String())
+	}
+	if !fx.hasOwnFSReferrer(t) {
+		t.Error("the published file has no permanent block reference")
 	}
 }
 

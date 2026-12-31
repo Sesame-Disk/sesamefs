@@ -13745,12 +13745,14 @@ Next step: design and verify an outcome-aware lease-acquisition recovery or retr
 - If HEAD moved, its parents decide. The commit is there: success. The chain reaches the expected
   commit without it: an ordinary conflict, which is already retried.
 - Neither can be shown in five tries, with none started after 15 s: the old answer, with every
-  reference kept.
+  reference kept. If the last thing sent was a repeated update that got no answer, HEAD is read once
+  more first, because that update may have published the change. With the 25 s Cassandra timeout of
+  `config.prod.yaml`, a single repeat can use up the 15 s.
 
 Every error is settled, not a list of ambiguous ones. A dropped connection reaches the server as a
 bare `EOF`, and Cassandra 5.0.9 answered `Unavailable` to five updates that it had applied.
 `TestLibraryHeadUpdateRecoversFromLostFrames` loses the request, the response or the connection for
-four ways of publishing.
+four v2 ways of publishing. SeafHTTP publishes through the same function, but has no such test.
 
 Before, a publication confirmed after an error also left `libraries_by_id` and the administrator
 lists on the previous HEAD. They are now copied from a `SERIAL` read, because this region's replica

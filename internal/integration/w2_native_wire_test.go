@@ -282,6 +282,11 @@ func (p *w2WireProxy) serve(client net.Conn) {
 
 func w2EvidenceSession(t *testing.T, endpoint string, observer gocql.QueryObserver) *dbpkg.DB {
 	t.Helper()
+	return w2EvidenceSessionWithTimeout(t, endpoint, observer, 1500*time.Millisecond)
+}
+
+func w2EvidenceSessionWithTimeout(t *testing.T, endpoint string, observer gocql.QueryObserver, timeout time.Duration) *dbpkg.DB {
+	t.Helper()
 	cluster := gocql.NewCluster(endpoint)
 	cluster.Keyspace = envOrDefault("CASSANDRA_KEYSPACE", "sesamefs")
 	cluster.ProtoVersion = 4
@@ -289,7 +294,7 @@ func w2EvidenceSession(t *testing.T, endpoint string, observer gocql.QueryObserv
 	cluster.NumConns = 1
 	cluster.Consistency = gocql.LocalQuorum
 	cluster.SerialConsistency = gocql.Serial
-	cluster.Timeout = 1500 * time.Millisecond
+	cluster.Timeout = timeout
 	cluster.ConnectTimeout = 10 * time.Second
 	cluster.QueryObserver = observer
 	if u, p := os.Getenv("CASSANDRA_USERNAME"), os.Getenv("CASSANDRA_PASSWORD"); u != "" && p != "" {
