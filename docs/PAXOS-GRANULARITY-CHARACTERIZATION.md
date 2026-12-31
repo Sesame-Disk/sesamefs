@@ -176,6 +176,9 @@ cluster and run in alternating order. They exist only in the rehearsal
    regions: folders 72/108 → 87/108; uploads 57/108 → 60/108, that is, no real change, because the
    lease still stops them. 13 HEAD timeouts: 5 were published and 8 had lost; none stayed unknown.
    `main` answered `500` once for a published folder; the new code, never.
+   **Repeated on 2026-12-31** with the v2-only change: folders 79/108 → 83/108; uploads 56/108 →
+   52/108, all 56 failures at the lease. Each version had 4 HEAD timeouts, none published: `main`
+   answered `500` to the 4, the new code retried them. Take the gain in folders as small.
 2. **Claim read first, with the retry that was measured.** Small, and with step 1 it fixes folder
    creation. Without the retry, measure it again.
 3. **Lease recovery with longer waits.** It fixes uploads and keeps the queue that exists today.
