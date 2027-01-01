@@ -115,7 +115,8 @@ cmd_up(){
     set_kv "$f" FIRST_SUPERADMIN_EMAIL admin@rehearsal.test
     set_kv "$f" OIDC_ISSUER http://idp.rehearsal.test:8000
     set_kv "$f" OIDC_CLIENT_ID rehearsal-client; set_kv "$f" OIDC_CLIENT_SECRET rehearsal-client-secret
-    set_kv "$f" OIDC_REDIRECT_URIS "http://$r.files.rehearsal.test/sso/,http://$r.files.rehearsal.test/oauth/callback/"
+    # Every region accepts the web callback of the others, as with one public hostname.
+    set_kv "$f" OIDC_REDIRECT_URIS "http://na.files.rehearsal.test/sso/,http://eu.files.rehearsal.test/sso/,http://asia.files.rehearsal.test/sso/,http://$r.files.rehearsal.test/oauth/callback/"
     set_kv "$f" BILLING_URL https://accounts.rehearsal.test/billing/
     set_kv "$f" ACCOUNTS_DELETE_ACCOUNT_URL https://accounts.rehearsal.test/delete/
     set_kv "$f" ACCOUNTS_ORG_USER_MANAGEMENT_URL "https://accounts.rehearsal.test/orgs/{org_id}/members/"

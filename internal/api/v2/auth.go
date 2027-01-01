@@ -47,21 +47,20 @@ func (h *AuthHandler) GetSessionManager() *auth.SessionManager {
 }
 
 // RegisterAuthRoutes registers authentication routes.
-// authRL is an optional rate-limiting middleware applied to sensitive endpoints (callback).
-func RegisterAuthRoutes(router *gin.RouterGroup, database *db.DB, cfg *config.Config, authRL ...gin.HandlerFunc) *AuthHandler {
+// loginStartRL limits the start of a login, which stores state, and callbackRL the code exchange.
+func RegisterAuthRoutes(router *gin.RouterGroup, database *db.DB, cfg *config.Config, loginStartRL, callbackRL gin.HandlerFunc) *AuthHandler {
 	handler := NewAuthHandler(database, cfg)
 
 	// OIDC endpoints
 	oidc := router.Group("/auth/oidc")
 	{
 		// Get OIDC login URL
-		oidc.GET("/login", handler.GetOIDCLoginURL)
-		oidc.GET("/login/", handler.GetOIDCLoginURL)
+		oidc.GET("/login", loginStartRL, handler.GetOIDCLoginURL)
+		oidc.GET("/login/", loginStartRL, handler.GetOIDCLoginURL)
 
 		// Handle OIDC callback (code exchange) — rate limited
-		callbackHandlers := append(authRL, handler.HandleOIDCCallback)
-		oidc.POST("/callback", callbackHandlers...)
-		oidc.POST("/callback/", callbackHandlers...)
+		oidc.POST("/callback", callbackRL, handler.HandleOIDCCallback)
+		oidc.POST("/callback/", callbackRL, handler.HandleOIDCCallback)
 
 		// Get OIDC configuration (public)
 		oidc.GET("/config", handler.GetOIDCConfig)

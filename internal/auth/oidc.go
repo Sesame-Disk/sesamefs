@@ -11,8 +11,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -95,25 +97,15 @@ type OIDCClient struct {
 	// (127.0.0.1) works in tests. MUST be false in production.
 	allowPrivateIPs bool
 
-	// PKCE state storage (state -> code_verifier). Bounded in size and
-	// swept by a background goroutine to cap memory use under load or
-	// under a state-flooding attack (M-6).
-	stateMu     sync.RWMutex
-	states      map[string]*AuthState
-	stateSweep  chan struct{} // closed to stop the sweeper goroutine
-	sweepCtlMu  sync.Mutex
-	sweepActive bool
+	// Logins in progress: state -> AuthState. Claimed once, by any backend.
+	pending PendingLogins
 }
 
-// maxPendingStates caps the PKCE state map. An attacker who can reach
-// /oauth/authorize unauthenticated could otherwise flood the map. Each
-// AuthState is small (~few hundred bytes), so 10k entries ≈ a couple MB;
-// plenty of headroom for real traffic, small enough to bound blast radius.
-const maxPendingStates = 10000
-
-// stateTTL is how long a PKCE state is honored before the sweeper reaps it.
-// Matches pruneExpiredStatesLocked (10 minutes).
+// stateTTL is how long a login may take, from the authorization URL to the callback.
 const stateTTL = 10 * time.Minute
+
+// maxReturnURLLength bounds what an anonymous request can make the server store.
+const maxReturnURLLength = 8192
 
 // OIDCDiscovery represents the OIDC discovery document
 type OIDCDiscovery struct {
@@ -217,17 +209,14 @@ type AuthResult struct {
 
 // NewOIDCClient creates a new OIDC client
 func NewOIDCClient(appCfg *config.Config, database *db.DB, sessions *SessionManager) *OIDCClient {
-	c := &OIDCClient{
-		appConfig:  appCfg,
-		config:     &appCfg.Auth.OIDC,
-		db:         database,
-		sessions:   sessions,
-		states:     make(map[string]*AuthState),
-		jwksKeys:   make(map[string]crypto.PublicKey),
-		stateSweep: make(chan struct{}),
+	return &OIDCClient{
+		appConfig: appCfg,
+		config:    &appCfg.Auth.OIDC,
+		db:        database,
+		sessions:  sessions,
+		pending:   NewPendingLogins(database, "oidc-state", stateTTL),
+		jwksKeys:  make(map[string]crypto.PublicKey),
 	}
-	c.startStateSweeper()
-	return c
 }
 
 // AllowPrivateIPsForTesting disables the DNS-rebinding guard so tests that
@@ -238,47 +227,6 @@ func (c *OIDCClient) AllowPrivateIPsForTesting() {
 		return
 	}
 	c.allowPrivateIPs = true
-}
-
-// startStateSweeper launches a background goroutine that periodically reaps
-// expired PKCE states. The lazy prune inside storeState/consumeState only
-// runs on traffic — if a burst of states arrives and then traffic stops,
-// the map would pin memory until the next hit. This ticker guarantees
-// cleanup even under idle conditions.
-func (c *OIDCClient) startStateSweeper() {
-	c.sweepCtlMu.Lock()
-	if c.sweepActive {
-		c.sweepCtlMu.Unlock()
-		return
-	}
-	c.sweepActive = true
-	c.sweepCtlMu.Unlock()
-
-	go func() {
-		ticker := time.NewTicker(stateTTL / 2)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				c.stateMu.Lock()
-				c.pruneExpiredStatesLocked()
-				c.stateMu.Unlock()
-			case <-c.stateSweep:
-				return
-			}
-		}
-	}()
-}
-
-// StopStateSweeper halts the background sweeper. Safe to call multiple times.
-func (c *OIDCClient) StopStateSweeper() {
-	c.sweepCtlMu.Lock()
-	defer c.sweepCtlMu.Unlock()
-	if !c.sweepActive {
-		return
-	}
-	close(c.stateSweep)
-	c.sweepActive = false
 }
 
 // IsEnabled returns whether OIDC authentication is enabled
@@ -335,6 +283,9 @@ func (c *OIDCClient) GetAuthorizationURL(ctx context.Context, redirectURI, retur
 	if !c.isValidRedirectURI(redirectURI) {
 		return "", fmt.Errorf("invalid redirect URI: %s", redirectURI)
 	}
+	if len(returnURL) > maxReturnURLLength {
+		return "", fmt.Errorf("return URL is too long: %d bytes", len(returnURL))
+	}
 
 	// Get discovery document
 	discovery, err := c.GetDiscovery(ctx)
@@ -371,7 +322,9 @@ func (c *OIDCClient) GetAuthorizationURL(ctx context.Context, redirectURI, retur
 		CreatedAt:    time.Now(),
 		ReturnURL:    returnURL,
 	}
-	c.storeState(state, authState)
+	if err := c.storeState(authState); err != nil {
+		return "", fmt.Errorf("failed to store login state: %w", err)
+	}
 
 	// Build authorization URL
 	authURL, err := url.Parse(discovery.AuthorizationEndpoint)
@@ -1291,57 +1244,34 @@ func (c *OIDCClient) isValidRedirectURI(uri string) bool {
 	return false
 }
 
-// storeState stores an auth state for later validation. If the map is at
-// capacity even after pruning expired entries, the oldest in-window state is
-// evicted. This bounds memory under a state-flooding attack (M-6).
-func (c *OIDCClient) storeState(state string, authState *AuthState) {
-	c.stateMu.Lock()
-	defer c.stateMu.Unlock()
-
-	c.pruneExpiredStatesLocked()
-
-	if len(c.states) >= maxPendingStates {
-		// Evict the oldest entry by CreatedAt so honest clients in-flight
-		// still succeed as long as they complete within stateTTL.
-		var oldestKey string
-		var oldestTime time.Time
-		for k, v := range c.states {
-			if oldestKey == "" || v.CreatedAt.Before(oldestTime) {
-				oldestKey = k
-				oldestTime = v.CreatedAt
-			}
-		}
-		if oldestKey != "" {
-			delete(c.states, oldestKey)
-		}
+// storeState records a login in progress.
+func (c *OIDCClient) storeState(authState *AuthState) error {
+	request, err := json.Marshal(authState)
+	if err != nil {
+		return err
 	}
-
-	c.states[state] = authState
+	return c.pending.Start(authState.State, request)
 }
 
-// consumeState retrieves and removes an auth state
+// consumeState returns a login in progress. Each state is accepted once.
 func (c *OIDCClient) consumeState(state string) (*AuthState, error) {
-	c.stateMu.Lock()
-	defer c.stateMu.Unlock()
-
-	c.pruneExpiredStatesLocked()
-
-	authState, ok := c.states[state]
-	if !ok {
+	request, err := c.pending.Claim(state)
+	if errors.Is(err, ErrPendingLoginNotFound) {
 		return nil, fmt.Errorf("state not found")
 	}
-
-	delete(c.states, state)
-	return authState, nil
-}
-
-func (c *OIDCClient) pruneExpiredStatesLocked() {
-	cutoff := time.Now().Add(-10 * time.Minute)
-	for s, as := range c.states {
-		if as.CreatedAt.Before(cutoff) {
-			delete(c.states, s)
-		}
+	if err != nil {
+		// The caller shows this error to an anonymous client.
+		log.Printf("[OIDC] failed to read the login state: %v", err)
+		return nil, fmt.Errorf("login state is unavailable")
 	}
+	var authState AuthState
+	if err := json.Unmarshal(request, &authState); err != nil {
+		return nil, fmt.Errorf("state is not readable")
+	}
+	if time.Since(authState.CreatedAt) > stateTTL {
+		return nil, fmt.Errorf("state not found")
+	}
+	return &authState, nil
 }
 
 // GetLogoutURL returns the URL to redirect users to for logout

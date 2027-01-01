@@ -15,6 +15,7 @@ Migrations are managed by `internal/db/migrator.go` using versioned `.cql` files
 ```
 internal/db/migrations/
   001_initial_schema.cql     ← v1 production baseline (complete schema, one pass)
+  002_pending_logins.cql     ← logins in progress, shared by every region
   NNN_description.cql        ← incremental changes after the first production deploy
 ```
 
@@ -95,7 +96,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 ### Adding a new migration
 
-1. Create `internal/db/migrations/NNN_description.cql` with the new CQL statements (the next number after the baseline is `002`).
+1. Create `internal/db/migrations/NNN_description.cql` with the new CQL statements (the next number is `003`).
 2. Deploy — the migration runs automatically on startup.
 3. **Never edit a migration file after it has been applied.** Create a new numbered file instead.
 

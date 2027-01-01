@@ -100,12 +100,13 @@ func (s *Server) registerCoreRoutes() {
 	s.router.GET("/client-login/", s.handleAutoLogin)
 
 	// OAuth/OIDC server-side endpoints for the Seafile desktop client SSO flow.
-	s.router.GET("/oauth/login", s.handleOAuthLogin)
-	s.router.GET("/oauth/login/", s.handleOAuthLogin)
-	s.router.GET("/client-sso", s.handleOAuthLogin)
-	s.router.GET("/client-sso/", s.handleOAuthLogin)
-	s.router.GET("/client-sso/:token", s.handleOAuthLogin)
-	s.router.GET("/client-sso/:token/", s.handleOAuthLogin)
+	loginStartRL := s.loginStartRateLimiter.Limit()
+	s.router.GET("/oauth/login", loginStartRL, s.handleOAuthLogin)
+	s.router.GET("/oauth/login/", loginStartRL, s.handleOAuthLogin)
+	s.router.GET("/client-sso", loginStartRL, s.handleOAuthLogin)
+	s.router.GET("/client-sso/", loginStartRL, s.handleOAuthLogin)
+	s.router.GET("/client-sso/:token", loginStartRL, s.handleOAuthLogin)
+	s.router.GET("/client-sso/:token/", loginStartRL, s.handleOAuthLogin)
 
 	oauthRL := s.authRateLimiter.Limit()
 	s.router.GET("/oauth/callback", oauthRL, s.handleOAuthCallback)
@@ -124,7 +125,7 @@ func (s *Server) resolveServerURL() string {
 func (s *Server) registerAPIV2Routes(serverURL string) {
 	apiV2 := s.router.Group("/api/v2")
 	apiV2.GET("/ping", s.handlePing)
-	v2.RegisterAuthRoutes(apiV2, s.db, s.config, s.authRateLimiter.Limit())
+	v2.RegisterAuthRoutes(apiV2, s.db, s.config, s.loginStartRateLimiter.Limit(), s.authRateLimiter.Limit())
 
 	protected := apiV2.Group("")
 	protected.Use(s.authMiddleware())
@@ -143,12 +144,7 @@ func (s *Server) registerLegacyAPIV2Routes(serverURL string) {
 	authRL := s.authRateLimiter.Limit()
 
 	api2.POST("/auth-token", authRL, s.handleAuthToken)
-	api2.POST("/client-sso-link", authRL, s.handleClientSSOLink)
-	api2.POST("/client-sso-link/", authRL, s.handleClientSSOLink)
-	api2.GET("/client-sso-link", s.handleGetClientSSOLink)
-	api2.GET("/client-sso-link/", s.handleGetClientSSOLink)
-	api2.GET("/client-sso-link/:token", s.handleGetClientSSOLink)
-	api2.GET("/client-sso-link/:token/", s.handleGetClientSSOLink)
+	s.registerClientSSORoutes(api2)
 	api2.POST("/client-login", s.handleClientLogin)
 	api2.GET("/ping", s.handlePing)
 	api2.GET("/server-info", s.handleServerInfo)
@@ -186,7 +182,7 @@ func (s *Server) registerLegacyAPIV2Routes(serverURL string) {
 
 func (s *Server) registerAPIV21Routes(serverURL string) {
 	apiV21 := s.router.Group("/api/v2.1")
-	v2.RegisterAuthRoutes(apiV21, s.db, s.config, s.authRateLimiter.Limit())
+	v2.RegisterAuthRoutes(apiV21, s.db, s.config, s.loginStartRateLimiter.Limit(), s.authRateLimiter.Limit())
 	apiV21.GET("/bootstrap/", s.handleBootstrap)
 	apiV21.GET("/bootstrap", s.handleBootstrap)
 	apiV21.GET("/auth/ping", s.authMiddleware(), s.handlePing)
@@ -377,4 +373,16 @@ func (s *Server) registerCompatibilityRoutes(serverURL string) {
 	syncHandler.SetAccountStatusChecker(s.checkAccountStatus)
 	syncHandler.SetDownloadAdmissionCoordinator(s.downloadAdmission)
 	syncHandler.RegisterSyncRoutes(s.router, s.syncAuthMiddleware())
+}
+
+// registerClientSSORoutes registers the link that the desktop client opens in the
+// browser, and the poll that gives it the result.
+func (s *Server) registerClientSSORoutes(api2 *gin.RouterGroup) {
+	authRL := s.authRateLimiter.Limit()
+	api2.POST("/client-sso-link", authRL, s.handleClientSSOLink)
+	api2.POST("/client-sso-link/", authRL, s.handleClientSSOLink)
+	api2.GET("/client-sso-link", s.handleGetClientSSOLink)
+	api2.GET("/client-sso-link/", s.handleGetClientSSOLink)
+	api2.GET("/client-sso-link/:token", s.handleGetClientSSOLink)
+	api2.GET("/client-sso-link/:token/", s.handleGetClientSSOLink)
 }

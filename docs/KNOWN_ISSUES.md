@@ -369,14 +369,27 @@ every attempt (cause not isolated) and `nodetool removenode` plus an empty node 
 
 ### ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01: Web login state is held per process
 
-**Status:** OPEN (2026-11-06), reproduced between two regional backends:
-`invalid state: state not found`. **Severity:** High for any multi-instance rollout behind
-one hostname; no single-backend impact.
+**Status:** CLOSED-FIX on merge (2026-12-31); OPEN until then. Reproduced 2026-11-06 between two
+regional backends: `invalid state: state not found`. **Severity:** High for any multi-instance
+rollout behind one hostname; no single-backend impact.
 **Affected:** `OIDCClient.storeState`, `consumeState` in `internal/auth/oidc.go`.
 
-`GetAuthorizationURL` stores the state, nonce and PKCE verifier in an in-memory map.
-When the callback reaches another process, `consumeState` returns `state not found`
-and login fails. Third node-local item alongside `ISSUE-UPLOAD-CHUNK-MULTINODE-01`
+**Fix.** The state is a row of `pending_logins` (migration `002`), shared by every backend and
+expired by TTL after 10 minutes (`internal/auth/pending_login.go`).
+
+- **Found in every region:** it is written and read at `QUORUM`.
+- **Accepted once:** a `SERIAL` transaction claims it, whatever region receives the callback.
+- **Not readable from the database:** the contents are sealed with a key derived from the state,
+  which only the browser holds.
+- **Cost:** starting a login waits for another region once, and finishing it for one read and one
+  transaction. Both need a majority of all the replicas, so they work with one region down, but a
+  region cut off from the other two can no longer log anyone in. Open sessions are not affected.
+- Starting a login is anonymous and now writes to Cassandra, so each client address is limited to
+  20 at once and then one per second (`429`). The callback was already limited to 10 a minute.
+
+**Before the fix.** `GetAuthorizationURL` stored the state, nonce and PKCE verifier in an in-memory map.
+When the callback reached another process, `consumeState` returned `state not found`
+and login failed. Third node-local item alongside `ISSUE-UPLOAD-CHUNK-MULTINODE-01`
 and `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`. One backend per regional hostname does
 not reach it; one geographic hostname over several regions can
 (`ISSUE-GEO-DNS-PER-PROCESS-STATE-01`).
@@ -388,6 +401,8 @@ not reach it; one geographic hostname over several regions can
 case loses the file without an error; pre-existing.
 **Affected:** production topology: one public hostname whose DNS answers by geography, with
 one backend per region behind it.
+**Since 2026-12-31** the two login flows below keep their state in Cassandra. Only chunked uploads
+remain, and they keep this issue open.
 
 Each region runs exactly one backend, but the public name resolves to a different region
 per client location. Three pieces of state live in the backend process:
@@ -802,7 +817,7 @@ certify. Neither closes `ISSUE-LIB-DELETED-FENCE-01`, a productive consumer, PC-
 | **Library mutations have no permission gate** | ✅ Fixed 2026-08-22 | `UpdateLibrary`, `POST /:repo_id?op=rename` and `ChangeStorageClass` ran behind `authMiddleware` only and never consulted the caller's authority. All three now distinguish the canonical owner from organization-role overrides: owner API keys require `read-write`, organization owner/admin/superadmin overrides require `admin`, repo API tokens and content shares remain insufficient. Negative tests cover all three handlers. See ISSUE-LIBRARY-MUTATION-NO-PERMISSION-CHECK-01, and ISSUE-LIBRARY-CLASS-CHANGE-RESIDENCY-01 for the remaining runtime-placement and historical-content residency scope. |
 | **API-key read scope bypasses upload-link and file-share mutations** | ✅ Fixed 2026-12-17 | Six authenticated mutation handlers now apply the current credential's ceiling before mutation: upload-link create/update/delete require `read-write` (or `admin`), file-share and custom-share-permission mutations require `admin`, and repo API tokens are refused on these paths. Unified `share_links` handlers validate `link_type` so alternate share-link routes cannot mutate upload links (and vice versa). Library authority and creator ownership checks remain additive. Unit and real-stack matrices cover the six handlers, alternate routes, and custom permissions. See ISSUE-APIKEY-READ-SCOPE-UPLOADLINK-FILESHARE-01 and the registered follow-ups. |
 | **Content writes ignore the credential's scope** | ✅ Fixed 2026-12-22 | `read` API keys, and repo API tokens outside their library, could write and delete content. See ISSUE-APIKEY-READ-SCOPE-CONTENT-WRITES-01. |
-| **Desktop SSO pending-token store** | 🔴 Open — multi-instance only | In-memory per process; poll and callback on different instances never deliver the token. See ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01. |
+| **Desktop SSO pending-token store** | ✅ Closed on merge (2026-12-31) | It was in memory per process; it is now in Cassandra, like the web login state. See ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01. |
 | OIDC Authentication | ✅ Complete (Phase 1) | `docs/OIDC.md` |
 | Garbage Collection | 🔴 **Destructive GC disabled; PRE-GC/A1 OPEN** | X1 (`ISSUE-GC-UPLOAD-FENCE-REMATERIALIZATION-01`) is CLOSED for the stated physical-life scope: the maintainer merged [the E1 decision](./E1-FINAL-DISPOSITION.md#final-acceptance-decision-2026-10-16) in #312 on 2026-10-17. Its [criterion disposition](#issue-gc-upload-fence-rematerialization-01-physical-delete-aba-can-remove-re-uploaded-bytes) separates exact identity, ownership, recovery and publication from remaining convergence. X2 is closed under its stable-topology contract. GC stays OFF fleet-wide until the complete [PRE-GC/A1 gate](./X1-CRITICAL-PATH.md#6-pre-gc-list-a1-prerequisites) also closes; this is not production readiness. |
 | Monitoring/Health Checks | ✅ Complete | `/health`, `/ready`, `/metrics` + slog logging |
@@ -10771,12 +10786,21 @@ gate the readiness verdict and never should have.
 
 ### ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01: Desktop-client SSO pending-token store is in-memory
 
-**Status**: 🔴 Open — multi-instance blocker (B5)
+**Status**: CLOSED-FIX on merge (2026-12-31); OPEN until then — multi-instance blocker (B5)
 **Severity**: High for any multi-instance rollout; **no single-node impact**
 **Affected**: `clientSSOStore` in `internal/api/server.go`; the desktop SSO poll and OIDC callback routes
 **Source of record**: B5 in `docs/PROD-SECURITY-READINESS-20260724.md`
 
-#### Problem
+#### Fix
+
+The pending token is a row of `pending_logins`, like the
+[web login state](#issue-oidc-pkce-state-node-local-01-web-login-state-is-held-per-process), for 15
+minutes. The link, the browser login, the callback and the poll can each reach a different region.
+The client gets an API token that lasts for months, so the row keeps it sealed with a key derived from
+the pending token, which is never stored. If the link expired or the result cannot be stored, the
+browser now shows the login error; it used to say that the login had worked while the client waited.
+
+#### Problem (before the fix)
 
 `clientSSOStore` is a per-process `map[string]*clientSSOEntry` behind a mutex.
 The OIDC callback writes the successful `apiToken` into that map on whichever

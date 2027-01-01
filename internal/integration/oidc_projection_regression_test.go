@@ -144,11 +144,8 @@ func (p *oidcProjectionMockProvider) signedIDToken() string {
 	return signed
 }
 
-func newOIDCProjectionTestClient(t *testing.T, issuer, defaultOrgName string) *authpkg.OIDCClient {
-	t.Helper()
-
-	database := shareProjectionDBForTest(t)
-	appCfg := &config.Config{
+func oidcProjectionTestConfig(issuer, defaultOrgName string) *config.Config {
+	return &config.Config{
 		Storage: config.StorageConfig{
 			DefaultClass: "s3",
 		},
@@ -176,7 +173,13 @@ func newOIDCProjectionTestClient(t *testing.T, issuer, defaultOrgName string) *a
 			},
 		},
 	}
+}
 
+func newOIDCProjectionTestClient(t *testing.T, issuer, defaultOrgName string) *authpkg.OIDCClient {
+	t.Helper()
+
+	database := shareProjectionDBForTest(t)
+	appCfg := oidcProjectionTestConfig(issuer, defaultOrgName)
 	sessions := authpkg.NewSessionManager(&appCfg.Auth.OIDC, database)
 	client := authpkg.NewOIDCClient(appCfg, database, sessions)
 	client.AllowPrivateIPsForTesting()

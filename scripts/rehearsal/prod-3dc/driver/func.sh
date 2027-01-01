@@ -39,11 +39,17 @@ A="Authorization: Token $T"
 echo "$T" > /tmp/token
 for h in $EU $AS; do expect "NA session accepted at $h" 200 -H "$A" $h/api2/account/info/; done
 
-echo "== login started on one region, finished on another (ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01)"
+echo "== login started on one region, finished on another "
 a=$(curl -s -G --data-urlencode "redirect_uri=$NA/sso/" $NA/api/v2.1/auth/oidc/login | jq -r .authorization_url)
 r=$(curl -s -o /dev/null -w '%{redirect_url}' "$a&login_hint=admin@rehearsal.test"); cd=$(echo "$r" | sed -E 's/.*[?&]code=([^&]*).*/\1/'); st=$(echo "$r" | sed -E 's/.*[?&]state=([^&]*).*/\1/')
 c=$(code -X POST -H 'Content-Type: application/json' -d "{\"code\":\"$cd\",\"state\":\"$st\",\"redirect_uri\":\"$NA/sso/\"}" $EU/api/v2.1/auth/oidc/callback)
-echo "INFO  callback at EU for a login started at NA: $c $(head -c 140 /tmp/body)"
+if [ "$c" = 200 ]; then ok "web login started at NA, finished at EU"; else ko "web login started at NA, finished at EU" "$c $(head -c 140 /tmp/body)"; fi
+k=$(curl -s -X POST $NA/api2/client-sso-link | jq -r .link); k=${k#"$NA"/client-sso/}; k=${k%/}
+g=$(curl -s -o /dev/null -w '%{redirect_url}' "$EU/client-sso/$k/"); g=$(curl -s -o /dev/null -w '%{redirect_url}' "$g&login_hint=admin@rehearsal.test")
+c=$(code "$g"); for h in $NA $EU $AS; do
+  t0=$(date +%s); r=""; while [ $(( $(date +%s)-t0 )) -lt 10 ]; do r=$(curl -s "$h/api2/client-sso-link/$k/"); case "$r" in *success*) break;; esac; sleep 1; done
+  t=$(echo "$r" | jq -r '.apiToken // empty'); if [ -n "$t" ]; then expect "desktop login linked at NA, opened at EU, polled at $h" 200 -H "Authorization: Token $t" "$h/api2/account/info/"; else ko "desktop login polled at $h" "callback=$c poll=$(echo "$r" | head -c 140)"; fi
+done
 
 echo "== plaintext library across regions"
 head -c 3000000 /dev/urandom > /tmp/f.bin; S1=$(sha256sum /tmp/f.bin | cut -d' ' -f1)
