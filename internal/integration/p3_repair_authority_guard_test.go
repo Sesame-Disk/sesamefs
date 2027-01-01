@@ -129,7 +129,8 @@ func p3CalledFunctionName(expression ast.Expr) string {
 // crosses ProbeBlockReuse, BlockDeleteFenceActive and RepairBlockMetadataIfCurrent;
 // giving any of them a SERIAL read turns an ordinary re-upload into cross-DC trips.
 // The fence publishers commit at EACH_QUORUM precisely so those reads are avoided;
-// the baseline certifier has a separate SERIAL read to settle ambiguous witnesses.
+// the baseline certifier has a separate SERIAL read to settle ambiguous witnesses,
+// and a library HEAD update that ended in an error has one to refresh its projections.
 func TestP3SerialReadsStayOffTheDedupPath(t *testing.T) {
 	program := p2LoadProductionProgram(t)
 	source := program.packages["github.com/Sesame-Disk/sesamefs/internal/db"]
@@ -142,6 +143,7 @@ func TestP3SerialReadsStayOffTheDedupPath(t *testing.T) {
 		"settleInstalledBlockMetadataFn":        true,
 		"apply":                                 true,
 		"settleLibraryContinuityWitnessContext": true,
+		"ReadSettledLibraryHeadRow":             true,
 	}
 	found := map[string]bool{}
 	for _, file := range source.files {

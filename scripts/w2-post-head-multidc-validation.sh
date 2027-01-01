@@ -115,6 +115,10 @@ runner_env() {
 		CASSANDRA_HOSTS="cassandra-$node:9042" \
 		CASSANDRA_LOCAL_DC="$dc" \
 		CASSANDRA_KEYSPACE=sesamefs \
+		AUTH_DEV_MODE=true \
+		GC_ENABLED=false \
+		SHARE_LINK_HMAC_KEY=test-share-key \
+		ACCOUNTS_DISABLE_ORG_USER_WRITES=true \
 		CASSANDRA_REPLICATION_CLASS=NetworkTopologyStrategy \
 		CASSANDRA_REPLICATION_DCS=dc-na:1,dc-eu:1,dc-asia:1 \
 		W2_POST_HEAD_3DC_HOSTS=dc-na=cassandra-na:9042,dc-eu=cassandra-eu:9042,dc-asia=cassandra-asia:9042 \

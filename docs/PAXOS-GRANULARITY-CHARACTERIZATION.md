@@ -169,7 +169,16 @@ cluster and run in alternating order. They exist only in the rehearsal
 ### Recommended order
 
 1. **HEAD recovery**, read timeouts included, for v2 and Sync. It corrects a wrong answer today
-   and the other steps depend on it.
+   and the other steps depend on it. **Implemented for v2 on 2026-12-29**; Sync is separate, see
+   [the issue](./KNOWN_ISSUES.md#issue-v2-upload-head-cas-timeout-500-01). It differs from the
+   prototype: while HEAD is unchanged it repeats the same update instead of declaring it unpublished.
+   Measured alone against `main`, three alternating runs each, 80 ms RTT, one library from three
+   regions: folders 72/108 → 87/108; uploads 57/108 → 60/108, that is, no real change, because the
+   lease still stops them. 13 HEAD timeouts: 5 were published and 8 had lost; none stayed unknown.
+   `main` answered `500` once for a published folder; the new code, never.
+   **Repeated on 2026-12-31** with the v2-only change: folders 79/108 → 83/108; uploads 56/108 →
+   52/108, all 56 failures at the lease. Each version had 4 HEAD timeouts, none published: `main`
+   answered `500` to the 4, the new code retried them. Take the gain in folders as small.
 2. **Claim read first, with the retry that was measured.** Small, and with step 1 it fixes folder
    creation. Without the retry, measure it again.
 3. **Lease recovery with longer waits.** It fixes uploads and keeps the queue that exists today.
@@ -242,7 +251,8 @@ the result.
 
 Run it from commit `dee1d1405`, the last one with the organization key. Since then the shipped key
 is per library, `REHEARSAL_SCHEMA=per-library` no longer exists, and only the last block, from
-`shared-library` on, runs on the current code.
+`shared-library` on, runs on the current code. HEAD recovery is part of the shipped code since
+2026-12-29, so `fix` no longer offers `head-recover`.
 
 ```bash
 R=scripts/rehearsal/prod-3dc/rehearse.sh
@@ -252,6 +262,6 @@ $R up && $R latency add 40 && $R writers B1 ; $R writers B2 ; $R down
 export REHEARSAL_SCHEMA=shared-library
 $R up && $R latency add 40
 $R fix none ; $R writers none same3 mkdir-same office-same office12
-$R fix lease-recover,lease-backoff,head-recover,claim-recover ; $R writers fixed same3 mkdir-same office-same office12
+$R fix lease-recover,lease-backoff,claim-recover ; $R writers fixed same3 mkdir-same office-same office12
 $R down
 ```

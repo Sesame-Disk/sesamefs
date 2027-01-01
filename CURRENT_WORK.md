@@ -1,6 +1,17 @@
 # Current Work
 
-## Active slice: one partition per library (2026-12-28)
+## Active slice: HEAD recovery (2026-12-29)
+
+A HEAD update that ends in an error is settled before the server answers, for every v2 and SeafHTTP
+change: a published change is no longer reported as `500`, and one that lost is retried. Closes
+[`ISSUE-V2-UPLOAD-HEAD-CAS-TIMEOUT-500-01`](docs/KNOWN_ISSUES.md#issue-v2-upload-head-cas-timeout-500-01)
+on merge. Desktop sync is unchanged; its audit registered
+[`ISSUE-SYNC-RETRY-REAPPLIES-PUBLISHED-COMMIT-01`](docs/KNOWN_ISSUES.md#issue-sync-retry-reapplies-published-commit-01)
+and [`ISSUE-SYNC-STORAGE-TOTALS-DRIFT-01`](docs/KNOWN_ISSUES.md#issue-sync-storage-totals-drift-01).
+First of three fixes for a library shared by several people; the others read the identity claim first
+and recover the upload lease. No gate closes; PRE-GC/A1 OPEN, GC OFF.
+
+## Previous slice: one partition per library (PR #356, 2026-12-28)
 
 Pilot decision D1. `libraries` is keyed `((org_id, library_id))`, so uploads to different libraries
 of one organization no longer share a Paxos state

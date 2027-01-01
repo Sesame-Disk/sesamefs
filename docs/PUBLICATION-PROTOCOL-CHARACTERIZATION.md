@@ -736,7 +736,7 @@ publication authority; current HEAD writers already refuse that inheritance.
 | `pub:` stage | n/a (write) | n/a | durability = session LQ write | stage failure ⇒ cleanup attempt, no HEAD |
 | Repair intent | n/a (ordinary write) | n/a | must survive remote recovery | queue failure: Sync retains possible applied insert; v2 cleans attempt |
 | HEAD CAS | Paxos domain (`SERIAL` default) | n/a | classify | UNKNOWN retained |
-| v2 ambiguous CAS confirm | SERIAL read of HEAD | n/a | yes for APPLIED vs not | confirm error ⇒ `ErrLibraryHeadPublicationUnknown` |
+| v2 HEAD CAS error (since 2026-12-29) | SERIAL read of HEAD; the same LWT again while HEAD is the expected commit | parents of HEAD at session consistency | yes for APPLIED and KNOWN_LOSER | unsettled ⇒ `ErrLibraryHeadPublicationUnknown` |
 | Sync CAS error | n/a | n/a | **no confirm** | always UNKNOWN (`errSyncHeadCASUncertain`) |
 | Settlement promote `fs:` | session LQ writes | n/a | success is local quorum of the write | failure ⇒ schedule repair, do not unpublish HEAD |
 | Repair reachability | no | **no** | each ancestry chunk ≤1024 sequential EACH_QUORUM parent reads under a 30-second context; SERIAL HEAD when creating/replacing the anchor; a clean-genesis re-anchor visit may do a second HEAD and a second 1024-node chunk | positive reachability promotes; missing/error/timeout/cycle/bound/unavailable ⇒ UNKNOWN and retain (`ISSUE-PUBLISH-REPAIR-REACHABILITY-01` closed for the shared classifier; `ISSUE-PUBLISH-REPAIR-REACHABILITY-CONVERGENCE-01` closed for moving-HEAD resume; broader R31 remains open) |
@@ -791,19 +791,15 @@ operations to production. R3 budgets remain the hot-path baseline.
 
 ### v2 / SeafHTTP / OnlyOffice / cross-repo (`UpdateLibraryHead`)
 
-1. LWT error that is not ambiguous → wrapped failure; callers typically do
-   **not** treat it as conflict cleanup.
-2. Ambiguous LWT → SERIAL confirm:
-   - HEAD already `commitID` → treat **APPLIED** (`return nil`).
-   - HEAD is something else → treat as failed update (not
-     `ErrLibraryHeadConflict`); **no** conflict cleanup. Strictly this is
-     UNKNOWN, not a demonstrated loss: the CAS may have applied and HEAD may
-     already have advanced past `commitID` before the confirm read (the case
-     `InitializeLibraryHeadIfUnset` models explicitly as `InitialHeadUnknown`).
-     Today the result is not used as destructive authority, so it is a
-     classification imprecision for PC-1 to unify, not a runtime defect
-     (§15, "HEAD classify split").
-   - confirm error → `ErrLibraryHeadPublicationUnknown` (UNKNOWN, no
+1. Any LWT error is settled by `SettleLibraryHeadUpdate` (since 2026-12-29):
+   HEAD is read at `SERIAL`, and the same LWT is sent again while HEAD is still
+   the expected commit. A repeated LWT that ends in an error is always followed
+   by another `SERIAL` read, even when no attempt is left.
+2. The result decides:
+   - HEAD is `commitID` or descends from it → **APPLIED** (`return nil`).
+   - HEAD descends from the expected commit without `commitID` →
+     `ErrLibraryHeadConflict` (KNOWN_LOSER), as in 3.
+   - neither can be shown → `ErrLibraryHeadPublicationUnknown` (UNKNOWN, no
      conflict cleanup).
 3. `applied=false` → `ErrLibraryHeadConflict` (KNOWN_LOSER) → request-local
    attempt cleanup (`CleanupFailedPublishAttempt`,
@@ -889,7 +885,7 @@ mapping and where today's result surface is insufficient:
 | v2 `UpdateLibraryHead` | `ErrLibraryHeadConflict`, found HEAD == target | `applied` | **no** — the sentinel is not a structured same-target outcome today |
 | v2 `UpdateLibraryHead` | `ErrLibraryHeadConflict`, divergent | `known-loser` | yes once the found HEAD is classified |
 | v2 `UpdateLibraryHead` | `ErrLibraryHeadPublicationUnknown` | `unknown` | yes |
-| v2 `resolveLibraryHeadUpdateError` | ambiguous CAS + confirm shows a different HEAD → plain wrapped failure, no cleanup | strictly `unknown` | **no** — today it is neither conflict nor `ErrLibraryHeadPublicationUnknown`; unifying it is the §15 "HEAD classify split" PR |
+| `SettleLibraryHeadUpdate`, v2 | the commit is HEAD or an ancestor; HEAD descends from the expected commit without it; neither shown | `applied`; `known-loser`; `unknown` | yes |
 | Sync `updateLibraryHeadWithStats` | `nil`, `errSyncHeadPostCAS`, `errSyncHeadRepairPending` | `applied` (HEAD did apply) | yes |
 | Sync `updateLibraryHeadWithStats` | `errSyncHeadCASUncertain` (any CAS error, no confirm) | `unknown` | yes |
 | Sync `syncHeadConflictError`, current HEAD == target | idempotent success; only this attempt's `pub:` cleaned, shared repair kept | target `applied`; disposition `cleanup-attempt` from separate Sync evidence (attempt id ≠ commit id) | adapter-specific |
@@ -1452,7 +1448,7 @@ would change classification — so the unification remains its own PR.
 | `ISSUE-PC0-EXACT-P-FUNNEL-GAP-01` | P1 | FOLLOW-UP / W2 (newly registered by PC-0, not introduced by it) | Publication-authority/continuity before HEAD is not uniform by provenance. Exact-P exists for CreateFileFromBlocks placements, UploadFile's materialized placement (W2-6, PR #237; previously `nil`) and Sync-provenanced blocks. `CreateFile` Office-template publication now checks exact P before HEAD (W2-6a), but remains OPEN because TTL-bound `pub:` does not prove continuity through HEAD; OnlyOffice measured pre-HEAD (E1-4) and SeafHTTP single-shot measured pre-HEAD (E1-5a) are CLOSED-FIX; SeafHTTP streaming measured pre-HEAD is also CLOSED-FIX under E1-5b; their post-HEAD/R31 and cross-repo remain open. This does **not** prescribe exact-P as the only fix. |
 | Sync PutBlock identity | P1 | already `ISSUE-SYNC-PUTBLOCK-EXPIRED-PROVENANCE-01`; cross-DC visibility slice closed by `ISSUE-SYNC-PUTBLOCK-CROSS-DC-PROVENANCE-VISIBILITY-01` (#210, resolved) | Evidence is still inference from `up:sync:<repo>:<block>` — #210 widened its visibility domain, not its identity (§11). The target coordinator must reject input with no provenanced PutBlock; today's Sync can still publish after a clean global miss, which remains the open W2 gap. |
 | `ISSUE-LIBRARY-ROLLBACK-GHOST-PROJECTIONS-01` | P2 | ✅ Resolved 2026-09-11 (`fix/library-rollback-ghost-projections`) | Durable `library_rollback_pending` marker + bounded **fair** reaper (clustering cursor, rotating start bucket). Marker is discovery only; cleanup authority remains `DELETE libraries ... IF head_commit_id = null`. Fault-injection covers authority-applied → crash → recovery. Soft-delete alternative not taken (`InitializeLibraryHeadIfUnset` interaction). |
-| HEAD classify split | P2 | FOLLOW-UP / PC-1 | v2 confirms ambiguous CAS with SERIAL; Sync maps every CAS error to UNKNOWN without confirm. Also (2026-09-11, H1 review): v2's `resolveLibraryHeadUpdateError` reports `ambiguous + a different current HEAD` as the original ambiguous failure, although the commit may have applied and been succeeded — the initializer classifies that same shape as UNKNOWN. Not destructive authority today. PC-1 (2026-09-11) introduced the common tri-state `publication.HeadOutcome` and documented the mapping (§9) but deliberately did **not** convert any classifier, because the v2 ambiguous-plus-different-HEAD shape would change classification; the unification is a separate explicit PR after PC-1. |
+| HEAD classify split | P2 | v2: CLOSED-FIX on merge of the HEAD recovery change (`SettleLibraryHeadUpdate`, 2026-12-29). Sync: OPEN, still UNKNOWN without confirm | Before it: v2 confirms ambiguous CAS with SERIAL; Sync maps every CAS error to UNKNOWN without confirm. Also (2026-09-11, H1 review): v2's `resolveLibraryHeadUpdateError` reports `ambiguous + a different current HEAD` as the original ambiguous failure, although the commit may have applied and been succeeded — the initializer classifies that same shape as UNKNOWN. Not destructive authority today. PC-1 (2026-09-11) introduced the common tri-state `publication.HeadOutcome` and documented the mapping (§9) but deliberately did **not** convert any classifier, because the v2 ambiguous-plus-different-HEAD shape would change classification; the unification is a separate explicit PR after PC-1. |
 | `ISSUE-GROUP-LIBRARY-CREATION-RESUMABILITY-01` | P2 | FOLLOW-UP (registered by the H1 review, deliberately out of H1) | A group-library creation preserved on an UNKNOWN initial-HEAD publish, a share write error past publication, or a refused rollback is durable and cannot be resumed — repeating the POST mints another library; its group share is `not_attempted` or `unconfirmed` depending on the failure phase. A durable single-owner claim protocol was designed and audited, then split out of #214 as its own subsystem (`docs/KNOWN_ISSUES.md`). |
 | Cross-repo own liveness | P1 | already R3 `UNKNOWN` | Destination does not take own `up:`. Exact-P alone would still be TOCTOU. |
 | Known-loser durability | P2 | already `ISSUE-PUBLISH-REPAIR-KNOWN-LOSER-DURABILITY-01` | No durable loser witness. |
