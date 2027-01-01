@@ -15,7 +15,6 @@ Migrations are managed by `internal/db/migrator.go` using versioned `.cql` files
 ```
 internal/db/migrations/
   001_initial_schema.cql     ← v1 production baseline (complete schema, one pass)
-  002_pending_logins.cql     ← logins in progress, shared by every region
   NNN_description.cql        ← incremental changes after the first production deploy
 ```
 
@@ -46,8 +45,8 @@ path from it exists or is supported.
   never edited again; every later change is a new numbered file. The
   [disposable internal pilot](./PROD-READINESS-VERIFICATION-20261106.md#maintainer-decisions-2026-11-06)
   does not trigger the freeze; the first real upload of the
-  [January 2027 pilot](./PILOT-PRIORITIES-2027-01.md#premises) does. Until then, prefer new numbered files too, because they
-  deploy without a rebuild; editing `001` means recreating the keyspace on every DC.
+  [January 2027 pilot](./PILOT-PRIORITIES-2027-01.md#premises) does. Until then, schema changes go into `001`, and each one means
+  recreating the keyspace on every DC.
 
 Where each folded migration now lives (the rationale moved next to the table):
 
@@ -96,7 +95,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 ### Adding a new migration
 
-1. Create `internal/db/migrations/NNN_description.cql` with the new CQL statements (the next number is `003`).
+1. Create `internal/db/migrations/NNN_description.cql` with the new CQL statements (the next number after the baseline is `002`).
 2. Deploy — the migration runs automatically on startup.
 3. **Never edit a migration file after it has been applied.** Create a new numbered file instead.
 

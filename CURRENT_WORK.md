@@ -3,8 +3,8 @@
 ## Active slice: login across regions (2026-12-31)
 
 Pilot phase 1, item 3. The state of a web login and of a desktop SSO login moves from each backend
-process to Cassandra (`pending_logins`, migration `002`), so a login can start in one region and
-finish in another. Closes
+process to Cassandra (`pending_logins`, in `001`), so a login can start in one region and
+finish in another. **Every existing keyspace must be recreated.** Closes
 [`ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01`](docs/KNOWN_ISSUES.md#issue-oidc-pkce-state-node-local-01-web-login-state-is-held-per-process)
 and [`ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`](docs/KNOWN_ISSUES.md#issue-sso-pending-token-node-local-01-desktop-client-sso-pending-token-store-is-in-memory)
 on merge. Chunked uploads keep `ISSUE-GEO-DNS-PER-PROCESS-STATE-01` open. No gate closes; PRE-GC/A1

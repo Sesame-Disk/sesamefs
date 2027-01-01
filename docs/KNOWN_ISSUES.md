@@ -374,7 +374,7 @@ regional backends: `invalid state: state not found`. **Severity:** High for any 
 rollout behind one hostname; no single-backend impact.
 **Affected:** `OIDCClient.storeState`, `consumeState` in `internal/auth/oidc.go`.
 
-**Fix.** The state is a row of `pending_logins` (migration `002`), shared by every backend and
+**Fix.** The state is a row of `pending_logins`, shared by every backend and
 expired by TTL after 10 minutes (`internal/auth/pending_login.go`).
 
 - **Found in every region:** it is written and read at `QUORUM`.

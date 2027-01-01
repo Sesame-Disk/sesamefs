@@ -12,10 +12,11 @@ Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mecha
 
 Starting a login in one region and finishing it in another failed: the web answered `state not
 found`, and the desktop client waited forever while its browser said that the login had worked.
-Both now keep their state in Cassandra, in the new table `pending_logins` (migration `002`, applied
-at startup; no keyspace is recreated). Each web login is still accepted once. A desktop login that
-cannot be delivered now shows an error in the browser. Starting logins is limited per client
-address. Closes `ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01` and `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`.
+Both now keep their state in Cassandra, in the new table `pending_logins`. Each web login is still
+accepted once. A desktop login that cannot be delivered now shows an error in the browser. Starting
+logins is limited per client address. The table is part of `001`, which is not frozen yet: **every
+existing keyspace must be recreated, which deletes its data.** Closes
+`ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01` and `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`.
 
 ## 2026-12-29 — Settle a HEAD update that times out (PR #357)
 
