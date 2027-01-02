@@ -3,6 +3,7 @@ package logging
 import (
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -25,12 +26,32 @@ func Setup(devMode bool) {
 	slog.SetDefault(slog.New(handler))
 }
 
+// redactLoginToken hides the token of a desktop login, which is in the path or in
+// the query of these routes. Whoever has it can ask for the result of the login.
+func redactLoginToken(path, query string) (string, string) {
+	for _, route := range []string{"/client-sso", "/api2/client-sso-link", "/oauth/login"} {
+		rest, ok := strings.CutPrefix(path, route)
+		if !ok || (rest != "" && rest[0] != '/') {
+			continue
+		}
+		if strings.Trim(rest, "/") != "" {
+			path = route + "/REDACTED"
+		}
+		if query != "" {
+			query = "REDACTED"
+		}
+		break
+	}
+	return path, query
+}
+
 // GinMiddleware returns a gin middleware that logs requests using slog.
 func GinMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		path := c.Request.URL.Path
 		query := c.Request.URL.RawQuery
+		path, query = redactLoginToken(path, query)
 
 		c.Next()
 

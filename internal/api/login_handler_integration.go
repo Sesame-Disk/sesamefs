@@ -22,7 +22,7 @@ func NewLoginHandlerForTest(cfg *config.Config, database *db.DB) http.Handler {
 		config:          cfg,
 		db:              database,
 		authHandler:     v2.NewAuthHandler(database, cfg),
-		ssoStore:        newClientSSOStore(database),
+		ssoStore:        newClientSSOStore(database, cfg),
 		authRateLimiter: middleware.NewRateLimiter(rate.Every(time.Millisecond), 1000),
 		router:          gin.New(),
 	}

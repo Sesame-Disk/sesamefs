@@ -380,7 +380,7 @@ expired by TTL after 10 minutes (`internal/auth/pending_login.go`).
 - **Found in every region:** it is written and read at `QUORUM`.
 - **Accepted once:** a `SERIAL` transaction claims it, whatever region receives the callback.
 - **Not readable from the database:** the contents are sealed with a key derived from the state,
-  which only the browser holds.
+  which the browser holds, and from `SHARE_LINK_HMAC_KEY`, which the servers hold.
 - **Cost:** starting a login waits for another region once, and finishing it for one read and one
   transaction. Both need a majority of all the replicas, so they work with one region down, but a
   region cut off from the other two can no longer log anyone in. Open sessions are not affected.
@@ -393,6 +393,19 @@ and login failed. Third node-local item alongside `ISSUE-UPLOAD-CHUNK-MULTINODE-
 and `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`. One backend per regional hostname does
 not reach it; one geographic hostname over several regions can
 (`ISSUE-GEO-DNS-PER-PROCESS-STATE-01`).
+
+### ISSUE-ANONYMOUS-TOKEN-LOOKUP-UNLIMITED-01: Requests with an invented token read Cassandra without a limit
+
+**Status:** OPEN (2027-01-02), from the code; the load was not measured. Pre-existing.
+**Severity:** MEDIUM (P2).
+**Affected:** `authMiddleware` in `internal/api/server.go` and `ValidateKey` in
+`internal/apikeys/apikeys.go`; every route that requires a login.
+
+A request with a token that is neither a session nor a cached API key is looked up in `api_keys`
+before it is refused, even when the token does not have the shape of a key, and no limit applies per
+client address. Anyone can therefore make the backend read Cassandra at the rate they can send
+requests. Each read is one row by its partition key. The audit of PR #358 found it while it limited
+the same kind of read in the desktop login poll.
 
 ### ISSUE-GEO-DNS-PER-PROCESS-STATE-01: One geographic hostname sends a client to another region's process
 
@@ -10796,9 +10809,16 @@ gate the readiness verdict and never should have.
 The pending token is a row of `pending_logins`, like the
 [web login state](#issue-oidc-pkce-state-node-local-01-web-login-state-is-held-per-process), for 15
 minutes. The link, the browser login, the callback and the poll can each reach a different region.
-The client gets an API token that lasts for months, so the row keeps it sealed with a key derived from
-the pending token, which is never stored. If the link expired or the result cannot be stored, the
+The client gets an API token that lasts for months, so the row keeps it sealed. The pending token is
+in URLs, which proxies log, so the key is derived from it and from `SHARE_LINK_HMAC_KEY`: access logs
+and a database backup together do not open it. The backend log no longer shows the pending token; the
+log of a proxy still can, and within the 15 minutes it is enough to ask for the result. If the link expired or the result cannot be stored, the
 browser now shows the login error; it used to say that the login had worked while the client waited.
+
+The poll (`GET /api2/client-sso-link/:token`) is anonymous and now reads Cassandra. A token that is
+not 40 hexadecimal digits is not looked up, and each client address is limited to 60 polls at once
+and then 10 per second; clients poll about every three seconds. Over the limit the answer is
+`waiting`, which the client already knows, and not `429`.
 
 #### Problem (before the fix)
 

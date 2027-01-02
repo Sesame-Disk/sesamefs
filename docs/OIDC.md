@@ -641,7 +641,9 @@ mechanism (matches seahub's `ClientSSOToken` design). The server advertises supp
 - The pending token is 160-bit random (crypto/rand) — not guessable
 - It expires after 15 minutes. Once the login succeeds, the client has 15 minutes to read the result
 - The `sesamefs_auth` cookie is `httpOnly=true` (`ISSUE-SESSION-COOKIE-NOT-HTTPONLY-01`, fixed). The desktop client never reads this cookie — it gets its token via the polling flow above (step 10), same as any other client. An older comment here claimed an "embedded WebView" needed JS access to it; no such reader was ever found in this repository.
-- The pending token and the web login state are in Cassandra (`pending_logins`), so each step can reach a different backend or region. The API token is stored sealed with a key derived from the pending token.
+- The pending token and the web login state are in Cassandra (`pending_logins`), so each step can reach a different backend or region. The API token is stored sealed with a key derived from the pending token and from `SHARE_LINK_HMAC_KEY`, which must be the same in every region.
+- The pending token is in URLs. The backend log hides it; a proxy in front may still log it, and until it expires it is enough to ask for the result
+- The poll ignores tokens that are not 40 hexadecimal digits and is limited per client address (60 at once, then 10 per second). Over the limit it answers `waiting`
 
 ### Integration Tests
 

@@ -214,7 +214,7 @@ func NewOIDCClient(appCfg *config.Config, database *db.DB, sessions *SessionMana
 		config:    &appCfg.Auth.OIDC,
 		db:        database,
 		sessions:  sessions,
-		pending:   NewPendingLogins(database, "oidc-state", stateTTL),
+		pending:   NewPendingLogins(database, "oidc-state", stateTTL, appCfg.Auth.ShareLinkHMACKey),
 		jwksKeys:  make(map[string]crypto.PublicKey),
 	}
 }

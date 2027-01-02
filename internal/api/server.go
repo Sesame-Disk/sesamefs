@@ -100,9 +100,12 @@ type clientSSOStore struct {
 	pending authpkg.PendingLogins
 }
 
-func newClientSSOStore(database *db.DB) *clientSSOStore {
-	return &clientSSOStore{pending: authpkg.NewPendingLogins(database, "client-sso", clientSSOTTL)}
+func newClientSSOStore(database *db.DB, cfg *config.Config) *clientSSOStore {
+	return &clientSSOStore{pending: authpkg.NewPendingLogins(database, "client-sso", clientSSOTTL, cfg.Auth.ShareLinkHMACKey)}
 }
+
+// clientSSOTokenPattern matches the tokens that create returns.
+var clientSSOTokenPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func (s *clientSSOStore) create() (string, error) {
 	b := make([]byte, 20) // 40-char hex, same as seahub's DRF token length
@@ -154,6 +157,7 @@ type Server struct {
 	ssoStore              *clientSSOStore           // Pending desktop-client SSO tokens
 	authRateLimiter       *middleware.RateLimiter   // Per-IP rate limiter for auth endpoints
 	loginStartRateLimiter *middleware.RateLimiter   // Per-IP rate limiter for anonymous login starts
+	ssoPollRateLimiter    *middleware.RateLimiter   // Per-IP rate limiter for the desktop-client SSO poll
 	shareLinkRateLimiter  *middleware.RateLimiter   // Per-IP rate limiter for public share-link endpoints
 	zipRateLimiter        *middleware.RateLimiter   // Per-IP rate limiter for streamed ZIP downloads
 	seafHTTPHandler       *SeafHTTPHandler          // Held only so Shutdown can stop the limiters it owns
@@ -252,6 +256,10 @@ func NewServer(cfg *config.Config, database *db.DB, version string) *Server {
 	// authRL, which the callback of the same login must pass anyway.
 	loginStartRL := middleware.NewRateLimiter(rate.Every(time.Second), 20)
 
+	// A desktop client polls about every three seconds while its user logs in, and
+	// an office can share one address.
+	ssoPollRL := middleware.NewRateLimiter(rate.Every(100*time.Millisecond), 60)
+
 	// Share-link endpoints are public (no auth) and keyed only by an
 	// opaque token. Without a limiter here an attacker can enumerate
 	// valid tokens by brute force (H-5). Allow a small burst so legit
@@ -279,9 +287,10 @@ func NewServer(cfg *config.Config, database *db.DB, version string) *Server {
 		permMiddleware:        permMiddleware,
 		authHandler:           authHandler,
 		gcService:             gcService,
-		ssoStore:              newClientSSOStore(database),
+		ssoStore:              newClientSSOStore(database, cfg),
 		authRateLimiter:       authRL,
 		loginStartRateLimiter: loginStartRL,
+		ssoPollRateLimiter:    ssoPollRL,
 		shareLinkRateLimiter:  shareLinkRL,
 		zipRateLimiter:        zipRL,
 		apiKeyManager:         apiKeyManager,
@@ -1486,7 +1495,9 @@ func (s *Server) handleGetClientSSOLink(c *gin.Context) {
 	}
 	// Strip any trailing slash the client appends to the value.
 	token = strings.TrimSuffix(token, "/")
-	if token == "" {
+	// The poll is anonymous and reads the database. Over the limit it answers
+	// waiting, not 429: the client knows that answer and polls again.
+	if !clientSSOTokenPattern.MatchString(token) || !s.ssoPollRateLimiter.Allow(c.ClientIP()) {
 		c.JSON(http.StatusOK, gin.H{"status": "waiting"})
 		return
 	}
@@ -2083,6 +2094,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	if s.loginStartRateLimiter != nil {
 		s.loginStartRateLimiter.Stop()
+	}
+	if s.ssoPollRateLimiter != nil {
+		s.ssoPollRateLimiter.Stop()
 	}
 	if s.shareLinkRateLimiter != nil {
 		s.shareLinkRateLimiter.Stop()

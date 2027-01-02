@@ -14,7 +14,9 @@ Starting a login in one region and finishing it in another failed: the web answe
 found`, and the desktop client waited forever while its browser said that the login had worked.
 Both now keep their state in Cassandra, in the new table `pending_logins`. Each web login is still
 accepted once. A desktop login that cannot be delivered now shows an error in the browser. Starting
-logins is limited per client address. The table is part of `001`, which is not frozen yet: **every
+logins and polling for a desktop login are limited per client address. The stored state is sealed
+with a key that also needs `SHARE_LINK_HMAC_KEY`, which must be the same in every region, and the
+backend log hides the token of a desktop login. The table is part of `001`, which is not frozen yet: **every
 existing keyspace must be recreated, which deletes its data.** Closes
 `ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01` and `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`.
 

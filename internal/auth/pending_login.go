@@ -22,7 +22,7 @@ var ErrPendingLoginNotFound = errors.New("pending login not found")
 
 // PendingLogins keeps logins in progress. The requests of one login can reach
 // different backends, in different regions, so the state cannot live in a process.
-// secret is a random value that only the client holds.
+// secret is a random value that the client holds and sends in URLs.
 type PendingLogins interface {
 	// Start records a login.
 	Start(secret string, request []byte) error
@@ -34,13 +34,14 @@ type PendingLogins interface {
 	Result(secret string) ([]byte, error)
 }
 
-// NewPendingLogins returns the store for one kind of login. Without a database it
-// keeps them in this process, for tests.
-func NewPendingLogins(database *db.DB, kind string, ttl time.Duration) PendingLogins {
+// NewPendingLogins returns the store for one kind of login. serverKey is a secret
+// of the servers, the same in every region. Without a database it keeps the logins
+// in this process, for tests.
+func NewPendingLogins(database *db.DB, kind string, ttl time.Duration, serverKey string) PendingLogins {
 	if database == nil {
 		return &memoryPendingLogins{ttl: ttl, logins: map[string]*memoryPendingLogin{}}
 	}
-	return &cassandraPendingLogins{session: database.Session(), kind: kind, ttlSeconds: int(ttl.Seconds())}
+	return &cassandraPendingLogins{session: database.Session(), kind: kind, ttlSeconds: int(ttl.Seconds()), serverKey: serverKey}
 }
 
 // cassandraPendingLogins writes at QUORUM and reads at QUORUM before it decides
@@ -53,6 +54,7 @@ type cassandraPendingLogins struct {
 	session    *gocql.Session
 	kind       string
 	ttlSeconds int
+	serverKey  string
 }
 
 func (p *cassandraPendingLogins) Start(secret string, request []byte) error {
@@ -129,8 +131,9 @@ func (p *cassandraPendingLogins) keyHash(secret string) string {
 
 // The result of a desktop login is an API token that lasts for months, and sessions
 // store only its hash. Sealing keeps the database, and its backups, from holding it.
+// The secret travels in URLs, which proxies log, so the key also needs serverKey.
 func (p *cassandraPendingLogins) aead(secret string) (cipher.AEAD, error) {
-	key, err := hkdf.Key(sha256.New, []byte(secret), nil, "sesamefs pending login "+p.kind, 32)
+	key, err := hkdf.Key(sha256.New, []byte(secret), []byte(p.serverKey), "sesamefs pending login "+p.kind, 32)
 	if err != nil {
 		return nil, err
 	}

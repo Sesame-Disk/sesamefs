@@ -652,7 +652,9 @@ openssl rand -hex 32   # → SHARE_LINK_HMAC_KEY
 > and upload links. When a visitor enters the correct password, an HMAC cookie is set so
 > they are not re-prompted on every page navigation. Without this key sesamefs **refuses to
 > start in production**. Rotating it invalidates all active share-link password sessions
-> (visitors will need to re-enter the share password once).
+> (visitors will need to re-enter the share password once). It also seals the logins in progress,
+> so it must be **the same in every region**: with different keys, a login that changes region
+> fails. Logins in progress during a rotation have to start again.
 
 ### 0.4 Set up DNS
 
@@ -1423,7 +1425,7 @@ Settings that **cannot** be set via env vars and must be in this file:
 | `ACCOUNTS_DELETE_ACCOUNT_URL` | `accounts.delete_account_url` | External Accounts account-deletion URL. |
 | `ACCOUNTS_ORG_USER_MANAGEMENT_URL` | `accounts.org_user_management_url` | Optional external Accounts org-member management base URL. |
 | `ACCOUNTS_DISABLE_ORG_USER_WRITES` | `accounts.disable_org_user_writes` | Defaults to `true`; keeps tenant org-admin user writes disabled. |
-| `SHARE_LINK_HMAC_KEY` | `auth.share_link_hmac_key` | **Required in prod** — signs password-unlock cookies for share/upload links. Generate with `openssl rand -hex 32`. sesamefs refuses to start without it. |
+| `SHARE_LINK_HMAC_KEY` | `auth.share_link_hmac_key` | **Required in prod** — signs password-unlock cookies for share/upload links and seals the logins in progress. Must be the same in every region. Generate with `openssl rand -hex 32`. sesamefs refuses to start without it. |
 | `ONLYOFFICE_ENABLED` | `onlyoffice.enabled` | |
 | `ONLYOFFICE_JWT_SECRET` | `onlyoffice.jwt_secret` | Secret |
 | `SERVER_URL` | — (runtime env) | Optional explicit fallback for absolute links and relay metadata. Leave unset to use the current request host. |
