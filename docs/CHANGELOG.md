@@ -8,7 +8,19 @@ Session-by-session development history for SesameFS.
 
 Current W2-0 disposition is [CLOSED-EVIDENCE for the covered greenfield v1 mechanism](./X1-CRITICAL-PATH.md). Dated entries below preserve their original snapshots, including superseded W2-0 OPEN claims.
 
-## 2026-12-29 — Settle a HEAD update that times out
+## 2026-12-31 — Finish a login in another region
+
+Starting a login in one region and finishing it in another failed: the web answered `state not
+found`, and the desktop client waited forever while its browser said that the login had worked.
+Both now keep their state in Cassandra, in the new table `pending_logins`. Each web login is still
+accepted once. A desktop login that cannot be delivered now shows an error in the browser. Starting
+logins and polling for a desktop login are limited per client address. The stored state is sealed
+with a key that also needs `SHARE_LINK_HMAC_KEY`, which must be the same in every region, and the
+backend log hides the token of a desktop login. The table is part of `001`, which is not frozen yet: **every
+existing keyspace must be recreated, which deletes its data.** Closes
+`ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01` and `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01`.
+
+## 2026-12-29 — Settle a HEAD update that times out (PR #357)
 
 When the update that publishes a change timed out, the server could answer an error although the
 change was published, or was about to be, and a retry made a second copy. It now finds out first:

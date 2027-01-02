@@ -452,9 +452,7 @@ provenance boundary).
 | Issue | Sev | One line | Detail |
 |---|---|---|---|
 | `ISSUE-UPLOAD-CHUNK-MULTINODE-01` | HIGH | Chunked-upload state is node-local; non-sticky routing silently loses files | Readiness B1 — **multi-instance only** |
-| `ISSUE-SSO-PENDING-TOKEN-NODE-LOCAL-01` | HIGH | Desktop-SSO pending token is in-memory per process | Readiness B5 — **multi-instance only** |
-| `ISSUE-OIDC-PKCE-STATE-NODE-LOCAL-01` | HIGH | Web login state and PKCE verifier are in-memory per process | [Verification 2026-11-06](./PROD-READINESS-VERIFICATION-20261106.md), reproduced across two regions — **multi-instance only** |
-| `ISSUE-GEO-DNS-PER-PROCESS-STATE-01` | P1 | One geographic hostname over three regions: a client whose DNS answer changes region mid-login fails it, and mid-upload loses the file with a `200` | [known issue](./KNOWN_ISSUES.md#issue-geo-dns-per-process-state-01-one-geographic-hostname-sends-a-client-to-another-regions-process) |
+| `ISSUE-GEO-DNS-PER-PROCESS-STATE-01` | P1 | One geographic hostname over three regions: a client whose DNS answer changes region mid-upload loses the file with a `200` | [known issue](./KNOWN_ISSUES.md#issue-geo-dns-per-process-state-01-one-geographic-hostname-sends-a-client-to-another-regions-process) |
 
 The single-node HIGH rows are **not duplicated here**; their canonical rows live
 in the High/Medium table below, per rule 4.
@@ -610,6 +608,7 @@ logical-block PK replacement, and X1 remain open.
 | `ISSUE-UNREADABLE-FOLDER-AS-EMPTY-01` | HIGH ✅ **Resolved 2026-12-25** (PR #352) | A v2 write that could not read a folder published it without its content; it now fails instead, with `503` if nothing was published | [known issue](./KNOWN_ISSUES.md#issue-unreadable-folder-as-empty-01-a-write-can-drop-a-folders-content-if-it-cannot-read-the-folder) |
 | `ISSUE-DESKTOP-EMPTY-ITEM-RESTORE-01` | MEDIUM ✅ **Resolved 2026-12-25** (PR #352) | Empty folders and files from desktop clients could not be restored, reverted or copied to another library, nor used after the copy; empty files were counted wrong | [known issue](./KNOWN_ISSUES.md#issue-desktop-empty-item-restore-01-empty-folders-and-files-from-desktop-clients-could-not-be-restored-or-copied) |
 | `ISSUE-DESKTOP-EMPTY-FILE-DOWNLOAD-01` | MEDIUM ✅ **Resolved 2026-12-26** (PR #353) | An empty file from a desktop client could not be downloaded from the web and blocked the ZIP of its folder | [known issue](./KNOWN_ISSUES.md#issue-desktop-empty-file-download-01-empty-files-from-desktop-clients-cannot-be-downloaded-from-the-web) |
+| `ISSUE-ANONYMOUS-TOKEN-LOOKUP-UNLIMITED-01` | MEDIUM (P2) — OPEN | A request with an invented token reads Cassandra before it is refused, without a limit per client address | [known issue](./KNOWN_ISSUES.md#issue-anonymous-token-lookup-unlimited-01-requests-with-an-invented-token-read-cassandra-without-a-limit) |
 | `ISSUE-WEB-ASYNC-COPY-MOVE-REASON-01` | MEDIUM (P2) — OPEN | The web hides why a copy or move to another library failed, also when the original was kept | [known issue](./KNOWN_ISSUES.md#issue-web-async-copy-move-reason-01-the-web-does-not-say-why-a-copy-or-move-to-another-library-failed) |
 | `ISSUE-DIR-STATS-IGNORES-ERRORS-01` | MEDIUM (P2) — OPEN | Folder size skips the folders it cannot read, so quota and storage counters can be too low | [known issue](./KNOWN_ISSUES.md#issue-dir-stats-ignores-errors-01-folder-size-skips-the-folders-it-cannot-read) |
 | `ISSUE-TRASH-RESTORE-NO-FINAL-PATH-01` | LOW (P3) — OPEN | A trash restore can rename or relocate the item and does not say where it is | [known issue](./KNOWN_ISSUES.md#issue-trash-restore-no-final-path-01-a-trash-restore-does-not-say-where-it-put-the-item) |

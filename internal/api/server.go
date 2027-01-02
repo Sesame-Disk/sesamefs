@@ -15,7 +15,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	v2 "github.com/Sesame-Disk/sesamefs/internal/api/v2"
@@ -41,16 +40,17 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// clientSSOEntry tracks a pending desktop-client SSO authentication.
-// The Seafile desktop client calls POST /api2/client-sso-link to create one,
-// opens the returned link in a browser, and polls GET /api2/client-sso-link/:token
-// until status=="success" to retrieve the API token.
-type clientSSOEntry struct {
-	status    string // "pending" or "success"
-	apiToken  string // session token, filled on success
-	email     string // user email, filled on success
-	createdAt time.Time
+// clientSSOResult is what a desktop client polls for. The Seafile desktop client
+// calls POST /api2/client-sso-link to start a login, opens the returned link in a
+// browser, and polls GET /api2/client-sso-link/:token until status=="success".
+type clientSSOResult struct {
+	APIToken string
+	Email    string
 }
+
+// clientSSOTTL is how long a desktop client can wait for its login, and how long
+// it can read the result.
+const clientSSOTTL = 15 * time.Minute
 
 func gzipExcludedPathsRegexs(metricsPath string) []string {
 	return []string{
@@ -94,17 +94,18 @@ func gzipExcludedPathsRegexs(metricsPath string) []string {
 	}
 }
 
-// clientSSOStore is a thread-safe in-memory store for pending SSO tokens.
+// clientSSOStore keeps the desktop logins in progress. The client and its browser
+// can reach different backends.
 type clientSSOStore struct {
-	mu     sync.RWMutex
-	tokens map[string]*clientSSOEntry
+	pending authpkg.PendingLogins
 }
 
-func newClientSSOStore() *clientSSOStore {
-	s := &clientSSOStore{tokens: make(map[string]*clientSSOEntry)}
-	go s.cleanupLoop()
-	return s
+func newClientSSOStore(database *db.DB, cfg *config.Config) *clientSSOStore {
+	return &clientSSOStore{pending: authpkg.NewPendingLogins(database, "client-sso", clientSSOTTL, cfg.Auth.ShareLinkHMACKey)}
 }
+
+// clientSSOTokenPattern matches the tokens that create returns.
+var clientSSOTokenPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func (s *clientSSOStore) create() (string, error) {
 	b := make([]byte, 20) // 40-char hex, same as seahub's DRF token length
@@ -112,42 +113,34 @@ func (s *clientSSOStore) create() (string, error) {
 		return "", err
 	}
 	token := hex.EncodeToString(b)
-	s.mu.Lock()
-	s.tokens[token] = &clientSSOEntry{status: "pending", createdAt: time.Now()}
-	s.mu.Unlock()
+	if err := s.pending.Start(token, nil); err != nil {
+		return "", err
+	}
 	return token, nil
 }
 
-func (s *clientSSOStore) markSuccess(token, apiToken, email string) {
-	s.mu.Lock()
-	if entry, ok := s.tokens[token]; ok {
-		entry.status = "success"
-		entry.apiToken = apiToken
-		entry.email = email
+func (s *clientSSOStore) markSuccess(token, apiToken, email string) error {
+	result, err := json.Marshal(clientSSOResult{APIToken: apiToken, Email: email})
+	if err != nil {
+		return err
 	}
-	s.mu.Unlock()
+	return s.pending.Complete(token, result)
 }
 
-func (s *clientSSOStore) get(token string) *clientSSOEntry {
-	s.mu.RLock()
-	entry := s.tokens[token]
-	s.mu.RUnlock()
-	return entry
-}
-
-func (s *clientSSOStore) cleanupLoop() {
-	ticker := time.NewTicker(5 * time.Minute)
-	defer ticker.Stop()
-	for range ticker.C {
-		cutoff := time.Now().Add(-15 * time.Minute)
-		s.mu.Lock()
-		for token, entry := range s.tokens {
-			if entry.createdAt.Before(cutoff) {
-				delete(s.tokens, token)
-			}
-		}
-		s.mu.Unlock()
+// get returns nil while the login has not finished, and for an unknown token.
+func (s *clientSSOStore) get(token string) (*clientSSOResult, error) {
+	data, err := s.pending.Result(token)
+	if errors.Is(err, authpkg.ErrPendingLoginNotFound) || (err == nil && data == nil) {
+		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	var result clientSSOResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // Server represents the HTTP API server
@@ -163,6 +156,8 @@ type Server struct {
 	gcService             *gc.Service               // Garbage collection service
 	ssoStore              *clientSSOStore           // Pending desktop-client SSO tokens
 	authRateLimiter       *middleware.RateLimiter   // Per-IP rate limiter for auth endpoints
+	loginStartRateLimiter *middleware.RateLimiter   // Per-IP rate limiter for anonymous login starts
+	ssoPollRateLimiter    *middleware.RateLimiter   // Per-IP rate limiter for the desktop-client SSO poll
 	shareLinkRateLimiter  *middleware.RateLimiter   // Per-IP rate limiter for public share-link endpoints
 	zipRateLimiter        *middleware.RateLimiter   // Per-IP rate limiter for streamed ZIP downloads
 	seafHTTPHandler       *SeafHTTPHandler          // Held only so Shutdown can stop the limiters it owns
@@ -257,6 +252,14 @@ func NewServer(cfg *config.Config, database *db.DB, version string) *Server {
 	// Initialize rate limiter for auth endpoints (~10 req/min per IP)
 	authRL := middleware.NewRateLimiter(rate.Every(6*time.Second), 10)
 
+	// Starting a login is anonymous and writes to the database. Much looser than
+	// authRL, which the callback of the same login must pass anyway.
+	loginStartRL := middleware.NewRateLimiter(rate.Every(time.Second), 20)
+
+	// A desktop client polls about every three seconds while its user logs in, and
+	// an office can share one address.
+	ssoPollRL := middleware.NewRateLimiter(rate.Every(100*time.Millisecond), 60)
+
 	// Share-link endpoints are public (no auth) and keyed only by an
 	// opaque token. Without a limiter here an attacker can enumerate
 	// valid tokens by brute force (H-5). Allow a small burst so legit
@@ -284,8 +287,10 @@ func NewServer(cfg *config.Config, database *db.DB, version string) *Server {
 		permMiddleware:        permMiddleware,
 		authHandler:           authHandler,
 		gcService:             gcService,
-		ssoStore:              newClientSSOStore(),
+		ssoStore:              newClientSSOStore(database, cfg),
 		authRateLimiter:       authRL,
+		loginStartRateLimiter: loginStartRL,
+		ssoPollRateLimiter:    ssoPollRL,
 		shareLinkRateLimiter:  shareLinkRL,
 		zipRateLimiter:        zipRL,
 		apiKeyManager:         apiKeyManager,
@@ -1490,26 +1495,27 @@ func (s *Server) handleGetClientSSOLink(c *gin.Context) {
 	}
 	// Strip any trailing slash the client appends to the value.
 	token = strings.TrimSuffix(token, "/")
-	if token == "" {
+	// The poll is anonymous and reads the database. Over the limit it answers
+	// waiting, not 429: the client knows that answer and polls again.
+	if !clientSSOTokenPattern.MatchString(token) || !s.ssoPollRateLimiter.Allow(c.ClientIP()) {
 		c.JSON(http.StatusOK, gin.H{"status": "waiting"})
 		return
 	}
-	entry := s.ssoStore.get(token)
-	if entry == nil {
-		// Token not found or expired — return waiting so client keeps polling
-		// (or times out on its own)
+	result, err := s.ssoStore.get(token)
+	if err != nil {
+		slog.Error("Failed to read desktop SSO result", "error", err)
+	}
+	if result == nil {
+		// Not finished, not found or not readable now: the client keeps polling,
+		// or times out on its own.
 		c.JSON(http.StatusOK, gin.H{"status": "waiting"})
 		return
 	}
-	if entry.status == "success" {
-		c.JSON(http.StatusOK, gin.H{
-			"status":   "success",
-			"username": entry.email,
-			"apiToken": entry.apiToken,
-		})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"status": "waiting"})
+	c.JSON(http.StatusOK, gin.H{
+		"status":   "success",
+		"username": result.Email,
+		"apiToken": result.APIToken,
+	})
 }
 
 // handleAutoLogin handles the browser auto-login flow
@@ -2086,6 +2092,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.authRateLimiter != nil {
 		s.authRateLimiter.Stop()
 	}
+	if s.loginStartRateLimiter != nil {
+		s.loginStartRateLimiter.Stop()
+	}
+	if s.ssoPollRateLimiter != nil {
+		s.ssoPollRateLimiter.Stop()
+	}
 	if s.shareLinkRateLimiter != nil {
 		s.shareLinkRateLimiter.Stop()
 	}
@@ -2095,9 +2107,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	s.seafHTTPHandler.Close()
 	if s.apiKeyManager != nil {
 		s.apiKeyManager.Stop()
-	}
-	if s.authHandler != nil && s.authHandler.GetOIDCClient() != nil {
-		s.authHandler.GetOIDCClient().StopStateSweeper()
 	}
 	if s.libraryRollbackReaper != nil {
 		s.libraryRollbackReaper.StopWithContext(ctx)
@@ -2275,7 +2284,13 @@ func (s *Server) handleOAuthCallback(c *gin.Context) {
 	if result.ReturnURL != "" {
 		if returnU, parseErr := url.Parse(result.ReturnURL); parseErr == nil {
 			if pendingToken := returnU.Query().Get("token"); pendingToken != "" {
-				s.ssoStore.markSuccess(pendingToken, result.SessionToken, result.Email)
+				if err := s.ssoStore.markSuccess(pendingToken, result.SessionToken, result.Email); err != nil {
+					// The client will never receive this login, so the browser
+					// must not show that it worked.
+					slog.Error("Failed to deliver desktop SSO login", "error", err)
+					c.Redirect(http.StatusFound, "/login/?error=auth_failed")
+					return
+				}
 				slog.Info("Desktop SSO token marked as success", "sso_token_prefix", pendingToken[:min(8, len(pendingToken))])
 			}
 		}

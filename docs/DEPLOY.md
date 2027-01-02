@@ -97,7 +97,7 @@ development/integration stack. Production behavior is defined by
 
 - Production is multi-region on Docker Swarm: read [Production on Docker Swarm](#production-on-docker-swarm). It reuses the shared preparation in [Step 0](#step-0--before-you-touch-the-server) (S3, OIDC client, secrets, DNS) and [Step 7](#step-7--first-superadmin).
 - Neither stack publishes the app on the host. Both expect an external reverse proxy that reaches the per-deploy `sesamefs-frontend-$DEPLOY_ID` alias on the external network `sfs-net`, an attachable overlay on Swarm.
-- One public hostname with geographic DNS can front all regions, but a client whose DNS answer changes region in the middle of a login or a chunked upload fails it: that state lives in each backend process ([`ISSUE-GEO-DNS-PER-PROCESS-STATE-01`](./KNOWN_ISSUES.md#issue-geo-dns-per-process-state-01-one-geographic-hostname-sends-a-client-to-another-regions-process)).
+- One public hostname with geographic DNS can front all regions, but a client whose DNS answer changes region in the middle of a chunked upload loses the file: that state lives in each backend process. Logins keep their state in Cassandra and can change region ([`ISSUE-GEO-DNS-PER-PROCESS-STATE-01`](./KNOWN_ISSUES.md#issue-geo-dns-per-process-state-01-one-geographic-hostname-sends-a-client-to-another-regions-process)).
 
 - The public health check for operators and load balancers is `GET /api2/ping`: backend liveness only, it does not check Cassandra or S3. Readiness, which does, is `GET /ready` and internal-only. Do not use `GET /health` through nginx, which answers a static `OK`, or `GET /ping` through nginx: it answers 200 with the SPA even when the backend is down (`ISSUE-HEALTH-PING-FALSE-OK-01`).
 - `GET /ready` and metrics are intentionally internal-only. Run them from the node itself, inside the container (`docker exec`), or from a private network.
@@ -652,7 +652,9 @@ openssl rand -hex 32   # → SHARE_LINK_HMAC_KEY
 > and upload links. When a visitor enters the correct password, an HMAC cookie is set so
 > they are not re-prompted on every page navigation. Without this key sesamefs **refuses to
 > start in production**. Rotating it invalidates all active share-link password sessions
-> (visitors will need to re-enter the share password once).
+> (visitors will need to re-enter the share password once). It also seals the logins in progress,
+> so it must be **the same in every region**: with different keys, a login that changes region
+> fails. Logins in progress during a rotation have to start again.
 
 ### 0.4 Set up DNS
 
@@ -1423,7 +1425,7 @@ Settings that **cannot** be set via env vars and must be in this file:
 | `ACCOUNTS_DELETE_ACCOUNT_URL` | `accounts.delete_account_url` | External Accounts account-deletion URL. |
 | `ACCOUNTS_ORG_USER_MANAGEMENT_URL` | `accounts.org_user_management_url` | Optional external Accounts org-member management base URL. |
 | `ACCOUNTS_DISABLE_ORG_USER_WRITES` | `accounts.disable_org_user_writes` | Defaults to `true`; keeps tenant org-admin user writes disabled. |
-| `SHARE_LINK_HMAC_KEY` | `auth.share_link_hmac_key` | **Required in prod** — signs password-unlock cookies for share/upload links. Generate with `openssl rand -hex 32`. sesamefs refuses to start without it. |
+| `SHARE_LINK_HMAC_KEY` | `auth.share_link_hmac_key` | **Required in prod** — signs password-unlock cookies for share/upload links and seals the logins in progress. Must be the same in every region. Generate with `openssl rand -hex 32`. sesamefs refuses to start without it. |
 | `ONLYOFFICE_ENABLED` | `onlyoffice.enabled` | |
 | `ONLYOFFICE_JWT_SECRET` | `onlyoffice.jwt_secret` | Secret |
 | `SERVER_URL` | — (runtime env) | Optional explicit fallback for absolute links and relay metadata. Leave unset to use the current request host. |

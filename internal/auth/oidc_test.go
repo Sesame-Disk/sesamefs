@@ -200,8 +200,8 @@ func TestOIDCClient_GetDiscovery(t *testing.T) {
 	}
 
 	client := &OIDCClient{allowPrivateIPs: true,
-		config: cfg,
-		states: make(map[string]*AuthState),
+		config:  cfg,
+		pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 	}
 
 	t.Run("fetch discovery document", func(t *testing.T) {
@@ -243,8 +243,8 @@ func TestOIDCClient_GetDiscovery_InvalidIssuer(t *testing.T) {
 	}
 
 	client := &OIDCClient{allowPrivateIPs: true,
-		config: cfg,
-		states: make(map[string]*AuthState),
+		config:  cfg,
+		pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -320,8 +320,8 @@ func TestOIDCClient_GetAuthorizationURL(t *testing.T) {
 	}
 
 	client := &OIDCClient{allowPrivateIPs: true,
-		config: cfg,
-		states: make(map[string]*AuthState),
+		config:  cfg,
+		pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 	}
 
 	t.Run("generate valid authorization URL", func(t *testing.T) {
@@ -355,6 +355,16 @@ func TestOIDCClient_GetAuthorizationURL(t *testing.T) {
 		}
 	})
 
+	t.Run("limit the return URL length", func(t *testing.T) {
+		longest := "/" + strings.Repeat("a", maxReturnURLLength-1)
+		if _, err := client.GetAuthorizationURL(context.Background(), "http://localhost:3000/sso", longest); err != nil {
+			t.Errorf("a return URL of %d bytes was refused: %v", len(longest), err)
+		}
+		if _, err := client.GetAuthorizationURL(context.Background(), "http://localhost:3000/sso", longest+"a"); err == nil {
+			t.Errorf("a return URL of %d bytes was accepted", len(longest)+1)
+		}
+	})
+
 	t.Run("reject when redirect allowlist is empty", func(t *testing.T) {
 		emptyListClient := &OIDCClient{allowPrivateIPs: true,
 			config: &config.OIDCConfig{
@@ -364,7 +374,7 @@ func TestOIDCClient_GetAuthorizationURL(t *testing.T) {
 				RedirectURIs: nil,
 				Scopes:       []string{"openid", "profile", "email"},
 			},
-			states: make(map[string]*AuthState),
+			pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 		}
 
 		_, err := emptyListClient.GetAuthorizationURL(context.Background(), "http://localhost:3000/sso", "/")
@@ -383,7 +393,7 @@ func TestOIDCClient_GetAuthorizationURL(t *testing.T) {
 				Scopes:       []string{"openid"},
 				RequirePKCE:  true,
 			},
-			states: make(map[string]*AuthState),
+			pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 		}
 
 		url, err := pkceClient.GetAuthorizationURL(context.Background(), "http://localhost:3000/sso", "/")
@@ -405,9 +415,9 @@ func TestOIDCClient_ExchangeCodeRejectsInvalidRedirectURI(t *testing.T) {
 		config: &config.OIDCConfig{
 			RedirectURIs: []string{"http://localhost:3000/sso"},
 		},
-		states: make(map[string]*AuthState),
+		pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 	}
-	client.storeState("test-state", &AuthState{
+	client.storeState(&AuthState{
 		State:       "test-state",
 		RedirectURI: "http://attacker.com/callback",
 		CreatedAt:   time.Now(),
@@ -425,8 +435,8 @@ func TestOIDCClient_ExchangeCodeRejectsInvalidRedirectURI(t *testing.T) {
 // TestOIDCClient_StateManagement tests state storage and consumption
 func TestOIDCClient_StateManagement(t *testing.T) {
 	client := &OIDCClient{allowPrivateIPs: true,
-		config: &config.OIDCConfig{},
-		states: make(map[string]*AuthState),
+		config:  &config.OIDCConfig{},
+		pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 	}
 
 	t.Run("store and consume state", func(t *testing.T) {
@@ -437,7 +447,7 @@ func TestOIDCClient_StateManagement(t *testing.T) {
 			CreatedAt:   time.Now(),
 		}
 
-		client.storeState("test-state-123", state)
+		client.storeState(state)
 
 		// Consume the state
 		consumed, err := client.consumeState("test-state-123")
@@ -460,7 +470,7 @@ func TestOIDCClient_StateManagement(t *testing.T) {
 			State:     "expired-state",
 			CreatedAt: time.Now().Add(-15 * time.Minute), // 15 minutes old
 		}
-		client.storeState("expired-state", expiredState)
+		client.storeState(expiredState)
 
 		_, err := client.consumeState("expired-state")
 		if err == nil {
@@ -488,8 +498,8 @@ func TestOIDCClient_GetLogoutURL(t *testing.T) {
 	}
 
 	client := &OIDCClient{allowPrivateIPs: true,
-		config: cfg,
-		states: make(map[string]*AuthState),
+		config:  cfg,
+		pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 	}
 
 	t.Run("generate logout URL with post_logout_redirect_uri", func(t *testing.T) {
@@ -813,7 +823,7 @@ func newTestOIDCClient(serverURL string) *OIDCClient {
 			Issuer:           serverURL,
 			AllowedClockSkew: 2 * time.Minute,
 		},
-		states:   make(map[string]*AuthState),
+		pending:  NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 		jwksKeys: make(map[string]crypto.PublicKey),
 	}
 }
@@ -1417,7 +1427,7 @@ func TestOIDCClient_GetUserInfo(t *testing.T) {
 				Issuer:   server.URL,
 				ClientID: "test-client",
 			},
-			states: make(map[string]*AuthState),
+			pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 			discovery: &OIDCDiscovery{
 				Issuer:           server.URL,
 				UserInfoEndpoint: server.URL + "/userinfo",
@@ -1461,7 +1471,7 @@ func TestOIDCClient_GetUserInfo(t *testing.T) {
 				Issuer:   noUIServer.URL,
 				ClientID: "test-client",
 			},
-			states: make(map[string]*AuthState),
+			pending: NewPendingLogins(nil, "oidc-state", stateTTL, ""),
 		}
 
 		userInfo, err := client.getUserInfo(context.Background(), "token")
